@@ -705,6 +705,10 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
     QJsonObject lathe = state.object(QStringLiteral("edited")).value(QStringLiteral("lathe")).toObject();
     lathe.remove(QStringLiteral("stock_bore"));
     lathe.remove(QStringLiteral("program_number"));
+    lathe.remove(QStringLiteral("reverse_z"));
+    if (state.checked(QStringLiteral("reverse_z"))) {
+      lathe.insert(QStringLiteral("reverse_z"), true);
+    }
     const QJsonValue bore = value("stock_bore", ValueKind::Length, MainWindow::tr("Stock Bore"));
     if (!bore.isNull()) {
       lathe.insert(QStringLiteral("stock_bore"), bore);
@@ -1149,6 +1153,12 @@ CommandDef MainWindow::camSetupCommand() {
                    item.geometry == QStringLiteral("cylinder");
           })
           .withTooltip(tr("A planar face, a plane or an axis the tool points along; none: the design's Z")),
+      // A lathe's Z the other way (a second operation from the part's
+      // other end).
+      checkInput(QStringLiteral("reverse_z"), tr("Reverse Z"))
+          .withTooltip(tr("Z points the other way along the spindle axis: the part is turned from its other end, as "
+                          "when it is turned round in the chuck"))
+          .withVisible(onLathe),
       selectionInput(QStringLiteral("x"), tr("X Axis"), SelectKind::Edge | SelectKind::Axis, 0, 1)
           .withTooltip(tr("A straight edge or an axis along X; none: the plane's own")),
       choiceInput(QStringLiteral("work_offset"), tr("Work Offset"), offsets, QStringLiteral("1"))
@@ -1292,6 +1302,7 @@ CommandDef MainWindow::camSetupCommand() {
     state.setChecked(QStringLiteral("spun_target"), lathe.value(QStringLiteral("spun_target")).toBool());
     // Every block of manual G-code as a row, in order (mitcad#2506).
     cam::loadManualCode(state, lathe.value(QStringLiteral("manual_code")).toArray());
+    state.setChecked(QStringLiteral("reverse_z"), lathe.value(QStringLiteral("reverse_z")).toBool());
   };
   def.build = [](const CommandState& state, const CommandContext&) -> Built {
     QString why;

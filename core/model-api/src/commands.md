@@ -38141,7 +38141,9 @@ machines](#cam-setups-operations-and-machines)) carry it.
   shorter than the part and `top` is refused in words, a stock `body`
   keeps its own size), "change_diameter",
   "change_z" (the tool change position; 50 mm clear of the stock when
-  left out), "program_number" (O1000), "chuck_gap" (how far the jaws are
+  left out), "reverse_z" (true: Z points the other way along the axis, the
+  part turned from its other end, whose front is then the end that was
+  its back; written only when set), "program_number" (O1000), "chuck_gap" (how far the jaws are
   behind the stock's back, for the lathe check), "spun_target" (true: the
   turned profile is the bodies spun about the axis, [Turning limits and
   the spun target](#cam-turning-limits-and-the-spun-target-mitcad2629))}`,

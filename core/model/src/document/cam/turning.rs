@@ -495,7 +495,10 @@ impl<K: Kernel> Document<K> {
                 "The spindle axis cannot be found: pick a cylindrical face or an axis.".to_owned(),
             );
         }
-        let z = scale(z, 1.0 / length_z);
+        // Reverse Z: the part turned from its other end; its front is then
+        // the end that was its back.
+        let reverse = setup.lathe.as_ref().is_some_and(|l| l.reverse_z);
+        let z = scale(z, if reverse { -1.0 } else { 1.0 } / length_z);
         let hint = match &setup.wcs.x {
             Some(reference) => Some(
                 self.cam_direction(reference, &setup.wcs.x_occurrence, false)

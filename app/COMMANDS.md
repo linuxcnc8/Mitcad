@@ -30342,7 +30342,8 @@ every program starts with the same notice as comments.
   Bottom Margin, or A body: Stock Body), Work Zero (the stock's corners
   and middles, or A point picked: Zero Point, a vertex, sketch or
   construction point, or a circular edge's center), Z Axis (a planar or
-  cylindrical face, a plane, an axis or an edge), X Axis (an edge or an
+  cylindrical face, a plane, an axis or an edge), on a lathe Reverse Z
+  (the part turned from its other end), X Axis (an edge or an
   axis), Work Offset (G54 to G59), Safe Height, Machine (the design's
   first by default; None), Controller (the machine's, or another
   dialect), Program Units (Millimeters, Inches; kept in the setup's

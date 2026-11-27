@@ -106,6 +106,56 @@ fn turned() -> Document<MockKernel> {
     doc
 }
 
+/// Reverse Z: a lathe setup turns the part from its other end (a second
+/// operation, the part turned round in the chuck). The spindle axis points
+/// the other way, the work zero is at what was the part's back (its front
+/// now), and the stock's margins follow: Top Margin in front of that end.
+/// The block stands on Z 0 and is 10 high: normally its front is at the
+/// design's Z 10.
+#[test]
+fn reverse_z_turns_the_part_from_its_other_end() {
+    let mut doc = turned();
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    let work = &setups["setups"][0]["work"];
+    assert_eq!(work["z"], json!([0.0, 0.0, 1.0]));
+    assert_eq!(work["origin"][2], json!(10.0));
+
+    command(
+        &mut doc,
+        json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {
+            "lathe": {"program_number": 2001, "reverse_z": true}}}),
+    );
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    let setup = &setups["setups"][0];
+    assert_eq!(setup["lathe"]["reverse_z"], json!(true));
+    let work = &setup["work"];
+    assert_eq!(work["z"], json!([0.0, 0.0, -1.0]), "{work}");
+    assert_eq!(work["origin"][2], json!(0.0), "{work}");
+    let turning = &work["turning"];
+    assert_eq!(turning["part"]["stock_face"], json!(1.0), "{work}");
+    assert_eq!(turning["stock_back"], json!(-15.0), "{work}");
+    let outside = turning["part"]["outside"].as_array().unwrap();
+    assert_eq!(outside.first().unwrap()["z"], json!(0.0), "{work}");
+    assert_eq!(outside.last().unwrap()["z"], json!(-10.0), "{work}");
+    // It still generates and posts.
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    for op in generated["setups"][0]["operations"].as_array().unwrap() {
+        assert_eq!(op["state"], json!("up_to_date"), "{op}");
+    }
+    let post = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    assert!(post["text"].as_str().unwrap().contains("G71 "), "{post}");
+
+    // Cleared: written only when set.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {
+            "lathe": {"program_number": 2001}}}),
+    );
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    assert!(setups["setups"][0]["lathe"].get("reverse_z").is_none());
+    assert_eq!(setups["setups"][0]["work"]["origin"][2], json!(10.0));
+}
+
 #[test]
 fn a_lathe_setup_turns_posts_checks_and_simulates() {
     let mut doc = turned();

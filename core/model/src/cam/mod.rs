@@ -1014,6 +1014,11 @@ pub struct LatheSetup {
     pub change_diameter: Option<CamValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_z: Option<CamValue>,
+    /// Z points the other way along the spindle axis: the part is turned
+    /// from its other end (a second operation, the part turned round in
+    /// the chuck). Written only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reverse_z: bool,
     /// The program's number (`O1000`), 1 to 9999.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_number: Option<u32>,
