@@ -30697,7 +30697,10 @@ every program starts with the same notice as comments.
   Bodies (none: every body), Stock (Around the bodies with Side, Top and
   Bottom Margin, or A body: Stock Body), Work Zero (the stock's corners
   and middles, or A point picked: Zero Point, a vertex, sketch or
-  construction point, or a circular edge's center), Z Axis (a planar or
+  construction point, or a circular edge's center; on a lathe instead
+  Front of the part, Front of the stock, Back of the part, or A point or
+  face picked, which also takes a flat face or a plane across the
+  spindle axis, with Origin Z, the Z of that place), Z Axis (a planar or
   cylindrical face, a plane, an axis or an edge), X Axis (an edge or an
   axis), Work Offset (G54 to G59), Safe Height, Machine (the design's
   first by default; None), Controller (the machine's, or another

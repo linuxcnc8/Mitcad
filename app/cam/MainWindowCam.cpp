@@ -644,19 +644,27 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
     setup.insert(QStringLiteral("stock"), stock);
   }
   QJsonObject wcs;
-  if (state.choice(QStringLiteral("origin")) == QStringLiteral("point")) {
+  // A lathe's work zero along its axis (its own choices), a mill's a
+  // point of the stock or a point picked.
+  const bool lathe = onLatheMachine(state);
+  const QString origin = state.choice(lathe ? QStringLiteral("lathe_origin") : QStringLiteral("origin"));
+  if (origin == QStringLiteral("point")) {
     const Selection& point = state.items(QStringLiteral("origin_point"));
     if (point.isEmpty()) {
-      *why = MainWindow::tr("Pick the work zero: a vertex, a point or a circular edge's center.");
+      *why = lathe ? MainWindow::tr("Pick the work zero: a vertex, a circular edge's center or a flat face across "
+                                    "the spindle axis.")
+                   : MainWindow::tr("Pick the work zero: a vertex, a point or a circular edge's center.");
       *input = QStringLiteral("origin_point");
       return {};
     }
     wcs.insert(QStringLiteral("origin"), withOccurrence(QJsonObject{{QStringLiteral("kind"), QStringLiteral("point")},
                                                                     {QStringLiteral("at"), point.first().reference()}},
                                                         point.first().occurrence));
+  } else if (lathe) {
+    wcs.insert(QStringLiteral("origin"), QJsonObject{{QStringLiteral("kind"), origin}});
   } else {
     wcs.insert(QStringLiteral("origin"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("stock")},
-                                                     {QStringLiteral("corner"), state.choice(QStringLiteral("origin"))}});
+                                                     {QStringLiteral("corner"), origin}});
   }
   // The axes' picks with their occurrences (`z_occurrence`, `x_occurrence`).
   if (!state.items(QStringLiteral("z")).isEmpty()) {
@@ -705,6 +713,12 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
     QJsonObject lathe = state.object(QStringLiteral("edited")).value(QStringLiteral("lathe")).toObject();
     lathe.remove(QStringLiteral("stock_bore"));
     lathe.remove(QStringLiteral("program_number"));
+    lathe.remove(QStringLiteral("origin_z"));
+    // Origin Z, written only when the work zero's place is not Z 0.
+    const QJsonValue originZ = value("origin_z", ValueKind::Length, MainWindow::tr("Origin Z"));
+    if (!originZ.isNull() && !(originZ.isDouble() && originZ.toDouble() == 0.0)) {
+      lathe.insert(QStringLiteral("origin_z"), originZ);
+    }
     const QJsonValue bore = value("stock_bore", ValueKind::Length, MainWindow::tr("Stock Bore"));
     if (!bore.isNull()) {
       lathe.insert(QStringLiteral("stock_bore"), bore);
@@ -1074,9 +1088,18 @@ CommandDef MainWindow::camSetupCommand() {
   const auto around = [](const CommandState& state) { return state.choice(QStringLiteral("stock")) != QStringLiteral("body"); };
   const auto onBody = [](const CommandState& state) { return state.choice(QStringLiteral("stock")) == QStringLiteral("body"); };
   const auto atPoint = [](const CommandState& state) {
-    return state.choice(QStringLiteral("origin")) == QStringLiteral("point");
+    return state.choice(onLatheMachine(state) ? QStringLiteral("lathe_origin") : QStringLiteral("origin")) ==
+           QStringLiteral("point");
   };
   const auto onLathe = [](const CommandState& state) { return onLatheMachine(state); };
+  const auto onMill = [](const CommandState& state) { return !onLatheMachine(state); };
+  // A lathe's work zero along its spindle axis.
+  const Choices latheOrigins = {
+      {QStringLiteral("part_front"), tr("Front of the part")},
+      {QStringLiteral("stock_front"), tr("Front of the stock")},
+      {QStringLiteral("part_back"), tr("Back of the part")},
+      {QStringLiteral("point"), tr("A point or face picked")},
+  };
   const Choices origins = {
       {QStringLiteral("top_front_left"), tr("Stock top, front left corner")},
       {QStringLiteral("top_front_right"), tr("Stock top, front right corner")},
@@ -1137,11 +1160,25 @@ CommandDef MainWindow::camSetupCommand() {
           .withVisible(onLathe),
       choiceInput(QStringLiteral("origin"), tr("Work Zero"), origins, QStringLiteral("top_front_left"))
           .withHeading(tr("Work Zero"))
-          .withTooltip(tr("Where X, Y and Z are zero for the machine")),
+          .withTooltip(tr("Where X, Y and Z are zero for the machine"))
+          .withVisible(onMill),
+      choiceInput(QStringLiteral("lathe_origin"), tr("Work Zero"), latheOrigins, QStringLiteral("part_front"))
+          .withHeading(tr("Work Zero"))
+          .withTooltip(tr("Where Z is zero along the spindle axis; X is zero on the axis"))
+          .withVisible(onLathe),
       selectionInput(QStringLiteral("origin_point"), tr("Zero Point"),
-                     SelectKind::Vertex | SelectKind::SketchPoint | SelectKind::Point | SelectKind::Edge, 0, 1)
-          .withTooltip(tr("A vertex, a point or a circular edge's center"))
+                     SelectKind::Vertex | SelectKind::SketchPoint | SelectKind::Point | SelectKind::Edge |
+                         SelectKind::Face | SelectKind::Plane,
+                     0, 1)
+          .withAccepts([](const SelectionItem& item) {
+            return item.kind != SelectKind::Face || item.geometry == QStringLiteral("plane");
+          })
+          .withTooltip(tr("A vertex, a point or a circular edge's center; on a lathe also a flat face across the "
+                          "spindle axis"))
           .withVisible(atPoint),
+      valueInput(QStringLiteral("origin_z"), tr("Origin Z"), ValueKind::Length, QStringLiteral("0 mm"))
+          .withTooltip(tr("The Z the work zero's place has: 0 makes it Z 0; -50 puts Z 0 50 mm in front of it"))
+          .withVisible(onLathe),
       selectionInput(QStringLiteral("z"), tr("Z Axis"),
                      SelectKind::Face | SelectKind::Plane | SelectKind::Axis | SelectKind::Edge, 0, 1)
           .withAccepts([](const SelectionItem& item) {
@@ -1249,7 +1286,13 @@ CommandDef MainWindow::camSetupCommand() {
     }
     const QJsonObject wcs = setup.value(QStringLiteral("wcs")).toObject();
     const QJsonObject origin = wcs.value(QStringLiteral("origin")).toObject();
-    if (str(origin, "kind") == QStringLiteral("point")) {
+    // A lathe's choice: its own kind, the point, else the part's front (what
+    // a stock point gives on a lathe).
+    const QString kind = str(origin, "kind");
+    const bool latheKind = kind == QStringLiteral("part_front") || kind == QStringLiteral("stock_front") ||
+                           kind == QStringLiteral("part_back") || kind == QStringLiteral("point");
+    state.setChoice(QStringLiteral("lathe_origin"), latheKind ? kind : QStringLiteral("part_front"));
+    if (kind == QStringLiteral("point")) {
       state.setChoice(QStringLiteral("origin"), QStringLiteral("point"));
       const SelectionItem point =
           camItemOf(origin.value(QStringLiteral("at")), str(origin, "occurrence"), context);
@@ -1285,6 +1328,10 @@ CommandDef MainWindow::camSetupCommand() {
     // The bar's size (mitcad#2550); empty where the margin is used.
     for (const char* key : {"stock_diameter", "stock_length"}) {
       loadCamValue(state, QString::fromLatin1(key), lathe.value(QLatin1String(key)), ValueKind::Length, context);
+    }
+    if (lathe.contains(QStringLiteral("origin_z"))) {
+      loadCamValue(state, QStringLiteral("origin_z"), lathe.value(QStringLiteral("origin_z")), ValueKind::Length,
+                   context);
     }
     loadCamValue(state, QStringLiteral("program_number"), lathe.value(QStringLiteral("program_number")),
                  ValueKind::Unitless, context);

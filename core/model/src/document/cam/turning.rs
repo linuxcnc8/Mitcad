@@ -37,7 +37,7 @@ use crate::datum::DatumPlane;
 use crate::ids::BodyUid;
 use crate::kernel::Kernel;
 use crate::transform::Transform;
-use mitcad_vec3::{cross, norm, scale};
+use mitcad_vec3::{cross, dot, norm, scale};
 
 /// A lathe setup's frame, part and stock at the marker.
 #[derive(Debug, Clone)]
@@ -520,9 +520,16 @@ impl<K: Kernel> Document<K> {
             Some(p) => axes.to_work(p),
             None => [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, hi[2]],
         };
+        // The part's front for now: the lathe's own work zeros and Origin Z
+        // move it along the axis once the part and stock are known.
         let zero_z = match &setup.wcs.origin {
-            WcsOrigin::Point { at, occurrence } => axes.to_work(self.cam_point(at, occurrence)?)[2],
-            WcsOrigin::Stock { .. } => hi[2],
+            WcsOrigin::Point { at, occurrence } => {
+                axes.to_work(self.turn_zero_point(at, occurrence, z)?)[2]
+            }
+            WcsOrigin::Stock { .. }
+            | WcsOrigin::PartFront
+            | WcsOrigin::StockFront
+            | WcsOrigin::PartBack => hi[2],
         };
         let frame = WorkFrame {
             origin: axes.to_model([on_axis[0], on_axis[1], zero_z]),
@@ -540,7 +547,7 @@ impl<K: Kernel> Document<K> {
             })?;
         let (outside, inside) = split_profile(&chain.contour)?;
         // Spun about the axis when the setup asks for it (mitcad#2629).
-        let (outside, inside) = self.turn_spun(setup, &bodies, &frame, outside, inside)?;
+        let (mut outside, mut inside) = self.turn_spun(setup, &bodies, &frame, outside, inside)?;
         let face = outside.first().map_or(0.0, |v| v.z);
         let back = outside.last().map_or(0.0, |v| v.z);
         let radius = outside.iter().map(|v| v.x).fold(0.0, f64::max);
@@ -605,6 +612,35 @@ impl<K: Kernel> Document<K> {
                 (r, zf.max(face), zb)
             }
         };
+        // The work zero along the axis: the place the setup's origin names
+        // gets the Z of Origin Z (0 when left out), so everything moves by
+        // the place's Z less that.
+        let place = match &setup.wcs.origin {
+            WcsOrigin::PartFront => face,
+            WcsOrigin::StockFront => stock_face,
+            WcsOrigin::PartBack => back,
+            WcsOrigin::Stock { .. } | WcsOrigin::Point { .. } => 0.0,
+        };
+        let origin_z = match &lathe.origin_z {
+            Some(v) => length(v)?,
+            None => 0.0,
+        };
+        let shift = place - origin_z;
+        let (frame, stock_face, stock_back) = if shift == 0.0 {
+            (frame, stock_face, stock_back)
+        } else {
+            for v in outside.iter_mut().chain(inside.iter_mut()) {
+                v.z -= shift;
+            }
+            (
+                WorkFrame {
+                    origin: frame.to_model([0.0, 0.0, shift]),
+                    ..frame
+                },
+                stock_face - shift,
+                stock_back - shift,
+            )
+        };
         let bore = match &lathe.stock_bore {
             Some(v) => length(v)? / 2.0,
             None => 0.0,
@@ -633,6 +669,32 @@ impl<K: Kernel> Document<K> {
             stock_back,
             change,
         })
+    }
+
+    /// A lathe's picked work zero: a point (a vertex, a sketch point, a
+    /// circular edge's centre), or a flat face across the spindle axis
+    /// `z`, whose plane gives the Z.
+    fn turn_zero_point(
+        &self,
+        at: &crate::features::geom_ref::GeomRef,
+        occurrence: &crate::features::OccurrencePath,
+        z: [f64; 3],
+    ) -> Result<[f64; 3], String> {
+        if let Ok(point) = self.cam_point(at, occurrence) {
+            return Ok(point);
+        }
+        let Ok(plane) = self.resolve_plane(at) else {
+            return self.cam_point(at, occurrence);
+        };
+        let placement = self.cam_placement(self.cam_ref_owner(at), occurrence)?;
+        let normal = placement.apply_vector(cross(plane.x_axis, plane.y_axis));
+        let length = norm(normal);
+        if length < 1e-12 || dot(normal, z).abs() < length * (1.0 - 1e-6) {
+            return Err(
+                "The face picked as the work zero must be flat across the spindle axis.".to_owned(),
+            );
+        }
+        Ok(placement.apply_point(plane.origin))
     }
 
     /// The Z range and the radius (the largest, or the smallest when
