@@ -1250,6 +1250,28 @@ pub fn check_program_as(
                     }
                     no_move = true;
                 }
+                // To the tool change position by the controller's own G30
+                // (`Lathe::change_g30`): no axis word (on Fanuc zero moves in
+                // U and W may go with it); no move the program knows of.
+                30 => {
+                    let moving = |w: char| -> Result<bool, CamError> {
+                        Ok(num(w)?.is_some_and(|v| v.abs() > 1e-9))
+                    };
+                    // LinuxCNC has no U and W here (they would be axes).
+                    let uw = if lcnc {
+                        get('U').is_some() || get('W').is_some()
+                    } else {
+                        moving('U')? || moving('W')?
+                    };
+                    if get('X').is_some() || get('Z').is_some() || uw {
+                        return Err(fail(
+                            n,
+                            "G30 goes to the tool change position here: no X or Z with it"
+                                .to_owned(),
+                        ));
+                    }
+                    no_move = true;
+                }
                 80 => drilling = None,
                 83 | 87 => {
                     if let Some(mode) = interpolation {

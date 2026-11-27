@@ -106,6 +106,39 @@ fn turned() -> Document<MockKernel> {
     doc
 }
 
+/// A lathe that goes to its tool change position by G30 (`lathe`
+/// `change_g30`): the program has `G30 U0. W0.` before each tool change and
+/// at the end in place of the rapid to the setup's change position; the
+/// machine keeps the choice (written only when set).
+#[test]
+fn a_lathe_goes_to_its_tool_change_position_by_g30() {
+    let mut doc = turned();
+    let plain = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let plain = plain["text"].as_str().unwrap().to_owned();
+    assert!(!plain.contains("G30"), "{plain}");
+    let mut machine = lathe();
+    machine["machine"]["lathe"]["change_g30"] = json!(true);
+    command(
+        &mut doc,
+        json!({"cmd": "cam_machine_put", "machine": machine}),
+    );
+    let machines = query(&doc, json!({"query": "cam_machines"}));
+    assert!(
+        machines.to_string().contains("\"change_g30\":true"),
+        "{machines}"
+    );
+    let text = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let text = text["text"].as_str().unwrap();
+    let changes = plain.matches("\nT0").count();
+    assert!(changes >= 3, "{plain}");
+    assert_eq!(
+        text.matches("\nG30 U0. W0.\n").count(),
+        changes + 1,
+        "{text}"
+    );
+    assert!(text.ends_with("G30 U0. W0.\nM5\nM30\n%\n"), "{text}");
+}
+
 #[test]
 fn a_lathe_setup_turns_posts_checks_and_simulates() {
     let mut doc = turned();

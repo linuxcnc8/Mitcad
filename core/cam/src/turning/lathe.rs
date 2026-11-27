@@ -706,6 +706,11 @@ pub struct Lathe {
     /// The live spindle and the C axis's codes (mitcad#2067).
     #[serde(default, skip_serializing_if = "MillTurn::is_default")]
     pub mill_turn: MillTurn,
+    /// The program goes to the tool change position with G30 (the
+    /// controller's own, its second reference point) instead of a rapid to
+    /// the setup's change position. Written only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub change_g30: bool,
     /// The sub-spindle's speeds, travel and chuck (mitcad#2375).
     #[serde(default, skip_serializing_if = "SubSpindle::is_default")]
     pub sub_spindle: SubSpindle,
@@ -727,6 +732,7 @@ impl Default for Lathe {
             chuck_length: 0.0,
             axes: LatheAxes::default(),
             mill_turn: MillTurn::default(),
+            change_g30: false,
             sub_spindle: SubSpindle::default(),
             turret_body: None,
             station_bodies: Vec::new(),

@@ -422,6 +422,7 @@ fn lathe() -> Machine {
             chuck_length: 50.0,
             axes: LatheAxes::default(),
             mill_turn: MillTurn::default(),
+            change_g30: false,
             sub_spindle: SubSpindle::default(),
             turret_body: None,
             station_bodies: Vec::new(),

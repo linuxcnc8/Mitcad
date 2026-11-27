@@ -548,3 +548,46 @@ fn the_linuxcnc_reading_refuses_fanuc_codes() {
         "Line 1: G99 sets the cycles' return level on this control; feeds per minute and per revolution are G94 and G95."
     );
 }
+
+/// The tool change position by the controller's own G30 (`Lathe::change_g30`):
+/// `G30` on LinuxCNC, `G30 U0. W0.` on Fanuc, in place of each rapid to the
+/// change position (before each tool change and at the end); the program
+/// reads back on both, and a G30 with an axis to go to is refused.
+#[test]
+fn the_tool_change_position_by_g30() {
+    let mut program = reference();
+    let plain = turning_post(&program, &LinuxCncTurning, &PostSettings::default()).unwrap();
+    assert_eq!(plain.matches("X100. Z100.").count(), 3, "{plain}");
+    program.change_g30 = true;
+    let text = turning_post(&program, &LinuxCncTurning, &PostSettings::default()).unwrap();
+    assert!(!text.contains("X100. Z100."), "{text}");
+    assert_eq!(text.matches("\nG30\n").count(), 3, "{text}");
+    assert!(text.contains("G30\nT1 M6 G43\n"), "{text}");
+    assert!(text.ends_with("G30\nM5\nM2\n%\n"), "{text}");
+    // After G30 the next move writes both axes.
+    assert!(
+        text.contains("G96 D3000 S200 M3\nM8\nG0 X32. Z2.\n"),
+        "{text}"
+    );
+    check_program_as(&text, &MillTurn::default(), Control::LinuxCnc).unwrap();
+
+    let fanuc = turning_post(&program, &FanucTurning, &PostSettings::default()).unwrap();
+    assert_eq!(fanuc.matches("\nG30 U0. W0.\n").count(), 3, "{fanuc}");
+    check_program(&fanuc).unwrap();
+
+    // LinuxCNC reads no U or W with it (they would be axes there).
+    let fanuc_words = text.replace("\nG30\n", "\nG30 U0. W0.\n");
+    assert!(
+        check_program_as(&fanuc_words, &MillTurn::default(), Control::LinuxCnc)
+            .unwrap_err()
+            .message
+            .contains("G30 goes to the tool change position here")
+    );
+    let moving = "%\nO1000\nG21 G18 G40 G99\nG54\nG30 X100.\nM30\n%\n";
+    assert!(
+        check_program(moving)
+            .unwrap_err()
+            .message
+            .contains("G30 goes to the tool change position here: no X or Z with it")
+    );
+}

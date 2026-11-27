@@ -30551,7 +30551,7 @@ every program starts with the same notice as comments.
   from the spindle axis) and *Travel Z* (along it), the spindle speeds,
   spin-up, fastest feed and rapid rate, *Turret Stations* (1 to 99),
   *Chuck Diameter* and *Chuck Length* (lengths as expressions, zero or
-  more); the mill's Travel Y, Spindle Nose and Tool Changer are hidden
+  more), *Tool change position by G30* (`change_g30`); the mill's Travel Y, Spindle Nose and Tool Changer are hidden
   and kept. Its machine summary names the turret and the chuck. A
   lathe's **Add Tool…** and **Edit Tool…** offer the lathe's kinds under
   *Kind*: Turning tool, Boring bar, Grooving tool, Parting tool,

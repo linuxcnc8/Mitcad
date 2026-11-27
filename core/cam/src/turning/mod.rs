@@ -499,6 +499,11 @@ pub struct TurningProgram {
     /// the operations (mitcad#2506), in their order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual: Vec<ManualBlock>,
+    /// To the tool change position with G30 (the controller's own) rather
+    /// than a rapid to `change_position`, before each tool change and at
+    /// the end ([`Lathe::change_g30`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub change_g30: bool,
 }
 
 /// A block of G-code the programmer wrote (mitcad#2506): the stock's
@@ -544,6 +549,7 @@ impl TurningProgram {
             mill_turn: MillTurn::default(),
             hand_over: None,
             manual: Vec::new(),
+            change_g30: false,
         }
     }
 

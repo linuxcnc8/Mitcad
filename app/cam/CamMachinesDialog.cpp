@@ -1375,9 +1375,18 @@ void CamMachinesDialog::editMachine() {
                                  tr("How far the jaws reach out along the spindle from the face they grip at"));
   form->addRow(tr("Chuck Diameter"), chuckDiameter);
   form->addRow(tr("Chuck Length"), chuckLength);
+  // To the tool change position by the controller's own G30, instead of a
+  // rapid to the setup's change position.
+  auto* changeG30 = new QCheckBox(tr("Tool change position by G30"));
+  changeG30->setObjectName(QStringLiteral("camMachineChangeG30"));
+  changeG30->setChecked(latheJson.value(QStringLiteral("change_g30")).toBool());
+  changeG30->setToolTip(tr("Before each tool change and at the end the program goes to the controller's G30 "
+                           "position instead of a rapid to the setup's tool change position"));
+  form->addRow(QString(), changeG30);
   form->setRowVisible(turret, lathe);
   form->setRowVisible(chuckDiameter, lathe);
   form->setRowVisible(chuckLength, lathe);
+  form->setRowVisible(changeG30, lathe);
   // A lathe's C axis and live tools (mitcad#2067): the live spindle's speed
   // and the builder's codes, each one block (the C axis's on and off
   // blocks separated by ";"), {rpm} in the live spindle's.
@@ -1856,6 +1865,11 @@ void CamMachinesDialog::editMachine() {
       latheJson.insert(QStringLiteral("turret_stations"), turret->value());
       latheJson.insert(QStringLiteral("chuck_diameter"), chuck[0]);
       latheJson.insert(QStringLiteral("chuck_length"), chuck[1]);
+      if (changeG30->isChecked()) {
+        latheJson.insert(QStringLiteral("change_g30"), true);
+      } else {
+        latheJson.remove(QStringLiteral("change_g30"));
+      }
       // The C axis and the live tools, with their codes (mitcad#2067).
       QJsonObject axes = latheJson.value(QStringLiteral("axes")).toObject();
       axes.insert(QStringLiteral("c"), mills);

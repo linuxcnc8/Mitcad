@@ -38116,7 +38116,14 @@ machines](#cam-setups-operations-and-machines)) carry it.
   from the spindle axis (a radius; Y unused), Z along the spindle. `axes`
   `c` and `live_tools` give it live tools on a C axis ([CAM: live tools
   on a lathe's C axis](#cam-live-tools-on-a-lathes-c-axis-mitcad2067));
-  `y` and `b` are kept for later work and unused.
+  `y` and `b` are kept for later work and unused. `change_g30` true: the
+  program goes to the tool change position by the controller's own G30
+  (`G30` on LinuxCNC, `G30 U0. W0.` on Fanuc: its second reference point)
+  before each tool change and at the end, in place of the rapid to the
+  setup's change position (which the toolpaths and checks still take as
+  where the tool is); written only when set. The program check reads a
+  G30 without an axis to go to ("G30 goes to the tool change position
+  here: no X or Z with it" otherwise).
   `cam_dialects` lists the turning dialects with `"lathe": true`.
 - **Lathe tools** (`cam_tool_put`, on a lathe only; milling tools on a
   mill only): `shape` `{"kind": "turning", "nose_radius"}`, `{"kind":

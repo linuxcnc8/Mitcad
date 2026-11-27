@@ -1199,6 +1199,8 @@ impl<K: Kernel> Document<K> {
         // The lathe's codes of the C axis and its live tools (mitcad#2067).
         if let Some(lathe) = &run.machine.machine.lathe {
             program.mill_turn = lathe.mill_turn.clone();
+            // To the tool change position by G30 (the lathe's choice).
+            program.change_g30 = lathe.change_g30;
         }
         // The sub-spindle's hand-over (mitcad#2319).
         if let Some(hand_over) = &run.hand_over {

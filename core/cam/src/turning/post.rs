@@ -357,6 +357,12 @@ pub trait TurningPost {
     fn footer(&self, out: &mut TurnOutput, program: &TurningProgram);
     /// Indexes the turret to the tool with its offset.
     fn tool_change(&self, out: &mut TurnOutput, tool: &TurningTool);
+    /// The block to the tool change position by the controller's own G30:
+    /// on Fanuc G30 with zero moves in U and W (straight to the second
+    /// reference point).
+    fn change_by_g30(&self) -> &'static str {
+        "G30 U0. W0."
+    }
     /// The spindle's speed limit (for a constant surface speed).
     fn spindle_limit(&self, out: &mut TurnOutput, rpm: f64);
     fn spindle_on(&self, out: &mut TurnOutput, spindle: &TurnSpindle, direction: SpindleDirection);
@@ -807,6 +813,11 @@ impl TurningPost for LinuxCncTurning {
         }
     }
 
+    // G30 alone: to the G30 position (its parameters 5181 to 5186).
+    fn change_by_g30(&self) -> &'static str {
+        "G30"
+    }
+
     // The limit goes with G96 in its block.
     fn spindle_limit(&self, _out: &mut TurnOutput, _rpm: f64) {}
 
@@ -1103,6 +1114,24 @@ fn manual_block(
 }
 
 /// Writes a turning program in a dialect.
+/// To the tool change position: a rapid to the program's, or the
+/// controller's own G30 ([`TurningProgram::change_g30`]), after which the
+/// position is not known to the output (the next move writes both axes).
+fn to_change(
+    out: &mut TurnOutput,
+    dialect: &dyn TurningPost,
+    program: &TurningProgram,
+    change: &TurnMove,
+) {
+    if program.change_g30 {
+        out.forget();
+        out.line(dialect.change_by_g30());
+        out.forget();
+    } else {
+        out.motion(change);
+    }
+}
+
 pub fn turning_post(
     program: &TurningProgram,
     dialect: &dyn TurningPost,
@@ -1249,7 +1278,7 @@ pub fn turning_post(
                 }
                 super::live::stop_tool(&mut out, program, &mut live_state);
                 out.forget();
-                out.motion(&change);
+                to_change(&mut out, dialect, program, &change);
                 dialect.tool_change(&mut out, &op.tool);
                 out.forget();
                 tool = Some(&op.tool);
@@ -1304,7 +1333,7 @@ pub fn turning_post(
                 coolant = Coolant::Off;
             }
             out.forget();
-            out.motion(&change);
+            to_change(&mut out, dialect, program, &change);
             dialect.tool_change(&mut out, &op.tool);
             out.forget();
             tool = Some(&op.tool);
@@ -1428,7 +1457,7 @@ pub fn turning_post(
         dialect.coolant(&mut out, Coolant::Off)?;
     }
     super::live::stop(&mut out, dialect, program, &mut live_state);
-    out.motion(&change);
+    to_change(&mut out, dialect, program, &change);
     if running.is_some() {
         stop_spindle(&mut out, dialect, program, sub);
     }
