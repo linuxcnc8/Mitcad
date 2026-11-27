@@ -1487,6 +1487,9 @@ named_enum! {
         // G-code, the design's machines, the dialects and the machine
         // library's files.
         "cam_setups" => CamSetups,
+        // The work a setup would have with the fields given (the setup
+        // panel's work zero while it is open).
+        "cam_setup_work" => CamSetupWork(cam::SetupWorkQuery),
         "cam_operations" => CamOperations(cam::OperationsQuery),
         "cam_toolpaths" => CamToolpaths(cam::ToolpathsQuery),
         "cam_post" => CamPost(cam::PostQuery),
@@ -2460,6 +2463,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::Gravity => gravity::gravity_json(self),
             // CAM (mitcad#1013).
             Query::CamSetups => self.cam_setups_json(),
+            Query::CamSetupWork(query) => cam::setup_work(self, query)?,
             Query::CamOperations(query) => cam::operations(self, &query)?,
             Query::CamToolpaths(query) => cam::toolpaths(self, &query)?,
             Query::CamPost(query) => cam::post(self, &query)?,

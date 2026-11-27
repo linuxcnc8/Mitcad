@@ -104,6 +104,18 @@ named_enum! {
     }
 }
 
+/// The `cam_setup_work` query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SetupWorkQuery {
+    /// The setup edited; a new one when left out.
+    #[serde(default)]
+    setup: Option<SetupRef>,
+    /// Its fields as `cam_setup_add` or `cam_setup_edit` takes them.
+    #[serde(default)]
+    changes: Box<CamSetupInput>,
+}
+
 /// The `cam_operations` query.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -234,6 +246,14 @@ pub(super) fn run_cam_command<K: Kernel>(
             json!({"path": path.display().to_string(), "version": version})
         }
     })
+}
+
+/// The `cam_setup_work` query.
+pub(super) fn setup_work<K: Kernel>(
+    doc: &Document<K>,
+    query: SetupWorkQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_setup_work_json(query.setup.as_ref(), *query.changes)?)
 }
 
 /// The `cam_operations` query.

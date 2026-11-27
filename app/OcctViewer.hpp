@@ -109,6 +109,7 @@ namespace cam {
 struct ToolpathScene;
 struct StockMesh;
 struct UncutStock;
+struct WorkZero;
 }
 
 // The existing platform format for both viewport and global share context:
@@ -486,6 +487,10 @@ public:
   // stock: …" (with ", under the cut stock" while set aside) when that
   // changes.
   void setCamUncutStock(const cam::UncutStock& stock);
+  // The setups' work zeros (cam::workZeroOf): X and Z arrows (X, Y and Z
+  // on a mill) at each, the same size on the screen at any zoom, over the
+  // bodies, never picked.
+  void setCamWorkZeros(const std::vector<cam::WorkZero>& zeros);
   // Show Build Volume (mitcad#640, view/BuildVolume.cpp): the design
   // printer's bed and printable height as lines, and the boxes of the bodies
   // that do not fit in the warning's colour for the view's background
@@ -2462,6 +2467,9 @@ private:
   QString m_loggedCamUncutStock = QStringLiteral("CAM uncut stock: none");
   void recolorCamUncutStock();
   void logCamUncutStock();
+  // The work zeros' arrows (setCamWorkZeros).
+  std::vector<occ::handle<AIS_InteractiveObject>> m_camWorkZeros;
+  QString m_loggedCamWorkZeros = QStringLiteral("CAM work zeros: none");
   // The build volume's lines and the boxes of bodies outside it
   // (setBuildVolume, mitcad#640).
   occ::handle<AIS_Shape> m_buildFrame;

@@ -1532,7 +1532,18 @@ impl<K: Kernel> Document<K> {
             )));
         }
         let id = cam.take_id();
-        let mut setup = CamSetup {
+        let mut setup = Self::new_cam_setup(&cam, id);
+        input.apply(&mut setup);
+        crate::cam::check_dialect(setup.dialect.as_deref()).map_err(invalid)?;
+        self.check_cam_setup(&cam, &setup)?;
+        cam.setups.push(setup);
+        self.commit_cam(cam, "Add CAM Setup", id)
+    }
+
+    /// A new setup's defaults (`cam_setup_add` before its fields): the
+    /// design's only machine, if it has one.
+    fn new_cam_setup(cam: &CamState, id: u32) -> CamSetup {
+        CamSetup {
             id,
             name: format!("Setup {}", cam.setups.len() + 1),
             bodies: Vec::new(),
@@ -1548,12 +1559,34 @@ impl<K: Kernel> Document<K> {
             visible: true,
             operations: Vec::new(),
             lathe: None,
+        }
+    }
+
+    /// The `cam_setup_work` query: the work (zero, axes and stock, as
+    /// `cam_setups` gives a setup's `work`) a setup would have with the
+    /// fields given, the design unchanged: a new setup's (`setup` left
+    /// out) or an edited one's. The setup panel draws its work zero from
+    /// it while it is open. Fields the setup would be refused for give
+    /// `{"error"}`.
+    pub fn cam_setup_work_json(
+        &self,
+        setup: Option<&SetupRef>,
+        input: CamSetupInput,
+    ) -> Result<Value, ModelError> {
+        let cam = &self.state.cam;
+        let mut edited = match setup {
+            Some(setup) => cam.setups[self.cam_setup_index(setup)?].clone(),
+            None => Self::new_cam_setup(cam, 0),
         };
-        input.apply(&mut setup);
-        crate::cam::check_dialect(setup.dialect.as_deref()).map_err(invalid)?;
-        self.check_cam_setup(&cam, &setup)?;
-        cam.setups.push(setup);
-        self.commit_cam(cam, "Add CAM Setup", id)
+        input.apply(&mut edited);
+        let work = match self.check_cam_setup(cam, &edited) {
+            Err(e) => json!({"error": e.to_string()}),
+            Ok(()) if self.cam_on_lathe(&edited) => {
+                Self::turn_frame_json(&self.turn_frame(&edited))
+            }
+            Ok(()) => Self::cam_frame_json(&self.cam_setup_frame(&edited)),
+        };
+        Ok(json!({"work": work}))
     }
 
     /// Sets the fields given of a setup (`cam_setup_edit`). Changes of

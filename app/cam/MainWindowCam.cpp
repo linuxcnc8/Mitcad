@@ -1251,6 +1251,7 @@ CommandDef MainWindow::camSetupCommand() {
   };
   def.init = [this](CommandState& state, const CommandContext&) {
     state.setObject(QStringLiteral("cam"), camPanelData());
+    m_camPanelSetup = 0;
     // The design's first machine, its only one usually.
     const Choices machinesNow = machineChoices(camData(state));
     state.setChoice(QStringLiteral("machine"), machinesNow.size() > 1 ? machinesNow.at(1).first : kNoMachine);
@@ -1261,6 +1262,7 @@ CommandDef MainWindow::camSetupCommand() {
   };
   def.load = [this](const QJsonObject& setup, CommandState& state, const CommandContext& context) {
     state.setObject(QStringLiteral("edited"), setup);
+    m_camPanelSetup = idOf(setup);
     state.setObject(QStringLiteral("cam"), camPanelData());
     state.setObject(QStringLiteral("post"), setup.value(QStringLiteral("post")).toObject());
     state.setText(QStringLiteral("name"), str(setup, "name"));
@@ -1350,6 +1352,12 @@ CommandDef MainWindow::camSetupCommand() {
     return Built::of(fields);
   };
   def.accept = [this](const CommandState& state, const CommandContext&) { return acceptCamSetup(state); };
+  // Its work zero drawn while it is open, moving with its inputs; taken
+  // away when the panel ends (an empty definition).
+  def.acceptPreview = [this](const QJsonObject& fields) {
+    previewCamSetupWorkZero(fields);
+    return QString();
+  };
   return def;
 }
 
@@ -2077,12 +2085,17 @@ void MainWindow::updateCamToolpaths() {
   m_camLines.clear();
   int operations = 0;
   int moves = 0;
+  m_camWorkZeros.clear();
   for (const QJsonValue& value : std::as_const(m_snapshot.camSetups)) {
     const QJsonObject setup = value.toObject();
     const int id = idOf(setup);
-    // Its eye off: its toolpaths are not drawn.
+    // Its eye off: its work zero and toolpaths are not drawn.
     if (!setup.value(QStringLiteral("visible")).toBool(true)) {
       continue;
+    }
+    // Its work zero.
+    if (const std::optional<cam::WorkZero> zero = cam::workZeroOf(setup.value(QStringLiteral("work")).toObject(), id)) {
+      m_camWorkZeros.push_back(*zero);
     }
     // The operations generated: up to date, or out of date (drawn muted).
     QJsonArray ids;
@@ -2137,7 +2150,40 @@ void MainWindow::updateCamToolpaths() {
   // from the stock CAM computes with (mitcad#2552): it follows the
   // margins, the stock, the work frame and the eyes as the setups change.
   m_viewer->setCamUncutStock(cam::uncutStockOfSetups(m_snapshot.camSetups));
+  showCamWorkZeros();
   drawCamScene();
+}
+
+void MainWindow::showCamWorkZeros() {
+  std::vector<cam::WorkZero> zeros;
+  for (const cam::WorkZero& zero : m_camWorkZeros) {
+    // The setup the panel edits: its work zero as the panel has it.
+    if (!m_camPanelWorkZero || zero.setup != m_camPanelWorkZero->setup) {
+      zeros.push_back(zero);
+    }
+  }
+  if (m_camPanelWorkZero) {
+    zeros.push_back(*m_camPanelWorkZero);
+  }
+  m_viewer->setCamWorkZeros(zeros);
+}
+
+void MainWindow::previewCamSetupWorkZero(const QJsonObject& fields) {
+  m_camPanelWorkZero.reset();
+  if (!fields.isEmpty()) {
+    QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_setup_work")},
+                      {QStringLiteral("changes"), fields}};
+    if (m_camPanelSetup > 0) {
+      asked.insert(QStringLiteral("setup"), m_camPanelSetup);
+    }
+    try {
+      const QJsonObject work = query(asked).toObject().value(QStringLiteral("work")).toObject();
+      m_camPanelWorkZero = cam::workZeroOf(work, m_camPanelSetup);
+    } catch (const std::exception& e) {
+      qWarning().noquote() << QStringLiteral("CAM setup work zero not read: %1").arg(QString::fromUtf8(e.what()));
+    }
+  }
+  showCamWorkZeros();
 }
 
 void MainWindow::drawCamScene() {

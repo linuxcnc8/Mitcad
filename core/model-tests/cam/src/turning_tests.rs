@@ -224,6 +224,44 @@ fn a_lathe_setup_puts_its_work_zero_where_it_is_told() {
     );
 }
 
+/// The work a setup would have with the setup panel's fields
+/// (`cam_setup_work`): an edited setup's with its changes, a new one's, or
+/// the reason it would be refused; the design itself unchanged.
+#[test]
+fn the_setup_panel_sees_where_its_work_zero_would_be() {
+    let doc = turned();
+    let before = query(&doc, json!({"query": "cam_setups"}));
+    assert_eq!(before["setups"][0]["work"]["origin"][2], json!(10.0));
+    // Setup 1 with its work zero at a point picked: the part's back.
+    let moved = query(
+        &doc,
+        json!({"query": "cam_setup_work", "setup": 1, "changes": {
+            "wcs": {"origin": {"kind": "point", "at": {"point": [0, 0, 0]}}}}}),
+    );
+    assert_eq!(moved["work"]["origin"][2], json!(0.0), "{moved}");
+    assert_eq!(
+        moved["work"]["turning"]["part"]["stock_face"],
+        json!(11.0),
+        "{moved}"
+    );
+    assert_eq!(query(&doc, json!({"query": "cam_setups"})), before);
+    // A new setup: the design's only machine, the lathe, so it turns.
+    let new = query(&doc, json!({"query": "cam_setup_work"}));
+    assert_eq!(new["work"]["origin"][2], json!(10.0), "{new}");
+    assert!(new["work"]["turning"].is_object(), "{new}");
+    // Fields the setup would be refused for.
+    let refused = query(
+        &doc,
+        json!({"query": "cam_setup_work", "setup": 1, "changes": {"work_offset": 9}}),
+    );
+    assert!(
+        refused["work"]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("G54 to G59")),
+        "{refused}"
+    );
+}
+
 #[test]
 fn a_lathe_setup_turns_posts_checks_and_simulates() {
     let mut doc = turned();
