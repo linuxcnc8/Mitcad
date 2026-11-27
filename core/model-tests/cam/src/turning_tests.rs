@@ -450,7 +450,7 @@ fn a_lathe_on_linuxcnc_posts_longhand() {
         refused_post,
         "MitCad does not write lathe G-code for that controller."
     );
-    // Both turning dialects are listed for lathes.
+    // The turning dialects are listed for lathes.
     let dialects = query(&doc, json!({"query": "cam_dialects"}));
     let lathe_ids: Vec<&str> = dialects["dialects"]
         .as_array()
@@ -459,7 +459,14 @@ fn a_lathe_on_linuxcnc_posts_longhand() {
         .filter(|d| d["lathe"] == json!(true))
         .map(|d| d["id"].as_str().unwrap())
         .collect();
-    assert_eq!(lathe_ids, ["fanuc_turning", "linuxcnc_turning"]);
+    assert_eq!(
+        lathe_ids,
+        [
+            "fanuc_turning",
+            "linuxcnc_turning",
+            "linuxcnc_turning_fanuc_t"
+        ]
+    );
     // A mill on the turning dialect says which kind it writes for.
     assert_eq!(
         refused(
@@ -844,4 +851,28 @@ fn a_controller_of_another_build_opens_and_only_the_post_refuses() {
         refused_post,
         "MitCad does not write lathe G-code for that controller."
     );
+}
+
+/// A LinuxCNC lathe whose T word is remapped (the `lathe-fanucy` sample):
+/// the controller `linuxcnc_turning_fanuc_t` changes tools with the Fanuc
+/// T word and its offset, no G43, the rest as `linuxcnc_turning`.
+#[test]
+fn a_lathe_on_linuxcnc_with_a_remapped_t_word() {
+    let mut doc = turned();
+    let mut machine = lathe();
+    machine["machine"]["controller"] = json!("linuxcnc_turning_fanuc_t");
+    command(
+        &mut doc,
+        json!({"cmd": "cam_machine_put", "machine": machine}),
+    );
+    let post = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    assert_eq!(post["dialect"], json!("linuxcnc_turning_fanuc_t"));
+    assert_eq!(post["label"], json!("LinuxCNC (turning, Fanuc T remap)"));
+    assert_eq!(post["extension"], json!("ngc"));
+    let text = post["text"].as_str().unwrap();
+    assert!(text.contains("T0101 M6\nG96 D3000 S200 M3\n"), "{text}");
+    assert!(text.contains("T0303 M6\nG97 S796 M3\n"), "{text}");
+    assert!(!text.contains("G43"), "{text}");
+    assert!(text.contains("G33 Z") && text.contains(" K1.5\n"), "{text}");
+    assert!(text.ends_with("M2\n%\n"), "{text}");
 }

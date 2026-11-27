@@ -117,7 +117,7 @@ pub use ops::{
 };
 // Operation limits along Z (mitcad#2629).
 pub use ops::{TurnLimits, finish_within, rough_within};
-pub use post::LinuxCncTurning;
+pub use post::{LinuxCncTurning, LinuxCncTurningFanucT};
 // Manual G-code blocks (mitcad#2506).
 pub use post::manual_refusal;
 pub use post::{DialectInfo, TurnOutput, decimal};

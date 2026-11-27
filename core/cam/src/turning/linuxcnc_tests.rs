@@ -262,6 +262,46 @@ M2
     assert_eq!(fanuc.message, "Line 9: G7 is not a command it reads.");
 }
 
+/// A lathe whose T word is remapped (LinuxCNC's `lathe-fanucy` sample):
+/// the same program, its tool changes written as the Fanuc T word with
+/// the offset (`T0101 M6`, `T0313 M6`) and no G43, read back the same.
+#[test]
+fn a_remapped_t_word_takes_the_station_and_its_offset() {
+    let program = reference();
+    let dialect = turning_dialect("linuxcnc_turning_fanuc_t").expect("the Fanuc T dialect");
+    assert_eq!(dialect.label(), "LinuxCNC (turning, Fanuc T remap)");
+    assert_eq!(dialect.extension(), "ngc");
+    assert_eq!(dialect.control(), Control::LinuxCnc);
+    let plain = turning_post(&program, &LinuxCncTurning, &PostSettings::default()).unwrap();
+    let text = turning_post(&program, &LinuxCncTurningFanucT, &PostSettings::default()).unwrap();
+    let expected = plain
+        .replace("(T1 TURNING TOOL)", "(T0101 TURNING TOOL)")
+        .replace("(T3 H13 THREADING TOOL)", "(T0313 THREADING TOOL)")
+        .replace("T1 M6 G43\n", "T0101 M6\n")
+        .replace("T3 M6 G43 H13\n", "T0313 M6\n");
+    assert_ne!(expected, plain);
+    assert_eq!(text, expected);
+    assert!(!text.contains("G43"), "{text}");
+    // The same moves read back as the plain dialect's.
+    let read = check_program_as(&text, &MillTurn::default(), Control::LinuxCnc).unwrap();
+    let read_plain = check_program_as(&plain, &MillTurn::default(), Control::LinuxCnc).unwrap();
+    assert_eq!(read.moves.len(), read_plain.moves.len());
+    for (a, b) in read.moves.iter().zip(&read_plain.moves) {
+        assert!(same(&a.motion, &b.motion), "line {}", a.line);
+    }
+    assert_eq!(read.css_lines, read_plain.css_lines);
+    // The tool length offset setting does not change it: the remap
+    // applies the offsets.
+    let settings = PostSettings {
+        tool_length_offset: Some(false),
+        ..PostSettings::default()
+    };
+    assert_eq!(
+        turning_post(&program, &LinuxCncTurningFanucT, &settings).unwrap(),
+        text
+    );
+}
+
 #[test]
 fn inches_line_numbers_and_a_remapped_tool_change() {
     let program = reference();

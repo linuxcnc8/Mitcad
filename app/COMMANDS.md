@@ -32583,7 +32583,8 @@ an axis; the design's Z through the bodies when none).
   in words under the slider (the material left over the part, whether a
   tool cut into it), the stock cleared when Simulate closes; Post Process… writes the lathe's
   dialect (`fanuc_turning`, `.nc`; or `linuxcnc_turning`, `.ngc`, every
-  operation longhand, mitcad#2425).
+  operation longhand, mitcad#2425; or `linuxcnc_turning_fanuc_t`, the same
+  with the Fanuc T word `T0303 M6` for a lathe whose T is remapped).
 - **Messages** say what is wrong in words: "Add a setup on a lathe first:
   New Setup with a lathe as its machine.", "Give the thread's pitch.",
   "The lathe has no tools yet: add them with Machines and Tools…."; the

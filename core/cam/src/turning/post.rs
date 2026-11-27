@@ -881,9 +881,100 @@ impl TurningPost for LinuxCncTurning {
     }
 }
 
+/// LinuxCNC on a lathe whose T word is remapped to load the tool and
+/// apply its offsets, as LinuxCNC's own `sim/axis/lathe-fanucy` sample
+/// does (`REMAP = T prolog=get_T_number ngc=toolchange`): the tool change
+/// is the Fanuc T word, `T<station><offset> M6` (`T0303 M6`), so the remap
+/// applies the geometry offset and the wear row the offset names. No G43:
+/// the remap applies the offsets itself. Everything else as
+/// [`LinuxCncTurning`].
+pub struct LinuxCncTurningFanucT;
+
+impl TurningPost for LinuxCncTurningFanucT {
+    fn id(&self) -> &'static str {
+        "linuxcnc_turning_fanuc_t"
+    }
+
+    fn label(&self) -> &'static str {
+        "LinuxCNC (turning, Fanuc T remap)"
+    }
+
+    fn tool_change(&self, out: &mut TurnOutput, tool: &TurningTool) {
+        out.line(format!("T{:02}{:02} M6", tool.number, tool.offset_number()));
+    }
+
+    // The program's list of tools names them as the T word above (the
+    // trait's default, T0303).
+
+    fn extension(&self) -> &'static str {
+        LinuxCncTurning.extension()
+    }
+
+    fn start(&self, out: &mut TurnOutput, program: &TurningProgram) {
+        LinuxCncTurning.start(out, program);
+    }
+
+    fn header(&self, out: &mut TurnOutput, program: &TurningProgram) {
+        LinuxCncTurning.header(out, program);
+    }
+
+    fn modes(&self, out: &mut TurnOutput) {
+        LinuxCncTurning.modes(out);
+    }
+
+    fn footer(&self, out: &mut TurnOutput, program: &TurningProgram) {
+        LinuxCncTurning.footer(out, program);
+    }
+
+    fn spindle_limit(&self, out: &mut TurnOutput, rpm: f64) {
+        LinuxCncTurning.spindle_limit(out, rpm);
+    }
+
+    fn spindle_on(&self, out: &mut TurnOutput, spindle: &TurnSpindle, direction: SpindleDirection) {
+        LinuxCncTurning.spindle_on(out, spindle, direction);
+    }
+
+    fn spindle_on_with(&self, out: &mut TurnOutput, spindle: &TurnSpindle, code: &str) {
+        LinuxCncTurning.spindle_on_with(out, spindle, code);
+    }
+
+    fn coolant(&self, out: &mut TurnOutput, coolant: Coolant) -> Result<(), CamError> {
+        LinuxCncTurning.coolant(out, coolant).map_err(|_| {
+            CamError::new(format!(
+                "{} has flood and mist coolant here, no air blast.",
+                self.label()
+            ))
+        })
+    }
+
+    fn feed_per_minute(&self, out: &mut TurnOutput) {
+        LinuxCncTurning.feed_per_minute(out);
+    }
+
+    fn feed_per_rev(&self, out: &mut TurnOutput) {
+        LinuxCncTurning.feed_per_rev(out);
+    }
+
+    fn thread_words(&self) -> (&'static str, char) {
+        LinuxCncTurning.thread_words()
+    }
+
+    fn control(&self) -> Control {
+        LinuxCncTurning.control()
+    }
+
+    fn hands_over(&self) -> bool {
+        LinuxCncTurning.hands_over()
+    }
+}
+
 /// Every turning dialect.
 pub fn turning_dialects() -> Vec<Box<dyn TurningPost>> {
-    vec![Box::new(FanucTurning), Box::new(LinuxCncTurning)]
+    vec![
+        Box::new(FanucTurning),
+        Box::new(LinuxCncTurning),
+        Box::new(LinuxCncTurningFanucT),
+    ]
 }
 
 /// The turning dialect with the id.

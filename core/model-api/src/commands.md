@@ -22996,7 +22996,7 @@ machines](#cam-setups-operations-and-machines)) carry it.
 - **A lathe** (`cam_machine_put`): a machine with `"lathe":
   {"turret_stations", "chuck_diameter", "chuck_length", "axes"}` and a
   turning dialect as its `controller` (`fanuc_turning`, `linuxcnc_turning`
-  ([mitcad#2425](#cam-linuxcnc-on-a-lathe-mitcad2425)); a milling
+  or `linuxcnc_turning_fanuc_t` ([mitcad#2425](#cam-linuxcnc-on-a-lathe-mitcad2425)); a milling
   dialect is refused, as a turning dialect on a mill is, in words that
   name the kind the dialect writes for). Its `travel`
   and `zones` are in the lathe's axes: X the controlled point's distance
@@ -27053,12 +27053,20 @@ writes for lathes.").
   diameter, I a radius); threads as `G33 Z K` passes, K the lead along
   the move in every block; `M2` and `%` at the end. Read back as LinuxCNC
   reads it before it is given (`cycles` empty).
+- **A remapped T word:** the controller `linuxcnc_turning_fanuc_t`
+  ("LinuxCNC (turning, Fanuc T remap)", listed after `linuxcnc_turning`)
+  writes the same program with each tool change as the Fanuc T word,
+  `T<station><offset> M6` (`T0303 M6`, two digits each) and no G43,
+  whatever `post.tool_length_offset` says: for a lathe whose T is
+  remapped to load the tool and apply its geometry and wear offsets, as
+  LinuxCNC's `sim/axis/lathe-fanucy` sample does.
 - **Refused in words:** live tools ("LinuxCNC (turning) has no live tools
   on a C axis here."), the sub-spindle ("Back face: LinuxCNC (turning)
   has no sub-spindle here."), air blast ("LinuxCNC (turning) has flood
   and mist coolant here, no air blast."), probing the work zero.
 
-Code: `core/cam/src/turning/post.rs` (`LinuxCncTurning`, the dialect's
+Code: `core/cam/src/turning/post.rs` (`LinuxCncTurning` and
+`LinuxCncTurningFanucT`, the dialect's
 thread words, control and hand-over), `check.rs` (`check_program_as`,
 `Control::LinuxCnc`). Tests: `core/cam/src/turning/linuxcnc_tests.rs`
 (the exact program of a reference part read back move for move; inches,
@@ -27067,7 +27075,8 @@ thread's K; the refusals; the reading refusing a Fanuc control's codes),
 `core/cam/tests/sim/linuxcnc_lathe_sim.rs` (`core.cam_linuxcnc_sim`: a shaft
 through LinuxCNC's own interpreter, `MITCAD_LINUXCNC_SIM`),
 `core/model-tests/cam/src/turning_tests.rs`
-(`a_lathe_on_linuxcnc_posts_longhand`).
+(`a_lathe_on_linuxcnc_posts_longhand`,
+`a_lathe_on_linuxcnc_with_a_remapped_t_word`).
 
 ## A join that does not reach as far as its bodies (mitcad#2384)
 
