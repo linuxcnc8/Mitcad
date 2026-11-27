@@ -276,7 +276,7 @@ fn linuxcnc_states_its_modes_again_after_the_block() {
     let text = turning_post(&program, &LinuxCncTurning, &PostSettings::default()).unwrap();
     assert!(
         text.contains(
-            "(MANUAL CODE END)\nG21 G18 G7 G90 G91.1 G40 G80 G95\nG64 P0.01\nG54\nM9\nM5\nG0 X100. Z100.\nM2\n%\n"
+            "(MANUAL CODE END)\nG21 G18 G7 G90 G91.1 G40 G80 G95\nG64 P0.01\nG54\nM9\nM5\nG0 X100. Z100.\nG97\nM2\n%\n"
         ),
         "{text}"
     );

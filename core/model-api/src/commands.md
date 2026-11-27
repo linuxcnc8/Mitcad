@@ -27051,7 +27051,7 @@ writes for lathes.").
   (ft/min in inches) or `G97 S<rpm> M3`, started again after each change
   (M6 stops it there); coolant `M8`, mist `M7`, `M9`; G0 to G3 (X a
   diameter, I a radius); threads as `G33 Z K` passes, K the lead along
-  the move in every block; `M2` and `%` at the end. Read back as LinuxCNC
+  the move in every block; `G97`, `M2` and `%` at the end. Read back as LinuxCNC
   reads it before it is given (`cycles` empty).
 - **Refused in words:** live tools ("LinuxCNC (turning) has no live tools
   on a C axis here."), the sub-spindle ("Back face: LinuxCNC (turning)

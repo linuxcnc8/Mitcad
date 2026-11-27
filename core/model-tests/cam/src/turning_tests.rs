@@ -439,7 +439,7 @@ fn a_lathe_on_linuxcnc_posts_longhand() {
     for code in ["G71", "G70", "G76", "G50", "G99", "G32"] {
         assert!(!text.contains(code), "{code} in {text}");
     }
-    assert!(text.ends_with("M2\n%\n"), "{text}");
+    assert!(text.ends_with("M5\nG97\nM2\n%\n"), "{text}");
 
     // The milling dialect of the same control does not post for a lathe.
     let refused_post = doc

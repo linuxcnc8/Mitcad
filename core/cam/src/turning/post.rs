@@ -750,7 +750,7 @@ impl TurningPost for FanucTurning {
 ///   coordinates with incremental arc centres (G90 G91.1), no nose radius
 ///   compensation (G40, the toolpaths compensate it), no cycle (G80),
 ///   feeds per revolution (G95), corners blended within the arc tolerance
-///   (G64 P) and the work offset. It ends with M2.
+///   (G64 P) and the work offset. It ends with G97 and M2.
 /// - Facing, roughing, finishing, grooving and parting off are their
 ///   moves (G0 to G3): no stock removal or finishing cycle, even when the
 ///   settings ask for canned cycles (the program says so in a comment).
@@ -791,7 +791,10 @@ impl TurningPost for LinuxCncTurning {
         out.line(format!("G64 P{}", out.len(out.arc_tolerance)));
     }
 
+    // G97 before the end: the program leaves the spindle in constant rpm
+    // itself, without relying on what M2 resets on a given control.
     fn footer(&self, out: &mut TurnOutput, _program: &TurningProgram) {
+        out.line("G97");
         out.line("M2");
         out.raw("%");
     }
