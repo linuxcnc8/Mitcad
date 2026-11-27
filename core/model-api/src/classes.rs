@@ -863,6 +863,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("gravity", Model),
     // CAM (mitcad#1013); the machine library reads its folders.
     ("cam_setups", Model),
+    ("cam_setup_work", Model),
     ("cam_operations", Model),
     ("cam_toolpaths", Model),
     ("cam_post", Model),

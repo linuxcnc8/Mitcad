@@ -10,6 +10,8 @@
 // inside it and the toolpaths over it.
 #include <algorithm>
 #include <cstddef>
+#include <tuple>
+#include <vector>
 
 #include <QColor>
 #include <QString>
@@ -17,14 +19,18 @@
 
 #include <AIS_InteractiveContext.hxx>
 #include <AIS_InteractiveObject.hxx>
+#include <AIS_Trihedron.hxx>
 #include <Aspect_TypeOfLine.hxx>
 #include <Graphic3d_ArrayOfSegments.hxx>
 #include <Graphic3d_ArrayOfTriangles.hxx>
 #include <Graphic3d_AspectFillArea3d.hxx>
 #include <Graphic3d_AspectLine3d.hxx>
 #include <Graphic3d_Group.hxx>
+#include <Geom_Axis2Placement.hxx>
 #include <Graphic3d_MaterialAspect.hxx>
+#include <Graphic3d_TransformPers.hxx>
 #include <Graphic3d_ZLayerId.hxx>
+#include <Prs3d_DatumAspect.hxx>
 #include <Prs3d_Presentation.hxx>
 #include <PrsMgr_PresentationManager.hxx>
 #include <Quantity_Color.hxx>
@@ -260,6 +266,55 @@ void OcctViewer::logCamUncutStock() {
     m_loggedCamUncutStock = logged;
     qDebug().noquote() << logged;
   }
+}
+
+void OcctViewer::setCamWorkZeros(const std::vector<cam::WorkZero>& zeros) {
+  for (const occ::handle<AIS_InteractiveObject>& shown : m_camWorkZeros) {
+    m_context->Remove(shown, false);
+  }
+  m_camWorkZeros.clear();
+  for (const cam::WorkZero& zero : zeros) {
+    const auto dir = [](const cam::Point3& v) { return gp_Dir(v[0], v[1], v[2]); };
+    // About its own origin, held at the work zero at one size on the
+    // screen (the zoom persistence's anchor).
+    occ::handle<Geom_Axis2Placement> axes =
+        new Geom_Axis2Placement(gp_Pnt(0.0, 0.0, 0.0), dir(zero.frame.z), dir(zero.frame.x));
+    occ::handle<AIS_Trihedron> arrows = new AIS_Trihedron(axes);
+    // Solid arrows (shaded cylinders and cones), easy to see over the part.
+    arrows->SetDatumDisplayMode(Prs3d_DM_Shaded);
+    // A lathe's X and Z (Y is unused there), a mill's three. Its own datum
+    // aspect first: a new trihedron has none (null) until one is set.
+    occ::handle<Prs3d_DatumAspect> datum = new Prs3d_DatumAspect();
+    datum->SetDrawDatumAxes(zero.lathe ? Prs3d_DatumAxes_XZAxes : Prs3d_DatumAxes_XYZAxes);
+    arrows->Attributes()->SetDatumAspect(datum);
+    arrows->SetSize(70.0);
+    // Z red, X grey, Y green, labelled.
+    const Quantity_Color red(0.85, 0.1, 0.1, Quantity_TOC_sRGB);
+    const Quantity_Color grey = m_backgroundDark ? Quantity_Color(0.85, 0.85, 0.85, Quantity_TOC_sRGB)
+                                                 : Quantity_Color(0.35, 0.35, 0.35, Quantity_TOC_sRGB);
+    const Quantity_Color green(0.1, 0.6, 0.2, Quantity_TOC_sRGB);
+    for (const auto& [axis, arrow, color] :
+         {std::tuple{Prs3d_DatumParts_XAxis, Prs3d_DatumParts_XArrow, grey},
+          std::tuple{Prs3d_DatumParts_YAxis, Prs3d_DatumParts_YArrow, green},
+          std::tuple{Prs3d_DatumParts_ZAxis, Prs3d_DatumParts_ZArrow, red}}) {
+      arrows->SetDatumPartColor(axis, color);
+      arrows->SetArrowColor(axis, color);
+      arrows->SetTextColor(axis, color);
+      arrows->SetDatumPartColor(arrow, color);
+    }
+    const cam::Point3& at = zero.frame.origin;
+    arrows->SetTransformPersistence(new Graphic3d_TransformPers(Graphic3d_TMF_ZoomPers, gp_Pnt(at[0], at[1], at[2])));
+    // Shown, never picked (no selection mode), over the bodies and stock.
+    m_context->Display(arrows, 0, -1, false);
+    m_context->SetZLayer(arrows, Graphic3d_ZLayerId_Topmost);
+    m_camWorkZeros.push_back(arrows);
+  }
+  const QString logged = cam::workZerosLog(zeros);
+  if (logged != m_loggedCamWorkZeros) {
+    m_loggedCamWorkZeros = logged;
+    qDebug().noquote() << logged;
+  }
+  sceneChanged();
 }
 
 } // namespace mitcad

@@ -30572,6 +30572,13 @@ every program starts with the same notice as comments.
 - **Messages** say what is wrong in words (no names of faces or
   edges, no ids or coordinates); the operations' and setups' own names
   lead them.
+- **Work zeros:** each visible setup's work zero is marked in the view
+  with arrows, the same size on the screen at any zoom, over the bodies
+  and never picked: X grey and Z red on a lathe (Y is unused there), X,
+  Y green and Z on a mill. While New Setup is open its setup's arrows
+  follow the panel's inputs (the `cam_setup_work` query), also for a
+  setup whose eye is off, and go when it closes; log `CAM work zeros:
+  Setup 1 (lathe) at (0, 0, 10)` (`none`) when they change.
 - **Logs** (UI tests): `CAM setup panel: machine router`, `CAM operation
   panel contour: setup Setup 1, tool 1`, `CAM setup added: Setup 1`
   (`edited`), `CAM operation added: Contour 1 to Setup 1` (`edited: …

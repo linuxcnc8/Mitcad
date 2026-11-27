@@ -3465,6 +3465,12 @@ private:
   // current operation's highlighted, Simulate's tool).
   void followCam();
   void updateCamToolpaths();
+  // The visible setups' work zeros with the setup panel's (its setup as
+  // the panel has it, while it is open) to the view.
+  void showCamWorkZeros();
+  // The setup panel's work zero for its fields (`cam_setup_work`); empty
+  // fields take it away.
+  void previewCamSetupWorkZero(const QJsonObject& fields);
   void drawCamScene();
   // Simulate: a setup's toolpaths played back in CamSimulateDialog, the
   // tool drawn at the place its slider gives.
@@ -3550,6 +3556,11 @@ private:
   std::optional<cam::ToolpathScene::Tool> m_camTool; // Simulate's
   QPointer<CamSimulateDialog> m_camSimulate;
   int m_camCurrentSetup = 0;      // the setup new operations go into
+  // The visible setups' work zeros (updateCamToolpaths), the setup panel's
+  // setup (0: a new one) and its work zero while the panel is open.
+  std::vector<cam::WorkZero> m_camWorkZeros;
+  int m_camPanelSetup = 0;
+  std::optional<cam::WorkZero> m_camPanelWorkZero;
   int m_camCurrentOperation = 0;  // its Browser row selected, or Simulate's
   int m_camEditedOperation = 0;   // its panel open
   QByteArray m_camDrawnKey;       // the setups and eyes the toolpaths were read for
