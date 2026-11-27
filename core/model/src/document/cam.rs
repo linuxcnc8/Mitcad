@@ -225,6 +225,10 @@ const NO_MACHINE: &str = "Choose a machine for the setup: the tools are in its t
 /// bodies' surfaces (mm): the toolpaths follow the meshes.
 pub const CAM_SURFACE_DEVIATION: f64 = 0.005;
 
+/// A lathe's own work zero asked of a mill's setup.
+const LATHE_ZERO_ON_MILL: &str = "The front or back of the part and the front of the stock are \
+                                  work zeros of a lathe: pick a stock point or a point.";
+
 impl<K: Kernel> Document<K> {
     /// The design's CAM: its machines and setups.
     pub fn cam(&self) -> &CamState {
@@ -512,6 +516,9 @@ impl<K: Kernel> Document<K> {
         let origin = match &setup.wcs.origin {
             WcsOrigin::Stock { corner } => corner.of(min, max),
             WcsOrigin::Point { at, occurrence } => axes.to_work(self.cam_point(at, occurrence)?),
+            WcsOrigin::PartFront | WcsOrigin::StockFront | WcsOrigin::PartBack => {
+                return Err(LATHE_ZERO_ON_MILL.to_owned());
+            }
         };
         let frame = WorkFrame {
             origin: axes.to_model(origin),
@@ -1341,7 +1348,20 @@ impl<K: Kernel> Document<K> {
                 ));
             }
         }
-        if let WcsOrigin::Point { at, occurrence } = &setup.wcs.origin {
+        // A lathe's own work zeros, and a flat face across the spindle
+        // axis as the point (its Z), only on a lathe.
+        let on_lathe = setup
+            .machine
+            .as_ref()
+            .and_then(|m| cam.machine(m))
+            .is_some_and(|m| m.machine.lathe.is_some());
+        if setup.wcs.origin.lathe_only() && !on_lathe {
+            return Err(invalid(LATHE_ZERO_ON_MILL));
+        }
+        if let WcsOrigin::Point { at, occurrence } = &setup.wcs.origin
+            && self.cam_point(at, occurrence).is_err()
+            && !(on_lathe && self.resolve_plane(at).is_ok())
+        {
             self.cam_point(at, occurrence).map_err(invalid)?;
         }
         // Each manual G-code block after an operation of the setup

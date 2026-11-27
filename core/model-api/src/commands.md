@@ -35032,7 +35032,10 @@ step that recomputes nothing (none when nothing changes).
 - **Work coordinates** (`wcs`): `origin` `{"kind": "stock", "corner":
   "top_front_left"}` (also `top_front_right`, `top_back_left`,
   `top_back_right`, `top_center`, `bottom_front_left`, `bottom_center`;
-  the default) or `{"kind": "point", "at": <a point reference>}`; `z` a
+  the default) or `{"kind": "point", "at": <a point reference>}`; on a
+  lathe also `{"kind": "part_front"}`, `"stock_front"` or `"part_back"`
+  (refused on a mill: "The front or back of the part and the front of the
+  stock are work zeros of a lathe: pick a stock point or a point."); `z` a
   planar face, plane or axis reference (Z along its outward normal or
   axis; the design's Z when left out); `x` an axis reference (X along
   it). References are those of features ([References to geometry](#references-to-geometry)).
@@ -38130,7 +38133,13 @@ machines](#cam-setups-operations-and-machines)) carry it.
 - **A lathe setup:** the work Z is the spindle axis, `wcs.z` an axis or
   a cylindrical face (the design's Z through the middle of the bodies
   when left out), pointing away from the chuck; the work zero on the axis
-  at the part's face (or at the Z of `wcs.origin`'s point); `stock`
+  at the part's front (a stock point, `part_front`), the stock's front
+  (`stock_front`: the part's front and the stock in front of it), the
+  part's back (`part_back`), or the Z of `wcs.origin`'s point (a point,
+  or a flat face or plane across the axis: "The face picked as the work
+  zero must be flat across the spindle axis." otherwise); that place
+  has the Z of `lathe.origin_z` (0 when left out: the work zero there;
+  -50 puts the work zero 50 mm in front of it); `stock`
   `around_bodies` is a bar: `side` on the radius, `top` in front of the
   face, `bottom` behind the back; or a stock `body`. `lathe`
   `{"stock_bore" (a diameter: a tube or a drilled hole), "stock_diameter"
@@ -38141,7 +38150,8 @@ machines](#cam-setups-operations-and-machines)) carry it.
   shorter than the part and `top` is refused in words, a stock `body`
   keeps its own size), "change_diameter",
   "change_z" (the tool change position; 50 mm clear of the stock when
-  left out), "program_number" (O1000), "chuck_gap" (how far the jaws are
+  left out), "origin_z" (the Z of the work zero's place), "program_number"
+  (O1000), "chuck_gap" (how far the jaws are
   behind the stock's back, for the lathe check), "spun_target" (true: the
   turned profile is the bodies spun about the axis, [Turning limits and
   the spun target](#cam-turning-limits-and-the-spun-target-mitcad2629))}`,

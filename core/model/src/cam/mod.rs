@@ -895,6 +895,25 @@ pub enum WcsOrigin {
         #[serde(default, skip_serializing_if = "OccurrencePath::is_empty")]
         occurrence: OccurrencePath,
     },
+    /// On a lathe: the part's front, the end away from the chuck (the
+    /// work zero a stock point gives there too).
+    PartFront,
+    /// On a lathe: the stock's front, the part's front and the stock left
+    /// in front of it.
+    StockFront,
+    /// On a lathe: the part's back, the end towards the chuck.
+    PartBack,
+}
+
+impl WcsOrigin {
+    /// Whether it is a lathe's own (the part's or the stock's front, the
+    /// part's back), refused on a mill.
+    pub fn lathe_only(&self) -> bool {
+        matches!(
+            self,
+            WcsOrigin::PartFront | WcsOrigin::StockFront | WcsOrigin::PartBack
+        )
+    }
 }
 
 impl Default for WcsOrigin {
@@ -1014,6 +1033,11 @@ pub struct LatheSetup {
     pub change_diameter: Option<CamValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_z: Option<CamValue>,
+    /// The Z the work zero's place has (the setup's `wcs.origin`): 0, the
+    /// work zero there, when left out; -50 puts the work zero 50 mm in
+    /// front of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_z: Option<CamValue>,
     /// The program's number (`O1000`), 1 to 9999.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_number: Option<u32>,
@@ -1132,6 +1156,7 @@ impl LatheSetup {
             &self.change_diameter,
             &self.change_z,
             &self.chuck_gap,
+            &self.origin_z,
         ]
         .into_iter()
         .flatten()
@@ -1152,6 +1177,7 @@ impl LatheSetup {
             &mut self.change_diameter,
             &mut self.change_z,
             &mut self.chuck_gap,
+            &mut self.origin_z,
         ]
         .into_iter()
         .flatten()

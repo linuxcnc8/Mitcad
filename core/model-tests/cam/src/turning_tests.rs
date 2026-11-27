@@ -106,6 +106,124 @@ fn turned() -> Document<MockKernel> {
     doc
 }
 
+/// A lathe setup's work zero along the spindle axis: the part's front
+/// (also what a stock point gives), the stock's front, the part's back, or
+/// a point or a flat face across the axis picked; Origin Z gives that place
+/// a Z of its own. The block's part runs from Z 0 to -10 at its front, the
+/// stock 1 mm in front of it and 5 behind.
+#[test]
+fn a_lathe_setup_puts_its_work_zero_where_it_is_told() {
+    let mut doc = turned();
+    // (origin, Origin Z) -> the stock's face and back, the part's face
+    // and back, the work zero's design Z.
+    let cases = [
+        (
+            json!({"kind": "stock", "corner": "top_front_left"}),
+            None,
+            [1.0, -15.0, 0.0, -10.0, 10.0],
+        ),
+        (
+            json!({"kind": "part_front"}),
+            None,
+            [1.0, -15.0, 0.0, -10.0, 10.0],
+        ),
+        (
+            json!({"kind": "stock_front"}),
+            None,
+            [0.0, -16.0, -1.0, -11.0, 11.0],
+        ),
+        (
+            json!({"kind": "part_back"}),
+            None,
+            [11.0, -5.0, 10.0, 0.0, 0.0],
+        ),
+        (
+            json!({"kind": "part_front"}),
+            Some(5),
+            [6.0, -10.0, 5.0, -5.0, 5.0],
+        ),
+        (
+            json!({"kind": "part_back"}),
+            Some(-10),
+            [1.0, -15.0, 0.0, -10.0, 10.0],
+        ),
+        // The plane the block stands on, across the axis: its back.
+        (
+            json!({"kind": "point", "at": "xy"}),
+            None,
+            [11.0, -5.0, 10.0, 0.0, 0.0],
+        ),
+    ];
+    for (origin, origin_z, [stock_face, stock_back, face, back, zero]) in cases {
+        let lathe = match origin_z {
+            Some(z) => json!({"program_number": 2001, "origin_z": z}),
+            None => json!({"program_number": 2001}),
+        };
+        command(
+            &mut doc,
+            json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {
+                "wcs": {"origin": origin}, "lathe": lathe}}),
+        );
+        let setups = query(&doc, json!({"query": "cam_setups"}));
+        let work = &setups["setups"][0]["work"];
+        let turning = &work["turning"];
+        let case = format!("{origin} {origin_z:?}: {work}");
+        assert_eq!(turning["part"]["stock_face"], json!(stock_face), "{case}");
+        assert_eq!(turning["stock_back"], json!(stock_back), "{case}");
+        let outside = turning["part"]["outside"].as_array().unwrap();
+        assert_eq!(outside.first().unwrap()["z"], json!(face), "{case}");
+        assert_eq!(outside.last().unwrap()["z"], json!(back), "{case}");
+        assert_eq!(work["origin"][2], json!(zero), "{case}");
+    }
+    // The program follows: facing at the stock's front, now Z 0.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {
+            "wcs": {"origin": {"kind": "stock_front"}}, "lathe": {"program_number": 2001}}}),
+    );
+    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let post = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let text = post["text"].as_str().unwrap();
+    assert!(
+        text.contains("\nZ-1.\n") || text.contains(" Z-1.\n"),
+        "{text}"
+    );
+
+    // A face that is not across the axis is refused in words.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {
+            "wcs": {"origin": {"kind": "point",
+                               "at": {"origin": [0, 0, 0], "normal": [1, 0, 1]}}}}}),
+    );
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    let work = setups["setups"][0]["work"].to_string();
+    assert!(
+        work.contains("The face picked as the work zero must be flat across the spindle axis."),
+        "{work}"
+    );
+
+    // A mill's setup does not take a lathe's own work zero.
+    let mut mill = Document::new(MockKernel::default());
+    command(
+        &mut mill,
+        json!([
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": "F1", "corner": [0, 0], "width": 40, "height": 30},
+            {"cmd": "add_feature", "def": {"type": "extrude", "profiles": [{"sketch": "F1", "region": R}],
+              "extent": {"type": "distance", "distance": 10}, "operation": "new_body"}},
+        ]),
+    );
+    assert_eq!(
+        refused(
+            &mut mill,
+            json!({"cmd": "cam_setup_add", "setup": {"wcs": {"origin": {"kind": "stock_front"}}}})
+        ),
+        "The front or back of the part and the front of the stock are work zeros of a lathe: \
+         pick a stock point or a point."
+    );
+}
+
 #[test]
 fn a_lathe_setup_turns_posts_checks_and_simulates() {
     let mut doc = turned();
