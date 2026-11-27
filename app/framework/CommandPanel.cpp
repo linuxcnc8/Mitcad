@@ -1499,6 +1499,16 @@ CommandPanel::Row* CommandPanel::createRow(const InputDef& input, const QString&
       suggest.stepLimit.minimum = input.stepMinimum;
       suggest.stepLimit.above = input.stepAboveMinimum;
       ParameterField::attach(row.edit, suggest);
+      // Room for a value such as "-1234.5 mm" beside its fx and its step
+      // buttons: a value narrower than its label leaves goes under the
+      // label (the form's WrapLongRows) instead of being cut to a few
+      // characters in a narrow panel (the Floating layout's card).
+      const ParameterField* attached = ParameterField::of(row.edit);
+      const int stepRoom = attached != nullptr && attached->stepButtons() != nullptr
+                               ? ParameterField::stepButtonsRoom(row.edit)
+                               : 0;
+      row.edit->setMinimumWidth(row.edit->fontMetrics().horizontalAdvance(QStringLiteral("-1234.5 mm")) + 28 +
+                                stepRoom);
     } else {
       row.edit->installEventFilter(this); // Tab to the next field (mitcad#1181)
     }
@@ -1595,7 +1605,9 @@ CommandPanel::Row* CommandPanel::createRow(const InputDef& input, const QString&
       const int steps = stepping != nullptr && stepping->stepButtons() != nullptr
                             ? ParameterField::stepButtonsRoom(row.edit)
                             : 0;
-      row.edit->setMaximumWidth(row.edit->fontMetrics().horizontalAdvance(QStringLiteral("00.000")) + 24 + steps);
+      const int narrow = row.edit->fontMetrics().horizontalAdvance(QStringLiteral("00.000")) + 24 + steps;
+      row.edit->setMinimumWidth(narrow);
+      row.edit->setMaximumWidth(narrow);
       line->addWidget(row.edit);
       field = both;
     }
