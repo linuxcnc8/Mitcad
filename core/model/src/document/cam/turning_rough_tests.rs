@@ -101,8 +101,9 @@ fn a_deep_finish_follows_the_roughings_before_it() {
         9,
         json!({"kind": {"type": "turn_finish", "side": "outside", "plunge": "free"}, "tool": 2}),
     );
-    let compute =
-        |earlier: &[&CamOperation]| doc.turn_compute_operation(&tf, &machine, &finish, earlier);
+    let compute = |earlier: &[&CamOperation]| {
+        doc.turn_compute_operation(&tf, &machine, &finish, earlier, &[])
+    };
     let too_deep = "The undercut is 2 mm deep (radius), 0.5 mm deeper than the insert's depth of cut (1.5 mm): rough it first with a Turn Roughing that plunges, finish it with Don't plunge, or with an insert that cuts that deep.";
 
     // No roughing: the undercut's depth.

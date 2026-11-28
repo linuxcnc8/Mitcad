@@ -576,7 +576,8 @@
             "make.cam_turn_finish",
             "make.cam_turn_groove",
             "make.cam_turn_part_off",
-            "make.cam_turn_thread"
+            "make.cam_turn_thread",
+            "make.cam_points_profile"
           ]
         },
         {

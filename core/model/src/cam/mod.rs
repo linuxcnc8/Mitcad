@@ -1014,6 +1014,10 @@ pub struct LatheSetup {
     pub change_diameter: Option<CamValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_z: Option<CamValue>,
+    /// Points profiles (rows of points, as a table), which turning
+    /// operations may follow in place of the model's section.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<PointsProfile>,
     /// The program's number (`O1000`), 1 to 9999.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program_number: Option<u32>,
@@ -1122,8 +1126,39 @@ pub struct HandOverSetup {
     pub work_offset: Option<u8>,
 }
 
+/// A points profile of a lathe setup: rows of points through which a
+/// turning operation's contour runs in order, with straight lines and a
+/// radius or chamfer at a row's corner (`mitcad_cam` `turning::points`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PointsProfile {
+    /// Unique in the setup; operations name it (`turning.profile`).
+    pub id: u32,
+    pub name: String,
+    #[serde(default)]
+    pub points: Vec<PointsRow>,
+}
+
+/// A row of a points profile: X a diameter, Z from the work zero; either
+/// left out with the angle of the line from the row before (degrees from
+/// +Z, counterclockwise with X up: 180 along the axis towards the chuck);
+/// a radius at the corner, or a chamfer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PointsRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<CamValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<CamValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<CamValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner: Option<CamValue>,
+    /// The corner is a chamfer, not a radius.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chamfer: bool,
+}
+
 impl LatheSetup {
-    fn values(&self) -> Vec<&CamValue> {
+    fn values(&self) -> Vec<(&CamValue, ValueKind)> {
         let hand_over = self.hand_over.as_ref();
         [
             &self.stock_bore,
@@ -1140,10 +1175,26 @@ impl LatheSetup {
                 .into_iter()
                 .flatten()
         }))
+        .map(|v| (v, ValueKind::Length))
+        .chain(
+            self.profiles
+                .iter()
+                .flat_map(|p| p.points.iter())
+                .flat_map(|r| {
+                    [
+                        (&r.x, ValueKind::Length),
+                        (&r.z, ValueKind::Length),
+                        (&r.angle, ValueKind::Angle),
+                        (&r.corner, ValueKind::Length),
+                    ]
+                    .into_iter()
+                    .filter_map(|(v, k)| v.as_ref().map(|v| (v, k)))
+                }),
+        )
         .collect()
     }
 
-    fn values_mut(&mut self) -> Vec<&mut CamValue> {
+    fn values_mut(&mut self) -> Vec<(&mut CamValue, ValueKind)> {
         let hand_over = self.hand_over.as_mut();
         [
             &mut self.stock_bore,
@@ -1160,6 +1211,22 @@ impl LatheSetup {
                 .into_iter()
                 .flatten()
         }))
+        .map(|v| (v, ValueKind::Length))
+        .chain(
+            self.profiles
+                .iter_mut()
+                .flat_map(|p| p.points.iter_mut())
+                .flat_map(|r| {
+                    [
+                        (&mut r.x, ValueKind::Length),
+                        (&mut r.z, ValueKind::Length),
+                        (&mut r.angle, ValueKind::Angle),
+                        (&mut r.corner, ValueKind::Length),
+                    ]
+                    .into_iter()
+                    .filter_map(|(v, k)| v.as_mut().map(|v| (v, k)))
+                }),
+        )
         .collect()
     }
 }
@@ -1627,6 +1694,10 @@ pub struct TurningInput {
     /// out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_x: Option<CamValue>,
+    /// A points profile of the setup (its id) the roughing or finishing
+    /// follows in place of the model's section; none: the model's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<u32>,
 }
 
 impl CamOperation {
@@ -1860,7 +1931,7 @@ impl CamSetup {
             ]);
         }
         if let Some(lathe) = &self.lathe {
-            out.extend(lathe.values().into_iter().map(|v| (v, ValueKind::Length)));
+            out.extend(lathe.values());
         }
         out
     }
@@ -1877,12 +1948,7 @@ impl CamSetup {
             ]);
         }
         if let Some(lathe) = &mut self.lathe {
-            out.extend(
-                lathe
-                    .values_mut()
-                    .into_iter()
-                    .map(|v| (v, ValueKind::Length)),
-            );
+            out.extend(lathe.values_mut());
         }
         out
     }
@@ -2130,6 +2196,16 @@ pub fn check_setup(setup: &CamSetup) -> Result<(), String> {
                 "The manual G-code {} has more than {MAX_MANUAL_LINES} lines.",
                 block.name
             ));
+        }
+    }
+    // Points profiles: each with a name, their ids apart.
+    if let Some(lathe) = &setup.lathe {
+        let mut ids = std::collections::HashSet::new();
+        for profile in &lathe.profiles {
+            check_name(&profile.name, "points profile")?;
+            if !ids.insert(profile.id) {
+                return Err("Two points profiles of a setup have one id.".to_owned());
+            }
         }
     }
     Ok(())

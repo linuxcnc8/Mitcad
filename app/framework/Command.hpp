@@ -706,6 +706,15 @@ struct InputDef {
   // rows whose order matters (mitcad#2506: a lathe setup's blocks of manual
   // G-code); CommandState::moveRow.
   bool orderedRows = false;
+  // List of values and texts: a grid, as lathe CAM programs give a table
+  // of points (a turning setup's points profile): the children's labels
+  // once as the columns' headings, then each row on one line (its number,
+  // a compact field per child, its remove button), the fields sharing the
+  // panel's width, without their fx and step buttons (a parameter name
+  // typed is still offered, and the right-click menu still inserts one).
+  // An empty field shows what its child's autoText works out for its row
+  // (CommandState::rowIndex) as its placeholder, without "Auto".
+  bool gridRows = false;
 
   // Shown only while this holds (for a list's input: of its row's state).
   std::function<bool(const CommandState&)> visible;
@@ -1115,6 +1124,10 @@ struct InputDef {
     orderedRows = true;
     return *this;
   }
+  InputDef& asGrid() {
+    gridRows = true;
+    return *this;
+  }
 
   // A choice's options in a state.
   QVector<QPair<QString, QString>> choicesIn(const CommandState& state) const {
@@ -1247,6 +1260,13 @@ public:
     CommandState all = *this;
     all.m_prefix.clear();
     return all;
+  }
+  // The row a row's state is of (row()), -1 in the whole state.
+  int rowIndex() const {
+    const qsizetype dot = m_prefix.lastIndexOf(QLatin1Char('.'), -2);
+    bool number = false;
+    const int index = dot < 0 ? -1 : m_prefix.mid(dot + 1, m_prefix.size() - dot - 2).toInt(&number);
+    return number ? index : -1;
   }
   void removeRow(const QString& list, int index);
   // A row moved to another place in its list, the rows between shifted

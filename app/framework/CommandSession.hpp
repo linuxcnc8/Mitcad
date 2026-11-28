@@ -692,6 +692,8 @@ private:
   // The inputs' row notes (InputDef::rowNote) read again and shown; true
   // when one changed.
   bool refreshRowNotes();
+  // The worked-out values in a grid's empty fields (InputDef::gridRows).
+  void refreshGridPlaceholders();
   // The value fields' marks (InputDef::markFor, mitcad#980) logged where
   // they changed: "Panel <command> <input> mark: <tooltip>", "... mark
   // cleared".

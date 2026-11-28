@@ -1473,6 +1473,8 @@ named_enum! {
         "cam_operations" => CamOperations(cam::OperationsQuery),
         "cam_toolpaths" => CamToolpaths(cam::ToolpathsQuery),
         "cam_post" => CamPost(cam::PostQuery),
+        // The contour a points profile's rows make, for its panel.
+        "cam_points_path" => CamPointsPath(cam::PointsPathQuery),
         "cam_machines" => CamMachines,
         "cam_dialects" => CamDialects,
         "cam_library" => CamLibrary(cam::LibraryQuery),
@@ -2429,6 +2431,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamOperations(query) => cam::operations(self, &query)?,
             Query::CamToolpaths(query) => cam::toolpaths(self, &query)?,
             Query::CamPost(query) => cam::post(self, &query)?,
+            Query::CamPointsPath(query) => cam::points_path(self, &query)?,
             Query::CamMachines => self.cam_machines_json(),
             Query::CamDialects => cam::dialects(),
             Query::CamLibrary(query) => cam::library_json(self, &query),

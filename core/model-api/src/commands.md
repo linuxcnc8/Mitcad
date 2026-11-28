@@ -35134,6 +35134,7 @@ step that recomputes nothing (none when nothing changes).
 | `cam_operations` | `setup` | `{setup, operations}` as above |
 | `cam_toolpaths` | `setup`, `operations` (ids; all when left out) | `{setup, work, operations: [{id, name, state, toolpath: {moves: [{kind: rapid \| line \| arc, to, feed, center, ccw}]}, tool, spindle_rpm, cut_length, duration, bounds, error}], findings}`: computed now, in work coordinates (`work` places them in the model); `findings` the machine check's (`{message, operation, at}`) when the setup has `placement` and every operation computed |
 | `cam_post` | `setup`, `dialect`, `units` (`millimetres`, `inches`) | `{text, extension, dialect, label, units}`: the setup's G-code, starting (after a tape mark) with four comment lines saying that MitCad CAM is highly experimental and the code is to be checked in a simulator and run with care before cutting, written even when comments are off. Refused while an operation fails or the setup has no machine, or when MitCad does not write for the dialect (the setup's, else its machine's controller): "MitCad does not write G-code for that controller." ("lathe G-code" on a lathe) |
+| `cam_points_path` | `setup` (a lathe setup), `points` (a points profile's rows, as `lathe.profiles` keeps them) | `{work, toolpath: {moves}}`: the contour the rows make, as Points Profile draws it while its panel is open: a rapid to the first point, then lines and arcs along the rows with their corners, in work coordinates (`work` as `cam_setups` gives it); `{error}` in words when the rows cannot be made ("The first point needs both X and Z."). The design is unchanged. Refused for a setup not on a lathe |
 | `cam_machines` | | `machines`: each with its `tools` and `used_by` (setup ids) |
 | `cam_dialects` | | `dialects`: `[{id, label, extension}]` |
 | `cam_library` | `project` | `machines`: `[{library, id, name, controller, version, tools, path, in_design}]`, `folders`, `problems` |
@@ -38146,6 +38147,25 @@ machines](#cam-setups-operations-and-machines)) carry it.
   turned profile is the bodies spun about the axis, [Turning limits and
   the spun target](#cam-turning-limits-and-the-spun-target-mitcad2629))}`,
   cleared by null.
+  `lathe.profiles`: points profiles `[{"id", "name", "points": [{"x" (a
+  diameter), "z", "angle", "corner", "chamfer"}]}]` (ids apart, a name
+  each; "Two points profiles of a setup have one id." otherwise). Each
+  row is a point the contour runs through in order with straight lines;
+  a row may leave out `x` or `z` and give `angle` (degrees from +Z,
+  counterclockwise with X up: 180 along the axis towards the chuck, 90
+  straight out) for the line from the row before, the first row giving
+  both; `corner` is a radius at that point (with `chamfer` true a chamfer
+  of that size). Refused in words when the profile is used: "Points
+  profile Step: The first point needs both X and Z.", "…: Point 3 needs X
+  and Z, or one of them and the angle of the line to it.", "…: a line at
+  180 degrees never reaches the coordinate given.", "…: the corner's
+  radius (3) does not fit on its lines.". A roughing or finishing with
+  `turning.profile` (a profile's id) follows the profile in place of the
+  model's section on its side; one starting behind the part's face has
+  the stock's surface in front of it and is entered at its start, as at
+  `limit_from` there ([Turning limits and the spun
+  target](#cam-turning-limits-and-the-spun-target-mitcad2629)): the stock
+  in front is left, the tool goes in no steeper than its entry angle.
   `cam_setups` gives such a setup `"turning": true` and its `work` with
   `turning` `{part, stock_back, change}`: the turned profile (outside and
   bore as chains `{x, z, bulge}`, x a radius) and the stock.

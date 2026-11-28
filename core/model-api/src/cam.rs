@@ -121,6 +121,15 @@ pub(super) struct ToolpathsQuery {
     operations: Option<Vec<u32>>,
 }
 
+/// The `cam_points_path` query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PointsPathQuery {
+    setup: SetupRef,
+    /// A points profile's rows, as a lathe setup's `profiles` keep them.
+    points: Vec<mitcad_model::cam::PointsRow>,
+}
+
 /// The `cam_post` query.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -250,6 +259,14 @@ pub(super) fn toolpaths<K: Kernel>(
     query: &ToolpathsQuery,
 ) -> Result<Value, ApiError> {
     Ok(doc.cam_toolpaths_json(&query.setup, query.operations.as_deref())?)
+}
+
+/// The `cam_points_path` query.
+pub(super) fn points_path<K: Kernel>(
+    doc: &Document<K>,
+    query: &PointsPathQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_points_path_json(&query.setup, &query.points)?)
 }
 
 /// The `cam_post` query.

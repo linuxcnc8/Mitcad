@@ -106,6 +106,164 @@ fn turned() -> Document<MockKernel> {
     doc
 }
 
+/// Points profiles (a lathe setup's `profiles`, rows of points with X a
+/// diameter, an angle in place of a coordinate, a radius or chamfer at a
+/// corner): a roughing or finishing that names one (`turning.profile`)
+/// follows it in place of the model's section; one starting behind the
+/// part's face is entered at its start, as at a limit towards the face,
+/// the stock in front left; editing it puts the operations out of date.
+#[test]
+fn turning_operations_follow_a_points_profile() {
+    let mut doc = turned();
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    let id = |name: &str| {
+        setups["setups"][0]["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == json!(name))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap()
+    };
+    let (roughing, finishing) = (id("Turn Roughing 1"), id("Turn Finishing 1"));
+    let profiles = |rows: Value| {
+        json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {"lathe": {
+        "program_number": 2001,
+        "profiles": [
+            {"id": 1, "name": "Step", "points": rows},
+            {"id": 2, "name": "Neck", "points": [
+                {"x": 36, "z": -4}, {"x": 36, "z": -8}, {"x": 44, "z": -8}]}
+        ]}}})
+    };
+    // A 36 mm front to -6 with a chamfer, out to 40 at 90 degrees, along.
+    command(
+        &mut doc,
+        profiles(json!([
+            {"x": 36, "z": 0}, {"x": 36, "z": -6, "corner": 1, "chamfer": true},
+            {"x": 40, "angle": "90 deg"}, {"x": 40, "z": -10}])),
+    );
+    // The contour the panel draws while it is open (`cam_points_path`): a
+    // rapid to its start, then along the rows, the chamfer cut off; the
+    // design unchanged. Rows that cannot be made: the reason.
+    let drawn = query(
+        &doc,
+        json!({"query": "cam_points_path", "setup": 1, "points": [
+            {"x": 36, "z": 0}, {"x": 36, "z": -6, "corner": 1, "chamfer": true},
+            {"x": 40, "angle": "90 deg"}, {"x": 40, "z": -10}]}),
+    );
+    let moves = drawn["toolpath"]["moves"].as_array().unwrap();
+    assert_eq!(moves[0]["kind"], json!("rapid"), "{drawn}");
+    assert!(drawn["work"]["origin"].is_array(), "{drawn}");
+    // Start, the chamfer's two ends, the shoulder's top, the end: five.
+    assert_eq!(moves.len(), 5, "{drawn}");
+    assert_eq!(
+        query(
+            &doc,
+            json!({"query": "cam_points_path", "setup": 1, "points": [{"x": 36}]}),
+        )["error"],
+        json!("The first point needs both X and Z.")
+    );
+    for op in [roughing, finishing] {
+        command(
+            &mut doc,
+            json!({"cmd": "cam_operation_edit", "operation": op, "changes": {
+                "turning": {"profile": 1}}}),
+        );
+    }
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    assert!(generated.to_string().contains("up_to_date"), "{generated}");
+    let paths = query(
+        &doc,
+        json!({"query": "cam_toolpaths", "setup": 1, "operations": [roughing, finishing]}),
+    );
+    let lowest_in_front = |op: u64| {
+        paths["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == json!(op))
+            .unwrap()["toolpath"]["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| (-6.5..=0.5).contains(&m["to"][2].as_f64().unwrap()))
+            .map(|m| m["to"][0].as_f64().unwrap())
+            .fold(f64::INFINITY, f64::min)
+    };
+    // The roughing down to the 36 mm diameter and its allowance, the
+    // finishing to it (radii).
+    assert!(
+        (lowest_in_front(roughing) - 18.2).abs() < 0.01,
+        "{}",
+        lowest_in_front(roughing)
+    );
+    assert!(
+        (lowest_in_front(finishing) - 18.0).abs() < 0.01,
+        "{}",
+        lowest_in_front(finishing)
+    );
+
+    // Editing the profile puts both out of date.
+    command(
+        &mut doc,
+        profiles(json!([
+            {"x": 34, "z": 0}, {"x": 34, "z": -6}, {"x": 40, "z": -6}, {"x": 40, "z": -10}])),
+    );
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    let state = |op: u64| {
+        setups["setups"][0]["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == json!(op))
+            .unwrap()["state"]
+            .clone()
+    };
+    assert_eq!(state(roughing), json!("out_of_date"));
+    assert_eq!(state(finishing), json!("out_of_date"));
+
+    // Starting behind the face: entered at its start.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": roughing, "changes": {
+            "turning": {"profile": 2},
+            "kind": {"type": "turn_rough", "side": "outside", "plunge": "free"}}}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let rough = generated["setups"][0]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == json!(roughing))
+        .unwrap()
+        .clone();
+    assert_eq!(rough["state"], json!("up_to_date"), "{rough}");
+    // Nothing below the stock's surface in front of the profile's start.
+    let paths = query(
+        &doc,
+        json!({"query": "cam_toolpaths", "setup": 1, "operations": [roughing]}),
+    );
+    for m in paths["operations"][0]["toolpath"]["moves"]
+        .as_array()
+        .unwrap()
+    {
+        let (x, z) = (m["to"][0].as_f64().unwrap(), m["to"][2].as_f64().unwrap());
+        assert!(z <= -4.0 + 1e-6 || x >= 22.0 - 1e-9, "{m}");
+    }
+
+    // Two profiles of one id are refused.
+    assert!(
+        refused(
+            &mut doc,
+            json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {"lathe": {
+                "profiles": [{"id": 1, "name": "A", "points": []},
+                             {"id": 1, "name": "B", "points": []}]}}})
+        )
+        .contains("Two points profiles of a setup have one id.")
+    );
+}
+
 #[test]
 fn a_lathe_setup_turns_posts_checks_and_simulates() {
     let mut doc = turned();

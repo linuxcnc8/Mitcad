@@ -32233,6 +32233,27 @@ an axis; the design's Z through the bodies when none).
   New Setup with a lathe as its machine.", "Give the thread's pitch.",
   "The lathe has no tools yet: add them with Machines and Tools…."; the
   model's refusals are shown as they are.
+- **Points Profile** (`make.cam_points_profile`, in the TURNING group):
+  Setup (a lathe setup), Profile (New profile or one of the setup's, its
+  rows loaded), Name, Points, and Remove this profile for an existing
+  one. Points is a grid (`InputDef::gridRows`), a table of points as
+  lathe CAM programs give it: the headings *X ⌀*, *Z*, *Angle* and
+  *Corner* once, then a line per point (its number, the cells, ✕) and Add
+  Point. X is a diameter; X or Z may be left empty with the Angle of the
+  line from the point before (180 along the axis towards the chuck, 90
+  straight out); Corner takes `R2` (or `2`) for a radius, `C1` for a
+  chamfer. A bare number stays as typed (the design's unit). An empty
+  cell shows in grey what it works out to (X or Z from the angle, the
+  line's angle). Up and Down move between the rows, Enter to the next
+  row, adding a row at the last one; Enter in an empty last row is OK. The contour is drawn in the view as
+  the current operation's while the panel is open (`cam_points_path`,
+  corners included); rows that cannot be made say why, OK disabled. OK
+  writes the setup's `lathe.profiles` (`cam_setup_edit`); fewer than two
+  points are refused. Turn Roughing and Turn Finishing have *Geometry*:
+  From model, or Points: <name> (`turning.profile`). Log `CAM points
+  profile panel: setup 1`, `Panel Points Profile placeholder
+  points.1.x: 36`, `CAM points profile drawn: 10 line(s)`, `CAM points
+  profile: new in Setup 1 (1 profiles)`.
 - **Log lines** (for UI tests): `CAM turning panel turn_rough: setup
   Setup 1, tool 1`, `CAM operation added: Turn Roughing 1 to Setup 1`,
   `CAM turned stock: Setup 1: left 0, 0 gouge(s), 0 rapid cut(s)`, `CAM

@@ -30,8 +30,8 @@ use crate::cam::engine::turning::{
 use crate::cam::engine::{self, Move, Toolpath};
 use crate::cam::outline::{self, Seg, WorkFrame};
 use crate::cam::{
-    CamInput, CamMachine, CamOperation, CamSetup, CamState, CamValue, OperationKind, Stock,
-    ValueKind, WcsOrigin,
+    CamInput, CamMachine, CamOperation, CamSetup, CamState, CamValue, OperationKind, PointsProfile,
+    PointsRow, SetupRef, Stock, ValueKind, WcsOrigin,
 };
 use crate::datum::DatumPlane;
 use crate::ids::BodyUid;
@@ -458,6 +458,69 @@ impl<K: Kernel> Document<K> {
         Ok((spun.outside, spun.inside))
     }
 
+    /// A points profile's chain (radii; X given as diameters), its values
+    /// evaluated with the design's parameters.
+    fn turn_points_chain(&self, profile: &PointsProfile) -> Result<Vec<turn::PV>, String> {
+        self.turn_rows_chain(&profile.points)
+            .map_err(|e| format!("Points profile {}: {e}", profile.name))
+    }
+
+    /// The chain of a points profile's rows; what cannot be made in words.
+    fn turn_rows_chain(&self, points: &[PointsRow]) -> Result<Vec<turn::PV>, String> {
+        let rows = points
+            .iter()
+            .map(|r| {
+                let corner = self
+                    .cam_value(&r.corner, ValueKind::Length)?
+                    .filter(|c| *c != 0.0)
+                    .map(|c| {
+                        if r.chamfer {
+                            turn::Corner::Chamfer(c)
+                        } else {
+                            turn::Corner::Radius(c)
+                        }
+                    });
+                Ok(turn::ProfilePoint {
+                    x: self.cam_value(&r.x, ValueKind::Length)?.map(|d| d / 2.0),
+                    z: self.cam_value(&r.z, ValueKind::Length)?,
+                    angle: self.cam_value(&r.angle, ValueKind::Angle)?,
+                    corner,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        turn::points_chain(&rows)
+    }
+
+    /// The `cam_points_path` query: the contour a points profile's rows
+    /// make on a lathe setup, as Points Profile draws it while its panel
+    /// is open: the setup's `work` (as `cam_setups` gives it) and the
+    /// contour as a toolpath's moves (a rapid to its start, then feeds and
+    /// arcs), or `{"error"}` in words. The design is unchanged.
+    pub fn cam_points_path_json(
+        &self,
+        setup: &SetupRef,
+        points: &[PointsRow],
+    ) -> Result<Value, ModelError> {
+        let index = self.cam_setup_index(setup)?;
+        let setup = &self.state.cam.setups[index];
+        if !self.cam_on_lathe(setup) {
+            return Err(invalid("Points profiles are for a setup on a lathe."));
+        }
+        let chain = match self.turn_rows_chain(points) {
+            Ok(chain) => chain,
+            Err(e) => return Ok(json!({"error": e})),
+        };
+        let mut moves = vec![TurnMove::Rapid {
+            to: [chain[0].x, chain[0].z],
+        }];
+        moves.extend(turn::profile::chain_moves(&chain, 1.0));
+        let path = TurnPath { moves, cycle: None };
+        Ok(json!({
+            "work": Self::turn_frame_json(&self.turn_frame(setup)),
+            "toolpath": Self::turn_view_path(&path),
+        }))
+    }
+
     /// A lathe setup's frame, part and stock at the marker.
     pub(super) fn turn_frame(&self, setup: &CamSetup) -> Result<TurnFrame, String> {
         let params = self.parameters();
@@ -756,6 +819,7 @@ impl<K: Kernel> Document<K> {
         machine: &CamMachine,
         op: &CamOperation,
         earlier: &[&CamOperation],
+        profiles: &[PointsProfile],
     ) -> Result<TurningProgramOp, String> {
         use ValueKind::{Length, Number};
         let tool = machine.tools.get(op.tool).ok_or_else(|| {
@@ -821,6 +885,57 @@ impl<K: Kernel> Document<K> {
                 css
             }
         };
+        // A points profile in place of the model's section: the roughing's
+        // or finishing's side follows it. One that starts behind the part's
+        // face has the stock's surface in front of it and is entered at its
+        // start, as at a limit towards the face (mitcad#2629): the stock in
+        // front is left, the tool goes in no steeper than its entry angle.
+        let profiled;
+        let mut start: Option<f64> = None;
+        let part = match (t.profile, &op.kind) {
+            (None, _) => part,
+            (
+                Some(id),
+                OperationKind::TurnRough { side, .. } | OperationKind::TurnFinish { side, .. },
+            ) => {
+                let profile = profiles.iter().find(|p| p.id == id).ok_or_else(|| {
+                    "The operation's points profile is not in the setup.".to_owned()
+                })?;
+                let mut chain = self.turn_points_chain(profile)?;
+                let first = chain[0].z;
+                let face = part.face_z();
+                if first < face - 1e-6 {
+                    let surface = match side {
+                        TurnSide::Outside => part.stock_radius,
+                        TurnSide::Inside => part.stock_inner_radius,
+                    };
+                    chain.splice(
+                        0..0,
+                        [turn::PV::new(surface, face), turn::PV::new(surface, first)],
+                    );
+                    start = Some(first);
+                }
+                let mut with = part.clone();
+                match side {
+                    TurnSide::Outside => with.outside = chain,
+                    TurnSide::Inside => with.inside = chain,
+                }
+                with.validate()
+                    .map_err(|e| format!("Points profile {}: {e}", profile.name))?;
+                profiled = with;
+                &profiled
+            }
+            (Some(_), _) => {
+                return Err("Only roughing and finishing follow a points profile.".to_owned());
+            }
+        };
+        // Its limits, with the profile's start as the limit towards the face.
+        let from_start = |mut limits: TurnLimits| {
+            if let Some(f) = start {
+                limits.from = Some(limits.from.map_or(f, |z| z.min(f)));
+            }
+            limits
+        };
         let (path, spindle): (Result<TurnPath, engine::CamError>, TurnSpindle) = match &op.kind {
             OperationKind::TurnFace => (
                 // Stopped at its X limit, short of the centre.
@@ -843,6 +958,7 @@ impl<K: Kernel> Document<K> {
                 // Into undercuts too (mitcad#2549): written as moves then.
                 // Within its limits along Z (mitcad#2629).
                 let (rough_op, _, limits) = self.turn_rough_op(machine, op, *side, *plunge)?;
+                let limits = from_start(limits);
                 (
                     turn::rough_within(part, &rough_op, &engine_tool, &limits),
                     spindle_for(part.stock_radius),
@@ -859,14 +975,17 @@ impl<K: Kernel> Document<K> {
                     roughed: false,
                 };
                 // Within its limits along Z (mitcad#2629).
-                let limits = self.turn_limits(op, tool, finish_op.plunge)?;
+                let limits = from_start(self.turn_limits(op, tool, finish_op.plunge)?);
                 // The roughings of the side before it on its spindle
                 // (mitcad#2549): what they leave in an undercut deeper
                 // than the insert cuts is what the finish takes. One that
-                // cannot be computed leaves nothing known.
+                // cannot be computed leaves nothing known, and so does one
+                // following other geometry (the model or another points
+                // profile).
                 let roughings: Vec<(RoughOp, TurningTool, TurnLimits)> = earlier
                     .iter()
                     .filter(|o| !o.suppressed && o.sub_spindle == op.sub_spindle)
+                    .filter(|o| o.turning.clone().unwrap_or_default().profile == t.profile)
                     .filter_map(|o| match &o.kind {
                         OperationKind::TurnRough { side: s, plunge: p } if s == side => {
                             self.turn_rough_op(machine, o, *s, *p).ok()
@@ -1048,6 +1167,10 @@ impl<K: Kernel> Document<K> {
         // here, at Generate, not only when the program is written
         // (mitcad#2392).
         let misplaced = main_after_sub(setup);
+        let profiles = setup
+            .lathe
+            .as_ref()
+            .map_or(&[][..], |l| l.profiles.as_slice());
         let operations = setup
             .operations
             .iter()
@@ -1073,7 +1196,7 @@ impl<K: Kernel> Document<K> {
                         // Turning, or a live tool on the sub-spindle's C
                         // axis (mitcad#2375), in its work coordinates.
                         let mut turned = if op.kind.is_turning() {
-                            self.turn_compute_operation(sub, machine, op, &earlier)?
+                            self.turn_compute_operation(sub, machine, op, &earlier, profiles)?
                         } else {
                             self.live_compute_operation(setup, sub, machine, op)?
                         };
@@ -1081,7 +1204,7 @@ impl<K: Kernel> Document<K> {
                         Ok(turned)
                     }
                     (Ok(tf), _) if op.kind.is_turning() => {
-                        self.turn_compute_operation(tf, machine, op, &earlier)
+                        self.turn_compute_operation(tf, machine, op, &earlier, profiles)
                     }
                     // A live tool on the C axis (mitcad#2067).
                     (Ok(tf), _) => self.live_compute_operation(setup, tf, machine, op),

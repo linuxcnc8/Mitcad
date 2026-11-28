@@ -998,6 +998,15 @@ void CommandSession::setPresenter(CommandPresenter& presenter) {
         expression.isEmpty() || expression == text) {
       return;
     }
+    // A grid's cell (InputDef::gridRows) keeps a bare number as typed: its
+    // column's heading and the design's unit say what it is, and the cell
+    // is narrow; the expression has the unit all the same.
+    const QString listId = key.section(QLatin1Char('.'), 0, 0);
+    for (const InputDef& input : m_def.inputs) {
+      if (bare && input.type == InputDef::Type::List && input.gridRows && input.id == listId) {
+        return;
+      }
+    }
     ++m_generation;
     m_state.setText(key, expression);
     evaluate(key);
@@ -3050,6 +3059,9 @@ void CommandSession::runPreview(bool timed) {
   if (motionDeferred()) {
     return; // the drag's pause or its end asks again (mitcad#838)
   }
+  // A grid's worked-out values read only the panel's values: on every
+  // change, whatever the preview does.
+  refreshGridPlaceholders();
   // An application panel that reads nothing of the model gets its OK also
   // while a job computes it (CommandDef::okWhileBusy, mitcad#1121); OK then
   // waits for the job (commit).
@@ -3607,6 +3619,35 @@ void CommandSession::previewSectionReady(const std::shared_ptr<PreviewSection>& 
     return; // another preview is shown now
   }
   showPreview(shown.value(), m_shownOperation);
+}
+
+void CommandSession::refreshGridPlaceholders() {
+  if (!m_presenter) {
+    return;
+  }
+  for (const InputDef& input : m_def.inputs) {
+    if (input.type != InputDef::Type::List || !input.gridRows) {
+      continue;
+    }
+    // A grid's empty fields (InputDef::gridRows): what each works out for
+    // its row from the panel's own values, alone; the panel keeps a
+    // placeholder it already shows.
+    for (int i = 0; i < m_state.rows(input.id); ++i) {
+      const CommandState row = m_state.row(input.id, i);
+      for (const InputDef& child : input.children) {
+        if (!child.autoText) {
+          continue;
+        }
+        QString worked;
+        try {
+          worked = child.autoText(row, m_host);
+        } catch (const std::exception&) {
+          worked.clear();
+        }
+        m_presenter->setPlaceholder(CommandState::rowKey(input.id, i, child.id), worked);
+      }
+    }
+  }
 }
 
 bool CommandSession::refreshRowNotes() {

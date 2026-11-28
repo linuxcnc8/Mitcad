@@ -57,6 +57,8 @@ pub mod turret;
 pub mod plunge;
 // A turning tool's insert and holder from their ISO codes (mitcad#2502).
 pub mod insert;
+// A contour from a table of points (a points profile).
+pub mod points;
 
 #[cfg(test)]
 mod axes_tests;
@@ -117,6 +119,7 @@ pub use ops::{
 };
 // Operation limits along Z (mitcad#2629).
 pub use ops::{TurnLimits, finish_within, rough_within};
+pub use points::{Corner, ProfilePoint, points_chain, resolve_points};
 pub use post::LinuxCncTurning;
 // Manual G-code blocks (mitcad#2506).
 pub use post::manual_refusal;

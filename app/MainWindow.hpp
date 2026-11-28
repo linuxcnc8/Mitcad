@@ -3447,6 +3447,14 @@ private:
   void registerCamTurningCommands();
   CommandDef camTurningCommand(const QString& type);
   bool acceptCamTurning(const CommandState& state, const QString& type);
+  // A lathe setup's points profiles (rows of points a turning operation
+  // may follow in place of the model): new, edited or removed.
+  CommandDef camPointsProfileCommand();
+  bool acceptCamPointsProfile(const CommandState& state);
+  // The contour of the Points Profile panel's rows drawn in the view while
+  // it is open (cam_points_path); why there is none, empty when drawn or
+  // when there is nothing to draw (no rows yet, the panel ending).
+  QString previewCamPointsProfile(const QJsonObject& def);
   QJsonObject camPanelData() const;
   int camDefaultSetup() const;
   // The Browser's CAM rows (DocumentHost).
@@ -3544,6 +3552,8 @@ private:
     int moves = 0;
   };
   std::vector<CamLines> m_camLines;
+  // The Points Profile panel's contour while it is open (previewCamPointsProfile).
+  cam::PathLines m_camPointsPreview;
   std::vector<cam::PlaybackPoint> m_camPlayback;
   std::vector<CamPlaybackOperation> m_camPlaybackOperations;
   cam::Point3 m_camPlaybackAxis{0.0, 0.0, 1.0};

@@ -2122,6 +2122,9 @@ void MainWindow::drawCamScene() {
       append(group(Look::Entry), entry.lines.entries);
     }
   }
+  // The Points Profile panel's contour, as the current operation's.
+  append(group(Look::Current), m_camPointsPreview.feeds);
+  append(group(Look::Current), m_camPointsPreview.entries);
   scene.tool = m_camTool;
   // A lathe's sub-spindle where Simulate has it (mitcad#2405).
   scene.machine = m_camMachineLines;
