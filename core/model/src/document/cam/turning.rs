@@ -682,8 +682,10 @@ impl<K: Kernel> Document<K> {
     /// its `limit_from` and `limit_to`, and how steeply the tool goes down
     /// into the stock at the limit towards the face: as it plunges into
     /// undercuts (`plunge`, degrees), else as steeply as its insert's back
-    /// angle allows (less `PLUNGE_CLEARANCE`), straight down for a tool
-    /// without its insert and holder.
+    /// angle allows (less `PLUNGE_CLEARANCE`). A tool without its insert
+    /// and holder has no known room behind its nose: 0, which the limit
+    /// towards the face refuses in words rather than go straight down
+    /// with an edge that may cut the stock in front of the limit.
     fn turn_limits(
         &self,
         op: &CamOperation,
@@ -696,7 +698,7 @@ impl<K: Kernel> Document<K> {
             plunge
         } else {
             tool.back_angle()
-                .map_or(90.0, |b| (b - crate::cam::PLUNGE_CLEARANCE).max(0.0))
+                .map_or(0.0, |b| (b - crate::cam::PLUNGE_CLEARANCE).max(0.0))
         };
         Ok(TurnLimits {
             from: self.cam_value(&t.limit_from, Length)?,

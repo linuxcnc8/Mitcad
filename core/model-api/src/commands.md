@@ -44174,9 +44174,11 @@ operation covers its whole side as before. Between them:
   from clear of it (in along Z at a rapid above the stock), no steeper
   than the entry angle: the plunge angle when `plunge` is `"tool"` or
   `"free"`; with `"none"` the tool's back angle less 2 degrees (its insert
-  and holder), straight down (90 degrees) for a tool without them. What
-  lies under that line is left. An entry angle of 0 cannot go in and is
-  refused: "The tool cannot go down into the stock at the limit towards
+  and holder). What lies under that line is left. A tool without its
+  insert and holder has no known room behind its nose, so with `"none"`
+  its entry angle is 0: it is not sent straight down, where the edge
+  behind its nose could cut the stock in front of the limit. An entry
+  angle of 0 cannot go in and is refused: "The tool cannot go down into the stock at the limit towards
   the face: choose Plunge Free, or a tool whose insert leaves room behind
   its nose."
 - **Roughing**: with only `limit_to`, a roughing without a plunge stays a
