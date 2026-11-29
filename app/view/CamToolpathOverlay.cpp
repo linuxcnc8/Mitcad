@@ -66,6 +66,8 @@ LineLook lookOf(Look look) {
     return {ColorRole::SelectLine, Aspect_TOL_SOLID, 2.5};
   case Look::CurrentRapid:
     return {ColorRole::SelectLine, Aspect_TOL_DASH, 1.5};
+  case Look::Profile:
+    return {ColorRole::DatumAxis, Aspect_TOL_DOTDASH, 1.5};
   }
   return {ColorRole::PreviewTarget, Aspect_TOL_SOLID, 1.5};
 }

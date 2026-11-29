@@ -104,6 +104,7 @@ struct ToolpathScene {
     Stale,        // an operation out of date: dotted, muted
     Current,      // the current operation's cuts: thicker, the selection's colour
     CurrentRapid, // its rapids
+    Profile,      // a lathe setup's points profile shown: light, dot-dash (geometry, not a cut)
   };
   struct Group {
     Look look = Look::Feed;

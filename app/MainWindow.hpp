@@ -3451,6 +3451,9 @@ private:
   // may follow in place of the model): new, edited or removed.
   CommandDef camPointsProfileCommand();
   bool acceptCamPointsProfile(const CommandState& state);
+  // A turning operation's points profile edited from its panel (Geometry's
+  // Edit…): the operation kept, Points Profile opened, the operation again.
+  void editPointsProfileOf(int setup, int profile);
   // The contour of the Points Profile panel's rows drawn in the view while
   // it is open (cam_points_path); why there is none, empty when drawn or
   // when there is nothing to draw (no rows yet, the panel ending).
@@ -3460,6 +3463,7 @@ private:
   // The Browser's CAM rows (DocumentHost).
   void editCamSetup(int setup) override;
   void editCamOperation(int operation) override;
+  void editCamPointsProfile(int setup, int profile) override;
   void runCamAction(const QString& action, int setup) override;
   void setCurrentCamOperation(int operation) override;
   // Generate: cam_generate of a setup (0: every one), its result per
@@ -3554,6 +3558,8 @@ private:
   std::vector<CamLines> m_camLines;
   // The Points Profile panel's contour while it is open (previewCamPointsProfile).
   cam::PathLines m_camPointsPreview;
+  // The shown lathe setups' shown points profiles, drawn light (Look::Profile).
+  std::vector<float> m_camProfileLines;
   std::vector<cam::PlaybackPoint> m_camPlayback;
   std::vector<CamPlaybackOperation> m_camPlaybackOperations;
   cam::Point3 m_camPlaybackAxis{0.0, 0.0, 1.0};
@@ -3562,6 +3568,7 @@ private:
   int m_camCurrentSetup = 0;      // the setup new operations go into
   int m_camCurrentOperation = 0;  // its Browser row selected, or Simulate's
   int m_camEditedOperation = 0;   // its panel open
+  int m_camLastTurning = 0;       // the turning operation last added or edited
   QByteArray m_camDrawnKey;       // the setups and eyes the toolpaths were read for
   QString m_loggedCamStates;      // the last "CAM states: …" line
   // Live MCP's input tools (mitcad#1735; MainWindowMcpInput.cpp), only in a

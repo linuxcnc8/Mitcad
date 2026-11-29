@@ -2028,6 +2028,8 @@ void MainWindow::followCam() {
 
 void MainWindow::updateCamToolpaths() {
   m_camLines.clear();
+  m_camProfileLines.clear();
+  int profilesShown = 0;
   int operations = 0;
   int moves = 0;
   for (const QJsonValue& value : std::as_const(m_snapshot.camSetups)) {
@@ -2036,6 +2038,34 @@ void MainWindow::updateCamToolpaths() {
     // Its eye off: its toolpaths are not drawn.
     if (!setup.value(QStringLiteral("visible")).toBool(true)) {
       continue;
+    }
+    // Its points profiles with their eyes on, drawn light as the stock is:
+    // the contour a quick job follows, before and after it is cut.
+    for (const QJsonValue& entry :
+         setup.value(QStringLiteral("lathe")).toObject().value(QStringLiteral("profiles")).toArray()) {
+      const QJsonObject profile = entry.toObject();
+      const QJsonArray rows = profile.value(QStringLiteral("points")).toArray();
+      if (!profile.value(QStringLiteral("visible")).toBool(true) || rows.size() < 2) {
+        continue;
+      }
+      try {
+        const QJsonObject answer = query({{QStringLiteral("query"), QStringLiteral("cam_points_path")},
+                                          {QStringLiteral("setup"), id},
+                                          {QStringLiteral("points"), rows}})
+                                       .toObject();
+        const cam::WorkFrame frame = cam::WorkFrame::of(answer.value(QStringLiteral("work")).toObject());
+        if (!answer.contains(QStringLiteral("error")) && frame.valid) {
+          std::optional<cam::Point3> at;
+          const cam::PathLines lines = cam::pathLines(
+              answer.value(QStringLiteral("toolpath")).toObject().value(QStringLiteral("moves")).toArray(), frame, at);
+          m_camProfileLines.insert(m_camProfileLines.end(), lines.feeds.begin(), lines.feeds.end());
+          m_camProfileLines.insert(m_camProfileLines.end(), lines.entries.begin(), lines.entries.end());
+          ++profilesShown;
+        }
+      } catch (const std::exception& e) {
+        qWarning().noquote() << QStringLiteral("CAM points profile %1 not drawn: %2")
+                                    .arg(str(profile, "name"), QString::fromUtf8(e.what()));
+      }
     }
     // The operations generated: up to date, or out of date (drawn muted).
     QJsonArray ids;
@@ -2086,6 +2116,7 @@ void MainWindow::updateCamToolpaths() {
     }
   }
   qInfo().noquote() << QStringLiteral("CAM toolpaths drawn: %1 operation(s), %2 moves").arg(operations).arg(moves);
+  qInfo().noquote() << QStringLiteral("CAM points profiles drawn: %1").arg(profilesShown);
   // The shown setups' stock before any cut, with or without toolpaths,
   // from the stock CAM computes with (mitcad#2552): it follows the
   // margins, the stock, the work frame and the eyes as the setups change.
@@ -2096,7 +2127,8 @@ void MainWindow::updateCamToolpaths() {
 void MainWindow::drawCamScene() {
   using Look = cam::ToolpathScene::Look;
   cam::ToolpathScene scene;
-  for (const Look look : {Look::Rapid, Look::Feed, Look::Entry, Look::Stale, Look::Current, Look::CurrentRapid}) {
+  for (const Look look :
+       {Look::Rapid, Look::Feed, Look::Entry, Look::Stale, Look::Current, Look::CurrentRapid, Look::Profile}) {
     scene.groups.push_back({look, {}});
   }
   const auto group = [&scene](Look look) -> std::vector<float>& {
@@ -2122,6 +2154,8 @@ void MainWindow::drawCamScene() {
       append(group(Look::Entry), entry.lines.entries);
     }
   }
+  // The shown points profiles, light.
+  append(group(Look::Profile), m_camProfileLines);
   // The Points Profile panel's contour, as the current operation's.
   append(group(Look::Current), m_camPointsPreview.feeds);
   append(group(Look::Current), m_camPointsPreview.entries);

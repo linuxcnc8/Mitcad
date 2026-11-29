@@ -139,6 +139,10 @@ struct BrowserNode {
     // (its place from 0 in the setup's `lathe.manual_code`), camSetup its
     // setup's id, name its name. It opens the setup's panel.
     CamManualCode,
+    // A lathe setup's points profile, after the setup's operations: uid
+    // "<setup>:<id>", camSetup its setup's id, name its name; its eye its
+    // `visible` (drawn light in the view). It opens Points Profile on it.
+    CamPointsProfile,
     // Construction sets (mitcad#2514): a component's sets, before its
     // Bodies folder (uid and name the set's name; `active` the set new
     // items join), each with the rows of its items under it: the item's

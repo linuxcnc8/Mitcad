@@ -1136,6 +1136,11 @@ pub struct PointsProfile {
     pub name: String,
     #[serde(default)]
     pub points: Vec<PointsRow>,
+    /// Drawn in the view while its setup is (the Browser's eye), kept in
+    /// the design (written only when off). Display state: it changes no
+    /// fingerprint.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub visible: bool,
 }
 
 /// A row of a points profile: X a diameter, Z from the work zero; either

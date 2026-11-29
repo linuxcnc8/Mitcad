@@ -336,6 +336,8 @@ public:
   // command (cam_setup_edit's `visible`), as a body's.
   virtual void editCamSetup(int /*setup*/) {}
   virtual void editCamOperation(int /*operation*/) {}
+  // A lathe setup's points profile in Points Profile (its Browser row).
+  virtual void editCamPointsProfile(int /*setup*/, int /*profile*/) {}
   virtual void runCamAction(const QString& /*action*/, int /*setup*/) {}
   virtual void setCurrentCamOperation(int /*operation*/) {}
 

@@ -223,6 +223,8 @@ QString ToolpathScene::log() const {
     case Look::Stale:
       stale += count;
       break;
+    case Look::Profile:
+      break;
     }
   }
   QString line = QStringLiteral("CAM toolpath overlay: %1 groups, %2 segments (rapid %3, feed %4, entry %5, stale %6)")

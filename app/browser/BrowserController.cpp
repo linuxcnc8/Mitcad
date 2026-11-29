@@ -870,6 +870,8 @@ bool BrowserController::visibilityInEveryMode(const BrowserNode& node) {
   case BrowserNode::Type::Decal:
   // mitcad#1013: a CAM setup's toolpaths, the window's display state.
   case BrowserNode::Type::CamSetup:
+  // A lathe setup's points profile drawn light, as its setup's eye.
+  case BrowserNode::Type::CamPointsProfile:
   // mitcad#1802: a folder of a Bodies folder, its bodies' light bulbs.
   case BrowserNode::Type::BodyFolder:
   // mitcad#2103: a folder of a component's occurrences, theirs.
@@ -909,6 +911,25 @@ void BrowserController::toggleVisibility(const BrowserNode& node) {
     commands.append(cmd("cam_setup_edit", {{QStringLiteral("setup"), node.uid.toInt()},
                                            {QStringLiteral("changes"), QJsonObject{{QStringLiteral("visible"), show}}}}));
     break;
+  case BrowserNode::Type::CamPointsProfile: {
+    // Its `visible` in the setup's profiles (display state: no toolpath
+    // goes out of date), one undo step.
+    const int setup = node.camSetup.toInt();
+    const int id = node.uid.section(QLatin1Char(':'), 1).toInt();
+    QJsonObject lathe = m_snapshot.camSetup(setup).value(QStringLiteral("lathe")).toObject();
+    QJsonArray profiles = lathe.value(QStringLiteral("profiles")).toArray();
+    for (int i = 0; i < profiles.size(); ++i) {
+      QJsonObject profile = profiles.at(i).toObject();
+      if (profile.value(QStringLiteral("id")).toInt() == id) {
+        profile.insert(QStringLiteral("visible"), show);
+        profiles.replace(i, profile);
+      }
+    }
+    lathe.insert(QStringLiteral("profiles"), profiles);
+    commands.append(cmd("cam_setup_edit", {{QStringLiteral("setup"), setup},
+                                           {QStringLiteral("changes"), QJsonObject{{QStringLiteral("lathe"), lathe}}}}));
+    break;
+  }
   case BrowserNode::Type::Origin:
     // Shown: the light bulb and View › Show › Origins both on, one undo step
     // (mitcad#1642); either alone drew nothing. Hidden: the light bulb off.
@@ -1566,6 +1587,9 @@ void BrowserController::browserDoubleClicked(const BrowserNode& node) {
     break;
   case BrowserNode::Type::CamManualCode: // mitcad#2506: its setup's panel, which lists the blocks
     m_host.editCamSetup(node.camSetup.toInt());
+    break;
+  case BrowserNode::Type::CamPointsProfile:
+    m_host.editCamPointsProfile(node.camSetup.toInt(), node.uid.section(QLatin1Char(':'), 1).toInt());
     break;
   default:
     break;
@@ -3796,6 +3820,15 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
   // A lathe setup's block of manual G-code (mitcad#2506): Edit opens the
   // setup's panel with its blocks; Delete takes the block out of the setup
   // (with the other selected rows, as the Delete key: mitcad#2532).
+  // A lathe setup's points profile: Edit opens Points Profile on it (Save
+  // as a new profile there copies it); Hide/Show its light contour.
+  case BrowserNode::Type::CamPointsProfile: {
+    const int setup = node.camSetup.toInt();
+    const int id = node.uid.section(QLatin1Char(':'), 1).toInt();
+    menu.add(QStringLiteral("edit"), tr("Edit"), [this, setup, id] { m_host.editCamPointsProfile(setup, id); });
+    visibility();
+    break;
+  }
   case BrowserNode::Type::CamManualCode: {
     const int setup = node.camSetup.toInt();
     menu.add(QStringLiteral("edit"), tr("Edit"), [this, setup] { m_host.editCamSetup(setup); });

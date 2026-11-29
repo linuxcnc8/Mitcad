@@ -264,6 +264,48 @@ fn turning_operations_follow_a_points_profile() {
     );
 }
 
+/// A points profile's eye (`visible`): kept with the setup, written only
+/// when off, and display state: hiding it leaves the toolpaths that follow
+/// it up to date.
+#[test]
+fn a_points_profiles_eye_is_display_state() {
+    let mut doc = turned();
+    let profiles = |visible: Option<bool>| {
+        let mut profile = json!({"id": 1, "name": "Step", "points": [
+            {"x": 36, "z": 0}, {"x": 36, "z": -6}, {"x": 40, "z": -6}, {"x": 40, "z": -10}]});
+        if let Some(v) = visible {
+            profile["visible"] = json!(v);
+        }
+        json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {"lathe": {
+            "program_number": 2001, "profiles": [profile]}}})
+    };
+    command(&mut doc, profiles(None));
+    let roughing =
+        query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][1]["id"].clone();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": roughing, "changes": {
+            "turning": {"profile": 1}}}),
+    );
+    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let profile = |doc: &Document<MockKernel>| {
+        query(doc, json!({"query": "cam_setups"}))["setups"][0]["lathe"]["profiles"][0].clone()
+    };
+    // Shown: not written.
+    assert!(profile(&doc).get("visible").is_none(), "{}", profile(&doc));
+    command(&mut doc, profiles(Some(false)));
+    assert_eq!(profile(&doc)["visible"], json!(false));
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    let rough = setups["setups"][0]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == roughing)
+        .unwrap()
+        .clone();
+    assert_eq!(rough["state"], json!("up_to_date"), "{rough}");
+}
+
 #[test]
 fn a_lathe_setup_turns_posts_checks_and_simulates() {
     let mut doc = turned();

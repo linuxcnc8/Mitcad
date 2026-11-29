@@ -1055,8 +1055,11 @@ impl<K: Kernel> Document<K> {
         let mut setup_def = setup.clone();
         setup_def.operations.clear();
         setup_def.name.clear();
-        // The eye is display state.
+        // The eyes are display state.
         setup_def.visible = true;
+        for profile in setup_def.lathe.iter_mut().flat_map(|l| &mut l.profiles) {
+            profile.visible = true;
+        }
         // The values count as the parameters evaluate them (below), not as
         // typed: a parameter's rename rewrites their texts and leaves the
         // toolpath up to date (mitcad#1830).

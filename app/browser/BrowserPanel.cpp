@@ -2478,6 +2478,8 @@ QString BrowserPanel::keyOf(const BrowserNode& node) const {
     return QStringLiteral("cam-operation:") + node.uid;
   case BrowserNode::Type::CamManualCode: // mitcad#2506
     return QStringLiteral("cam-manual:") + node.uid;
+  case BrowserNode::Type::CamPointsProfile:
+    return QStringLiteral("cam-profile:") + node.uid;
   case BrowserNode::Type::BodyFolder: // mitcad#1802
     return QStringLiteral("body-folder:") + node.uid + at;
   case BrowserNode::Type::SketchCurve: // mitcad#1978: under each of its sketch's rows
@@ -4113,6 +4115,26 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
                                      : QStringLiteral("%1 %2 (%3)").arg(op.name, op.camState,
                                                                        operation.value(QStringLiteral("problem")).toString()));
         addManual(at + 1);
+      }
+      // Its points profiles, each with its eye (drawn light in the view).
+      for (const QJsonValue& entry :
+           setup.value(QStringLiteral("lathe")).toObject().value(QStringLiteral("profiles")).toArray()) {
+        const QJsonObject profile = entry.toObject();
+        BrowserNode points;
+        points.type = BrowserNode::Type::CamPointsProfile;
+        points.component = rootNode.uid;
+        points.uid = QStringLiteral("%1:%2").arg(row.uid).arg(profile.value(QStringLiteral("id")).toInt());
+        points.name = profile.value(QStringLiteral("name")).toString();
+        points.camSetup = row.uid;
+        points.hasEye = true;
+        points.visible = profile.value(QStringLiteral("visible")).toBool(true);
+        const int count = static_cast<int>(profile.value(QStringLiteral("points")).toArray().size());
+        QTreeWidgetItem* item = addRow(setupItem, points, QStringLiteral("cnc-turn-finish"),
+                                       tr("%1: points profile, %n point(s)", nullptr, count).arg(points.name));
+        if (!points.visible) {
+          setNameRole(item, ColorRole::TextHidden);
+        }
+        states << QStringLiteral("%1 profile%2").arg(points.name, points.visible ? QString() : QStringLiteral(" hidden"));
       }
       logged << QStringLiteral("%1 [%2]").arg(row.name, states.join(QStringLiteral(", ")));
     }

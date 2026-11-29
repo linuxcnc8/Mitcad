@@ -15,6 +15,7 @@
 #include "../framework/Json.hpp"
 
 #include <array>
+#include <memory>
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -25,6 +26,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QTimer>
 #include <QtLogging>
 
 #include "../commands/CommandSupport.hpp"
@@ -582,6 +584,7 @@ void loadProfile(CommandState& state, const CommandContext& context) {
   const QJsonArray rows = profile.value(QStringLiteral("points")).toArray();
   state.setText(QStringLiteral("name"), str(profile, "name"));
   state.setChecked(QStringLiteral("remove"), false);
+  state.setChecked(QStringLiteral("copy"), false);
   state.setRows(QString::fromLatin1(kPoints), std::max<int>(2, static_cast<int>(rows.size())));
   for (int i = 0; i < std::max<int>(2, static_cast<int>(rows.size())); ++i) {
     const QJsonObject row = i < rows.size() ? rows.at(i).toObject() : QJsonObject();
@@ -639,9 +642,20 @@ CommandDef MainWindow::camPointsProfileCommand() {
                                      "sharp corner"))},
                 tr("Add Point"), tr("Point %1"), 2)
           .asGrid(),
+      // A copy: the rows as they are now become a new profile, the one
+      // chosen stays as it was (a base for another contour).
+      checkInput(QStringLiteral("copy"), tr("Save as a new profile"))
+          .withTooltip(tr("Keeps the chosen profile as it was and saves these rows as a new one: a copy to change"))
+          .withVisible([](const CommandState& state) {
+            return state.choice(QStringLiteral("profile")) != QStringLiteral("new") &&
+                   !state.checked(QStringLiteral("remove"));
+          }),
       checkInput(QStringLiteral("remove"), tr("Remove this profile"))
           .withTooltip(tr("Takes the profile out of the setup"))
-          .withVisible([](const CommandState& state) { return state.choice(QStringLiteral("profile")) != QStringLiteral("new"); }),
+          .withVisible([](const CommandState& state) {
+            return state.choice(QStringLiteral("profile")) != QStringLiteral("new") &&
+                   !state.checked(QStringLiteral("copy"));
+          }),
   };
   def.init = [this](CommandState& state, const CommandContext& context) {
     state.setObject(QStringLiteral("cam"), camPanelData());
@@ -725,6 +739,13 @@ bool MainWindow::acceptCamPointsProfile(const CommandState& state) {
       at = i;
     }
   }
+  // Saved as a new profile: the chosen one stays; the copy is named after
+  // it unless the name was changed.
+  QString copyOf;
+  if (at >= 0 && state.checked(QStringLiteral("copy"))) {
+    copyOf = str(profiles.at(at).toObject(), "name");
+    at = -1;
+  }
   if (at >= 0 && state.checked(QStringLiteral("remove"))) {
     profiles.removeAt(at);
   } else {
@@ -740,6 +761,9 @@ bool MainWindow::acceptCamPointsProfile(const CommandState& state) {
     }
     const int profileId = at >= 0 ? idOf(profiles.at(at).toObject()) : id + 1;
     QString name = state.text(QStringLiteral("name")).trimmed();
+    if (!copyOf.isEmpty() && (name.isEmpty() || name == copyOf)) {
+      name = tr("%1 copy").arg(copyOf);
+    }
     if (name.isEmpty()) {
       name = at >= 0 ? str(profiles.at(at).toObject(), "name") : tr("Profile %1").arg(profileId);
     }
@@ -759,7 +783,7 @@ bool MainWindow::acceptCamPointsProfile(const CommandState& state) {
     return false;
   }
   qInfo().noquote() << QStringLiteral("CAM points profile: %1 in %2 (%3 profiles)")
-                           .arg(chosen, str(setup, "name"))
+                           .arg(copyOf.isEmpty() ? chosen : QStringLiteral("copy of ") + copyOf, str(setup, "name"))
                            .arg(profiles.size());
   return true;
 }
@@ -834,7 +858,19 @@ CommandDef MainWindow::camTurningCommand(const QString& type) {
                             return geometryChoices(camData(state), state.choice(QStringLiteral("setup")).toInt());
                           })
                           .withTooltip(tr("The contour the operation follows: the model's section, or a points "
-                                          "profile of the setup (Points Profile)")));
+                                          "profile of the setup (Points Profile)"))
+                          // The chosen profile in Points Profile: the
+                          // operation is kept as it is set, and opens again
+                          // after.
+                          .withButton(tr("Edit…"), tr("Keeps the operation, opens the profile in Points Profile, then "
+                                                      "the operation again"),
+                                      [this](const CommandState& state, const CommandContext&) {
+                                        editPointsProfileOf(state.choice(QStringLiteral("setup")).toInt(),
+                                                            state.choice(QStringLiteral("geometry")).toInt());
+                                      })
+                          .withButtonEnabled([](const CommandState& state) {
+                            return state.choice(QStringLiteral("geometry")) != QStringLiteral("model");
+                          }));
   }
   if (type == QStringLiteral("turn_finish") || type == QStringLiteral("turn_rough")) {
     // Into undercuts (mitcad#2503, roughing mitcad#2549): Tool geometry
@@ -1109,6 +1145,7 @@ bool MainWindow::acceptCamTurning(const CommandState& state, const QString& type
       return false;
     }
     m_camCurrentSetup = setup;
+    m_camLastTurning = id;
     qInfo().noquote() << QStringLiteral("CAM operation edited: %1 in %2")
                              .arg(str(m_snapshot.camOperation(id), "name"), str(m_snapshot.camSetup(setup), "name"));
     return true;
@@ -1123,9 +1160,59 @@ bool MainWindow::acceptCamTurning(const CommandState& state, const QString& type
   }
   m_camCurrentSetup = setup;
   const int id = result.value(QStringLiteral("operation")).toInt();
+  m_camLastTurning = id;
   qInfo().noquote() << QStringLiteral("CAM operation added: %1 to %2")
                            .arg(str(m_snapshot.camOperation(id), "name"), str(m_snapshot.camSetup(setup), "name"));
   return true;
+}
+
+// A points profile's Browser row: Points Profile on it.
+void MainWindow::editCamPointsProfile(int setup, int profile) {
+  if (m_mode != Mode::Idle || setup <= 0 || profile <= 0) {
+    return;
+  }
+  const QString id = QStringLiteral("make.cam_points_profile");
+  startCommand(id, Selection(), nullptr);
+  if (m_mode == Mode::Command && m_session && m_session->def().id == id) {
+    chooseInCommand(id, QStringLiteral("setup"), QString::number(setup));
+    chooseInCommand(id, QStringLiteral("profile"), QString::number(profile));
+    qInfo().noquote() << QStringLiteral("CAM points profile opened from the Browser: profile %1").arg(profile);
+  }
+}
+
+// The Geometry's Edit…: the operation's panel is confirmed (nothing set in
+// it is lost; when it cannot be, it stays open and says why), Points
+// Profile opens on the profile, and when that panel closes the operation
+// opens again.
+void MainWindow::editPointsProfileOf(int setup, int profile) {
+  if (setup <= 0 || profile <= 0) {
+    return;
+  }
+  QTimer::singleShot(0, this, [this, setup, profile] {
+    m_camLastTurning = 0;
+    if (!m_session || !m_session->commit()) {
+      return;
+    }
+    const int operation = m_camLastTurning;
+    QTimer::singleShot(0, this, [this, setup, profile, operation] {
+      const QString id = QStringLiteral("make.cam_points_profile");
+      // Set once the panel is open: a command that does not start calls
+      // back at once, and then nothing opens again.
+      const auto started = std::make_shared<bool>(false);
+      startCommand(id, Selection(), [this, operation, started](bool) {
+        if (*started && operation > 0) {
+          QTimer::singleShot(0, this, [this, operation] { editCamOperation(operation); });
+        }
+      });
+      *started = m_mode == Mode::Command && m_session && m_session->def().id == id;
+      if (!*started) {
+        return;
+      }
+      chooseInCommand(id, QStringLiteral("setup"), QString::number(setup));
+      chooseInCommand(id, QStringLiteral("profile"), QString::number(profile));
+      qInfo().noquote() << QStringLiteral("CAM points profile opened from operation %1: profile %2").arg(operation).arg(profile);
+    });
+  });
 }
 
 } // namespace mitcad

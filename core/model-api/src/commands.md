@@ -38148,7 +38148,9 @@ machines](#cam-setups-operations-and-machines)) carry it.
   the spun target](#cam-turning-limits-and-the-spun-target-mitcad2629))}`,
   cleared by null.
   `lathe.profiles`: points profiles `[{"id", "name", "points": [{"x" (a
-  diameter), "z", "angle", "corner", "chamfer"}]}]` (ids apart, a name
+  diameter), "z", "angle", "corner", "chamfer"}], "visible"}]`
+  (`visible` false: not drawn in the view, the Browser's eye; display
+  state, written only when false, no toolpath out of date) (ids apart, a name
   each; "Two points profiles of a setup have one id." otherwise). Each
   row is a point the contour runs through in order with straight lines;
   a row may leave out `x` or `z` and give `angle` (degrees from +Z,

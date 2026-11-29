@@ -32235,8 +32235,10 @@ an axis; the design's Z through the bodies when none).
   model's refusals are shown as they are.
 - **Points Profile** (`make.cam_points_profile`, in the TURNING group):
   Setup (a lathe setup), Profile (New profile or one of the setup's, its
-  rows loaded), Name, Points, and Remove this profile for an existing
-  one. Points is a grid (`InputDef::gridRows`), a table of points as
+  rows loaded), Name, Points, and for an existing one Save as a new
+  profile (a copy: the rows as they are become a new profile, named
+  `<name> copy` unless the name was changed, the chosen one unchanged)
+  or Remove this profile (each hidden while the other is ticked). Points is a grid (`InputDef::gridRows`), a table of points as
   lathe CAM programs give it: the headings *X ⌀*, *Z*, *Angle* and
   *Corner* once, then a line per point (its number, the cells, ✕) and Add
   Point. X is a diameter; X or Z may be left empty with the Angle of the
@@ -32250,8 +32252,21 @@ an axis; the design's Z through the bodies when none).
   corners included); rows that cannot be made say why, OK disabled. OK
   writes the setup's `lathe.profiles` (`cam_setup_edit`); fewer than two
   points are refused. Turn Roughing and Turn Finishing have *Geometry*:
-  From model, or Points: <name> (`turning.profile`). Log `CAM points
-  profile panel: setup 1`, `Panel Points Profile placeholder
+  From model, or Points: <name> (`turning.profile`), with **Edit…**
+  beside it while a profile is chosen: the operation is confirmed as OK
+  does (it stays open, saying why, when it cannot be), Points Profile
+  opens on that profile, and when it closes the operation opens again
+  for editing. In the Browser each profile is a row after its setup's
+  operations (`CamPointsProfile`, uid `<setup>:<id>`), with an eye: the
+  profiles with their eyes on are drawn in the view, light and dot-dash
+  (`Look::Profile`, the datum axes' colour), while their setup is shown;
+  the eye writes the profile's `visible` (display state, no toolpath out
+  of date). Double-click or Edit opens Points Profile on it. Log `CAM
+  points profiles drawn: 1`, `CAM points profile opened from the Browser:
+  profile 1`, `Browser CAM: Setup 1 [..., Pin profile hidden]`,
+  `CAM points profile panel: setup 1`, `CAM points
+  profile opened from operation 2: profile 1`, `CAM points profile: copy
+  of Pin in Setup 1 (2 profiles)`, `Panel Points Profile placeholder
   points.1.x: 36`, `CAM points profile drawn: 10 line(s)`, `CAM points
   profile: new in Setup 1 (1 profiles)`.
 - **Log lines** (for UI tests): `CAM turning panel turn_rough: setup
