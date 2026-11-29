@@ -690,6 +690,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("tangent_chains", Model),
     // A thread's default end chamfer (mitcad#304).
     ("thread_chamfer", Model),
+    ("cam_thread_standard", Model),
     // The BUILD tab (mitcad#375).
     ("build_preview", Model),
     ("build_parts", Model),

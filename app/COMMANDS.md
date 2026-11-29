@@ -30557,7 +30557,9 @@ every program starts with the same notice as comments.
   *Kind*: Turning tool, Boring bar, Grooving tool, Parting tool,
   Threading tool, with *Turret Station* (1 to 99) as the number,
   *Nose Radius* (turning, boring, grooving; 0.4 mm), *Width* (grooving,
-  parting; 3 mm), *Thread Angle* (60 degrees), *Cuts in a bore*
+  parting; 3 mm), *Thread Angle* (60 degrees), *Tip Radius* (threading:
+  a partial-profile insert's, the thread's depth corrected for it; empty,
+  "Full profile": a full-profile insert, `shape.tip_radius`), *Cuts in a bore*
   (grooving, threading), *Holder Size* (*Bar Diameter* for a boring bar;
   20 mm), *Depth of Cut* and *Overhang* (empty: the model's defaults);
   the milling fields are hidden and a value a tool has keeps. The tool
@@ -32207,9 +32209,19 @@ an axis; the design's Z through the bodies when none).
   **Limits** (roughing and finishing, mitcad#2629) *Limit from Z* (empty:
   "The face") and *Limit to Z* (empty: "The part's end"), sent as
   `turning.limit_from` and `limit_to`, the groove's *Z From* and *Z To*,
-  the *Parting Z*, the thread's *Pitch*
-  (1.5 mm), *Thread Diameter*, *Thread Start*, *Thread End* and *Thread
-  Depth*; under **Feeds and Speeds** *Surface Speed (m/min)*, *Spindle
+  the *Parting Z*; the thread under **Thread** as eCam's thread
+  library has it: *Standard* (None: typed, or a standard of the thread
+  table, `thread_sizes`) and *Size* (its designations) fill *Pitch*, *X1
+  Start Diameter* and *X2 End Diameter* from `cam_thread_standard` (X2
+  empty, "X1: straight", unless the thread tapers; a taper pipe thread
+  with no *Z End* gets its standard length from *Z Start*), each still to
+  change; *Z Start* and *Z End* (a taper's X2 worked out again when they
+  change); empty Z and X from the face picked; *Thread Depth* (empty: the
+  standard thread's depth with the tool's tip correction, shown grey,
+  else "From the pitch"), sent as `kind.diameter`, `diameter_end`,
+  `z_start`, `z_end`, `pitch`, `depth` and `thread` `{standard,
+  designation}`; log `CAM thread from the library: 1/2-14 NPT, pitch
+  1.814, X1 20.4, X2 21.4, depth 1.45`; under **Feeds and Speeds** *Surface Speed (m/min)*, *Spindle
   Limit (rpm)*, *Constant spindle speed* with *Spindle Speed (rpm)*
   (threading always), *Feed per Revolution*, *Depth of Cut* (facing,
   roughing; threading's first pass), *Peck* (grooving, parting), *Stock

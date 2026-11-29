@@ -283,6 +283,13 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
                                  plain(numberOf(shapeJson, "angle", 60.0)) + QStringLiteral(" deg"),
                                  CamMachinesDialog::tr("The thread's included angle: 60 degrees for metric threads"));
   form->addRow(CamMachinesDialog::tr("Thread Angle"), threadAngle);
+  // A partial-profile threading insert's tip radius: a standard thread is
+  // cut deeper or shallower to suit it; empty: a full-profile insert.
+  QLineEdit* threadTip = field(QStringLiteral("camToolThreadTip"), shapeMm("tip_radius", QString()),
+                               CamMachinesDialog::tr("A partial-profile insert's tip radius: the thread's depth is "
+                                                     "corrected for it; empty: a full-profile insert"));
+  threadTip->setPlaceholderText(CamMachinesDialog::tr("Full profile"));
+  form->addRow(CamMachinesDialog::tr("Tip Radius"), threadTip);
   auto* inside = new QCheckBox(CamMachinesDialog::tr("Cuts in a bore"));
   inside->setObjectName(QStringLiteral("camToolInside"));
   inside->setChecked(shapeJson.value(QStringLiteral("inside")).toBool());
@@ -507,7 +514,7 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
     }
     geometryChanged();
   });
-  const auto shapeChanged = [form, shape, corner, point, angle, tip, noseRadius, width, threadAngle, inside,
+  const auto shapeChanged = [form, shape, corner, point, angle, tip, noseRadius, width, threadAngle, threadTip, inside,
                              diameterLabel, diameter, lathe, mount, shank, count, rpm, feed, plunge, insertPage,
                              geometryChanged] {
     const QString now = shape->currentData().toString();
@@ -528,6 +535,7 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
     form->setRowVisible(noseRadius, lathe && (now == QStringLiteral("turning") || boring || grooving));
     form->setRowVisible(width, lathe && (grooving || now == QStringLiteral("parting")));
     form->setRowVisible(threadAngle, lathe && threading);
+    form->setRowVisible(threadTip, lathe && threading);
     form->setRowVisible(inside, lathe && (grooving || threading));
     insertPage->setVisible(lathe && (now == QStringLiteral("turning") || boring));
     geometryChanged();
@@ -590,6 +598,7 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
         typed("width", width);
       } else if (chosen == QStringLiteral("threading")) {
         typed("angle", threadAngle);
+        typed("tip_radius", threadTip);
         shapeOut.insert(QStringLiteral("inside"), inside->isChecked());
       }
     } else if (chosen == QStringLiteral("bull")) {

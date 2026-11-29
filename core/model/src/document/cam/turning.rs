@@ -937,9 +937,11 @@ impl<K: Kernel> Document<K> {
                 side,
                 pitch,
                 diameter,
+                diameter_end,
                 z_start,
                 z_end,
                 depth: thread_depth,
+                thread,
             } => {
                 let pitch = pitch.evaluate(self.parameters(), Length)?;
                 let inside = *side == TurnSide::Inside;
@@ -963,10 +965,30 @@ impl<K: Kernel> Document<K> {
                         )
                     }
                 };
+                // X2: a taper when it is not X1.
+                let crest_end = self.cam_value(diameter_end, Length)?.map(|d| d / 2.0);
+                // The depth: given, else the form's (the standard thread's,
+                // else the insert's angle) for a full-profile insert, the
+                // partial-profile insert's tip correction on it.
                 let height = match self.cam_value(thread_depth, Length)? {
                     Some(h) => h,
-                    None if inside => turn::ops::internal_thread_height(pitch),
-                    None => turn::ops::external_thread_height(pitch),
+                    None => {
+                        use crate::cam::threading::Form;
+                        let crate::cam::ToolKind::Threading {
+                            angle, tip_radius, ..
+                        } = tool.shape
+                        else {
+                            return Err("Threading needs a threading tool.".to_owned());
+                        };
+                        let form = match thread {
+                            Some(t) => Form::of(t.standard),
+                            None => Form::of_angle(angle),
+                        };
+                        let full = form.depth(pitch, inside);
+                        full + tip_radius
+                            .and_then(|r| form.tip_correction(pitch, inside, r))
+                            .unwrap_or(0.0)
+                    }
                 };
                 let first = self
                     .cam_value(&t.depth_of_cut, Length)?
@@ -986,6 +1008,7 @@ impl<K: Kernel> Document<K> {
                             spring_passes: 1,
                             run_in: 3.0,
                             clearance,
+                            crest_end,
                         },
                         &engine_tool,
                     ),

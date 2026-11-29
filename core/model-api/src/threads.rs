@@ -778,6 +778,55 @@ pub(super) fn thread_chamfer_json(query: &ThreadChamferQuery) -> Result<Value, A
     }))
 }
 
+/// The `cam_thread_standard` query: a standard thread's numbers for Turn
+/// Threading, outside or in a bore (`inside`), a taper's X2 over `length`
+/// (its standard length when left out), the depth for a partial-profile
+/// insert of `tip_radius` when given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CamThreadStandardQuery {
+    #[serde(default)]
+    standard: ThreadStandard,
+    designation: String,
+    #[serde(default)]
+    inside: bool,
+    #[serde(default)]
+    length: Option<f64>,
+    #[serde(default)]
+    tip_radius: Option<f64>,
+}
+
+pub(super) fn cam_thread_standard_json(query: &CamThreadStandardQuery) -> Result<Value, ApiError> {
+    use mitcad_model::cam::threading::{Form, ThreadCut};
+    let cut = ThreadCut::lookup(
+        query.standard,
+        &query.designation,
+        query.inside,
+        query.length,
+    )
+    .map_err(ApiError)?;
+    let correction = query
+        .tip_radius
+        .and_then(|r| cut.form.tip_correction(cut.pitch, query.inside, r));
+    let form = match cut.form {
+        Form::Iso => "iso",
+        Form::Whitworth => "whitworth",
+        Form::Npt => "npt",
+        Form::Trapezoidal => "trapezoidal",
+    };
+    Ok(json!({
+        "designation": cut.designation,
+        "form": form,
+        "angle": cut.form.angle(),
+        "pitch": cut.pitch,
+        "diameter": cut.diameter,
+        "diameter_end": cut.diameter_end,
+        "length": cut.length,
+        "depth": cut.depth + correction.unwrap_or(0.0),
+        "full_depth": cut.depth,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

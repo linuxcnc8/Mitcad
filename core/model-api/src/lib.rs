@@ -1238,6 +1238,8 @@ named_enum! {
         "tangent_chains" => TangentChains(tangent_chains::TangentChainsQuery),
         // A thread's default end chamfer (mitcad#304, `threads.rs`).
         "thread_chamfer" => ThreadChamfer(threads::ThreadChamferQuery),
+        // A standard thread's numbers for Turn Threading (`threads.rs`).
+        "cam_thread_standard" => CamThreadStandard(threads::CamThreadStandardQuery),
         // The BUILD tab (mitcad#375, `build.rs`): a preview of build_place's,
         // build_panel's or build_connect's fields, the parts, the junctions
         // and the cut list.
@@ -2249,6 +2251,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::TangentChains(query) => self.tangent_chains_json(&query)?,
             // A thread's default end chamfer (mitcad#304).
             Query::ThreadChamfer(query) => threads::thread_chamfer_json(&query)?,
+            Query::CamThreadStandard(query) => threads::cam_thread_standard_json(&query)?,
             // The BUILD tab (mitcad#375).
             Query::BuildPreview(fields) => self.build_preview_json(fields)?,
             Query::BuildParts => self.build_parts_json(),

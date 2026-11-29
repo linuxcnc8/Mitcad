@@ -27,6 +27,7 @@ pub mod outline;
 pub mod simulate;
 // Turn Finishing into undercuts: the Plunge choice (mitcad#2503).
 pub mod plunge;
+pub mod threading;
 pub use plunge::{PLUNGE_CLEARANCE, Plunge};
 
 use serde::{Deserialize, Serialize};
@@ -176,12 +177,17 @@ pub enum ToolKind {
     },
     /// A parting blade.
     Parting { width: f64 },
-    /// A threading insert with its included angle, outside or in a bore.
+    /// A threading insert with its included angle, outside or in a bore;
+    /// a partial-profile insert has its tip radius (`tip_radius`), which
+    /// sets how deep a standard thread is cut; none: a full-profile insert,
+    /// ground to the thread's own root.
     Threading {
         #[serde(default = "sixty")]
         angle: f64,
         #[serde(default)]
         inside: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tip_radius: Option<f64>,
     },
 }
 
@@ -461,11 +467,16 @@ impl CamTool {
                     return Err(format!("Tool {n}'s blade needs a width above zero."));
                 }
             }
-            ToolKind::Threading { angle, .. } => {
+            ToolKind::Threading {
+                angle, tip_radius, ..
+            } => {
                 if !(angle > 0.0 && angle < 120.0) {
                     return Err(format!(
                         "Tool {n}'s thread angle must be between 0 and 120 degrees."
                     ));
+                }
+                if tip_radius.is_some_and(|r| !(r.is_finite() && r >= 0.0)) {
+                    return Err(format!("Tool {n}'s tip radius must be zero or more."));
                 }
             }
         }
@@ -535,7 +546,7 @@ impl CamTool {
             },
             ToolKind::Grooving { width, inside, .. } => K::Grooving { width, inside },
             ToolKind::Parting { width } => K::Parting { width },
-            ToolKind::Threading { angle, inside } => K::Threading { angle, inside },
+            ToolKind::Threading { angle, inside, .. } => K::Threading { angle, inside },
             _ => {
                 return Err(format!(
                     "Tool {} is a milling tool, not a lathe tool.",
@@ -1333,6 +1344,14 @@ pub enum OperationKind {
         pitch: CamValue,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diameter: Option<CamValue>,
+        /// The crest diameter at `z_end` (X2): a tapered thread when it is
+        /// not `diameter` (X1, at `z_start`); straight when left out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diameter_end: Option<CamValue>,
+        /// The standard thread its values were filled from (the thread
+        /// table's): its form sets the depth when none is given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<StandardThread>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         z_start: Option<CamValue>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1340,6 +1359,14 @@ pub enum OperationKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depth: Option<CamValue>,
     },
+}
+
+/// A thread of the thread table a Turn Threading was filled from: its
+/// standard and designation (`M20x1.5`, `1/2-14 NPT`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StandardThread {
+    pub standard: crate::features::thread_table::ThreadStandard,
+    pub designation: String,
 }
 
 pub use engine::turning::TurnSide;
@@ -1678,6 +1705,7 @@ impl CamOperation {
             OperationKind::TurnThread {
                 pitch,
                 diameter,
+                diameter_end,
                 z_start,
                 z_end,
                 depth,
@@ -1685,7 +1713,7 @@ impl CamOperation {
             } => {
                 out.push((pitch, Length));
                 out.extend(
-                    [diameter, z_start, z_end, depth]
+                    [diameter, diameter_end, z_start, z_end, depth]
                         .into_iter()
                         .flatten()
                         .map(|v| (v, Length)),
@@ -1773,6 +1801,7 @@ impl CamOperation {
             OperationKind::TurnThread {
                 pitch,
                 diameter,
+                diameter_end,
                 z_start,
                 z_end,
                 depth,
@@ -1780,7 +1809,7 @@ impl CamOperation {
             } => {
                 out.push((pitch, Length));
                 out.extend(
-                    [diameter, z_start, z_end, depth]
+                    [diameter, diameter_end, z_start, z_end, depth]
                         .into_iter()
                         .flatten()
                         .map(|v| (v, Length)),
@@ -2612,6 +2641,8 @@ pub enum ToolShapeInput {
         angle: Option<CamValue>,
         #[serde(default)]
         inside: bool,
+        #[serde(default)]
+        tip_radius: Option<CamValue>,
     },
 }
 
@@ -2675,9 +2706,14 @@ impl CamToolInput {
             ToolShapeInput::Parting { width } => ToolKind::Parting {
                 width: length(width)?,
             },
-            ToolShapeInput::Threading { angle: a, inside } => ToolKind::Threading {
+            ToolShapeInput::Threading {
+                angle: a,
+                inside,
+                tip_radius,
+            } => ToolKind::Threading {
                 angle: angle(a, sixty())?,
                 inside: *inside,
+                tip_radius: opt_length(tip_radius)?,
             },
         };
         let (shape, insert) = self.resolve_insert(params, shape)?;

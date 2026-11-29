@@ -370,6 +370,7 @@ fn shaft_program(part: &TurnPart) -> TurningProgram {
                     spring_passes: 1,
                     run_in: 3.0,
                     clearance: 1.0,
+                    crest_end: None,
                 },
                 &threading,
             )
@@ -678,6 +679,7 @@ fn threading_writes_its_passes_deeper_and_shallower() {
         spring_passes: 2,
         run_in: 2.0,
         clearance: 1.0,
+        crest_end: None,
     };
     let depths = op.depths();
     let rounded: Vec<f64> = depths.iter().map(|d| (d * 1e6).round() / 1e6).collect();

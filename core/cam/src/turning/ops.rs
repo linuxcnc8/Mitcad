@@ -1263,6 +1263,11 @@ pub struct ThreadOp {
     #[serde(default = "three")]
     pub run_in: f64,
     pub clearance: f64,
+    /// A tapered thread's crest radius at `z_end` (`crest` is at
+    /// `z_start`): the passes follow the cone, written as moves (a
+    /// threading cycle cuts straight); none for a straight thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crest_end: Option<f64>,
 }
 
 impl ThreadOp {
@@ -1337,15 +1342,36 @@ pub fn thread(op: &ThreadOp, tool: &TurningTool) -> Result<TurnPath, CamError> {
     if !op.side.inside() && op.crest - op.height <= 0.0 {
         return Err(err("The thread is deeper than its radius."));
     }
+    // A taper: the crest along the cone from the start to the end, the
+    // run-in on it too.
+    let crest_end = op.crest_end.filter(|c| (c - op.crest).abs() > 1e-9);
+    if let Some(c) = crest_end {
+        if !c.is_finite() || c <= 0.0 {
+            return Err(err("The thread's end diameter must be above zero."));
+        }
+        if !op.side.inside() && c - op.height <= 0.0 {
+            return Err(err("The thread is deeper than its radius."));
+        }
+    }
+    let crest_at = |z: f64| match crest_end {
+        Some(c) => op.crest + (c - op.crest) * (z - op.z_start) / (op.z_end - op.z_start),
+        None => op.crest,
+    };
     let z_s = op.z_start + op.run_in * op.lead;
-    let away = op.crest + s * op.clearance;
+    // Clear of the crest at both ends (the larger outside, the smaller in
+    // a bore): back along Z there, never along the cone.
+    let away = match crest_end {
+        Some(c) if op.side.inside() => op.crest.min(c).min(crest_at(z_s)) - op.clearance,
+        Some(c) => op.crest.max(c).max(crest_at(z_s)) + op.clearance,
+        None => op.crest + s * op.clearance,
+    };
     let start = [away, z_s];
     let mut moves = vec![TurnMove::Rapid { to: start }];
     for d in op.depths() {
-        let x = op.crest - s * d;
+        let x = crest_at(z_s) - s * d;
         moves.push(TurnMove::Rapid { to: [x, z_s] });
         moves.push(TurnMove::Thread {
-            to: [x, op.z_end],
+            to: [crest_at(op.z_end) - s * d, op.z_end],
             lead: op.lead,
         });
         moves.push(TurnMove::Rapid {
@@ -1354,6 +1380,9 @@ pub fn thread(op: &ThreadOp, tool: &TurningTool) -> Result<TurnPath, CamError> {
         moves.push(TurnMove::Rapid { to: start });
     }
     let count = moves.len() - 1;
+    if crest_end.is_some() {
+        return Ok(TurnPath { moves, cycle: None });
+    }
     Ok(TurnPath {
         moves,
         cycle: Some(TurnCycle::Thread {
