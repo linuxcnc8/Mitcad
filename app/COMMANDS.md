@@ -32142,6 +32142,10 @@ an axis; the design's Z through the bodies when none).
   the part, or shorter than the part and the stock in front of its face,
   is refused in words in the setup's work ("The bar (30 mm) is thinner
   than the part (40 mm).").
+  In a design with no bodies, *Bar Diameter* and *Bar Length* make a
+  quick job without a model: the bar alone, its face at the work zero
+  with *Top Margin* in front of it to face; Turn Roughing and Turn
+  Finishing then take a **Points Profile** as their *Geometry*.
 - **New Setup** on a lathe shows the list **Manual G-code** (mitcad#2506,
   `cam/CamManualCode.cpp`): a row per block of the setup in its order,
   *Block 1*, *Block 2* …, each with *Name* (empty: the model's default,

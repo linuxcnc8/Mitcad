@@ -65,3 +65,5 @@ mod estlcam_2625_tests;
 // Turn Roughing and Turn Finishing within limits along Z, the spun target
 // of a mill-turn setup (mitcad#2629).
 mod spun_limits_2629_tests;
+// A quick job without a model: the bar alone, points profiles.
+mod quick_job_tests;

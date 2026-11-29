@@ -38166,6 +38166,20 @@ machines](#cam-setups-operations-and-machines)) carry it.
   `limit_from` there ([Turning limits and the spun
   target](#cam-turning-limits-and-the-spun-target-mitcad2629)): the stock
   in front is left, the tool goes in no steeper than its entry angle.
+  **Without a model** (a quick job): a lathe setup in a design with no
+  bodies, with `around_bodies` and `stock_diameter` and `stock_length`
+  given, turns the bar alone. Its part is the bar: the face on the axis
+  where the design's origin is (the picked axis's own point), `top` in
+  front of it to face, the bar's length from the stock's face; a
+  `stock_bore` is its bore. The work zero is at that face (or at a picked
+  point's Z). Facing faces `top` off; a roughing or finishing must follow
+  a points profile ("The setup has no model: choose a points profile as
+  the operation's Geometry."), and Simulate compares what is left and the
+  gouges with the profile of each side's last roughing or finishing (the
+  3D cut has no part to compare). Without the bar's size: "The setup has
+  no bodies to turn: draw the part, or give the bar's diameter and length
+  and follow points profiles."; a bar no longer than `top`: "The bar must
+  be longer than the stock in front of its face."
   `cam_setups` gives such a setup `"turning": true` and its `work` with
   `turning` `{part, stock_back, change}`: the turned profile (outside and
   bore as chains `{x, z, bulge}`, x a radius) and the stock.

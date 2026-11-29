@@ -957,7 +957,13 @@ impl<K: Kernel> Document<K> {
         };
         let sf = self.live_face_frame(setup, tf)?;
         let bodies = self.cam_setup_bodies(setup)?;
-        let mesh = self.cam_work_mesh(&bodies, &sf, 0.05)?;
+        // A quick job without a model has no part to compare in 3D: its
+        // points profiles are compared in the section.
+        let mesh = if bodies.is_empty() {
+            None
+        } else {
+            Some(self.cam_work_mesh(&bodies, &sf, 0.05)?)
+        };
         let sim = turn::simulate_solid(
             &tf.part,
             program,
@@ -965,7 +971,7 @@ impl<K: Kernel> Document<K> {
             step,
             finest,
             SOLID_CUBES,
-            Some(&mesh),
+            mesh.as_ref(),
         );
         let surface = sim.voxels.mesh();
         let vertices: Vec<f64> = surface

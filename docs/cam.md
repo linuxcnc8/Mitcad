@@ -988,6 +988,15 @@ lathe".
   or shorter than the part and the stock in front of its face, is
   refused in words; the bore is checked against the bar by the stock's
   own check (`TurnPart::validate`). A stock body keeps its own size.
+- **A quick job without a model:** a lathe setup with no bodies and a bar
+  of a given size turns the bar alone (`turn_bar_frame`): the part is the
+  bar, its face on the axis at the design's origin with the top margin in
+  front of it for facing, so that nothing but a points profile says what
+  to cut. Roughing and finishing without a profile are refused in words
+  (`compute_turning`); Simulate compares the section with the profile of
+  each side's last roughing or finishing (`turn_bar_target`), and the 3D
+  cut with no part. A setup with no bodies and no bar size is refused as
+  before, the message saying how to turn without a model.
 - **Operations:** facing (passes along X from outside the stock to the
   centre), roughing (passes along Z at most the depth of cut deep,
   backing off at 45 degrees, then once along the contour leaving the

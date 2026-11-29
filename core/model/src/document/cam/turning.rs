@@ -72,6 +72,15 @@ pub(super) struct TurnRun<'a> {
 
 /// An operation on the main spindle after the sub-spindle's (mitcad#2392):
 /// refused at Generate, as the program cannot be written so.
+/// A lathe setup with no bodies and no bar size to turn (mitcad quick
+/// job: the bar alone takes points profiles).
+pub(super) const NO_MODEL: &str = "The setup has no bodies to turn: draw the part, or give the bar's diameter and length and follow points profiles.";
+
+/// A roughing or finishing on a setup without a model, with no points
+/// profile to follow.
+pub(super) const NO_MODEL_PROFILE: &str =
+    "The setup has no model: choose a points profile as the operation's Geometry.";
+
 pub(super) const MAIN_AFTER_SUB: &str =
     "It is on the main spindle after the sub-spindle's operations: move it before them.";
 
@@ -526,9 +535,6 @@ impl<K: Kernel> Document<K> {
         let params = self.parameters();
         let length = |v: &CamValue| v.evaluate(params, ValueKind::Length);
         let bodies = self.cam_setup_bodies(setup)?;
-        if bodies.is_empty() {
-            return Err("The setup has no bodies to turn.".to_owned());
-        }
         // The axis: its direction and a point on it.
         let (z, axis_point) = match &setup.wcs.z {
             None => ([0.0, 0.0, 1.0], None),
@@ -576,6 +582,10 @@ impl<K: Kernel> Document<K> {
             y: plane.y_axis,
             z,
         };
+        // No model: the bar alone, for points profiles (a quick job).
+        if bodies.is_empty() {
+            return self.turn_bar_frame(setup, &axes, axis_point);
+        }
         let (lo, hi) = self
             .cam_box(&bodies, &axes)
             .ok_or_else(|| "The setup has no bodies to turn.".to_owned())?;
@@ -671,6 +681,83 @@ impl<K: Kernel> Document<K> {
         let bore = match &lathe.stock_bore {
             Some(v) => length(v)? / 2.0,
             None => 0.0,
+        };
+        let part = TurnPart {
+            outside,
+            inside,
+            stock_radius,
+            stock_inner_radius: bore,
+            stock_face,
+        };
+        part.validate()?;
+        let change = [
+            match &lathe.change_diameter {
+                Some(v) => length(v)? / 2.0,
+                None => stock_radius + 50.0,
+            },
+            match &lathe.change_z {
+                Some(v) => length(v)?,
+                None => stock_face + 50.0,
+            },
+        ];
+        Ok(TurnFrame {
+            frame,
+            part,
+            stock_back,
+            change,
+        })
+    }
+
+    /// A lathe setup without bodies (a quick job without a model): the bar
+    /// of the setup's size alone, for roughing and finishing that follow
+    /// points profiles. The part's face is where the axis meets the
+    /// design's origin (the picked axis's own point), the stock's face the
+    /// stock in front of it (the `top` margin) for facing, the bar's back
+    /// its length behind that. The part is the bar itself, so that only a
+    /// points profile says what to cut.
+    fn turn_bar_frame(
+        &self,
+        setup: &CamSetup,
+        axes: &WorkFrame,
+        axis_point: Option<[f64; 3]>,
+    ) -> Result<TurnFrame, String> {
+        let params = self.parameters();
+        let length = |v: &CamValue| v.evaluate(params, ValueKind::Length);
+        let lathe = setup.lathe.clone().unwrap_or_default();
+        let (Stock::AroundBodies { top, .. }, Some(diameter), Some(bar)) =
+            (&setup.stock, &lathe.stock_diameter, &lathe.stock_length)
+        else {
+            return Err(NO_MODEL.to_owned());
+        };
+        let on_axis = axis_point.map_or([0.0; 3], |p| axes.to_work(p));
+        let zero_z = match &setup.wcs.origin {
+            WcsOrigin::Point { at, occurrence } => axes.to_work(self.cam_point(at, occurrence)?)[2],
+            WcsOrigin::Stock { .. } => on_axis[2],
+        };
+        let frame = WorkFrame {
+            origin: axes.to_model([on_axis[0], on_axis[1], zero_z]),
+            ..*axes
+        };
+        let face = on_axis[2] - zero_z;
+        let stock_radius = length(diameter)? / 2.0;
+        let stock_face = face + length(top)?;
+        let stock_back = stock_face - length(bar)?;
+        if stock_back > face - 1e-6 {
+            return Err("The bar must be longer than the stock in front of its face.".to_owned());
+        }
+        let bore = match &lathe.stock_bore {
+            Some(v) => length(v)? / 2.0,
+            None => 0.0,
+        };
+        let outside = vec![
+            turn::PV::new(bore, face),
+            turn::PV::new(stock_radius, face),
+            turn::PV::new(stock_radius, stock_back),
+        ];
+        let inside = if bore > 0.0 {
+            vec![turn::PV::new(bore, face), turn::PV::new(bore, stock_back)]
+        } else {
+            Vec::new()
         };
         let part = TurnPart {
             outside,
@@ -809,6 +896,67 @@ impl<K: Kernel> Document<K> {
         Ok((rough_op, engine_tool, limits))
     }
 
+    /// The part with a points profile in place of its side's section (a
+    /// roughing's or finishing's geometry), and where the profile starts
+    /// when that is behind the part's face: it then has the stock's
+    /// surface in front of it, and is entered at its start, as at a limit
+    /// towards the face (mitcad#2629).
+    fn turn_profiled(
+        &self,
+        part: &TurnPart,
+        side: TurnSide,
+        profile: &PointsProfile,
+    ) -> Result<(TurnPart, Option<f64>), String> {
+        let mut chain = self.turn_points_chain(profile)?;
+        let first = chain[0].z;
+        let face = part.face_z();
+        let mut start = None;
+        if first < face - 1e-6 {
+            let surface = match side {
+                TurnSide::Outside => part.stock_radius,
+                TurnSide::Inside => part.stock_inner_radius,
+            };
+            chain.splice(
+                0..0,
+                [turn::PV::new(surface, face), turn::PV::new(surface, first)],
+            );
+            start = Some(first);
+        }
+        let mut with = part.clone();
+        match side {
+            TurnSide::Outside => with.outside = chain,
+            TurnSide::Inside => with.inside = chain,
+        }
+        with.validate()
+            .map_err(|e| format!("Points profile {}: {e}", profile.name))?;
+        Ok((with, start))
+    }
+
+    /// What a setup without a model is cut to, for Simulate: on each side
+    /// the points profile of its last roughing or finishing that runs (the
+    /// bar where none follows one).
+    fn turn_bar_target(&self, setup: &CamSetup, part: &TurnPart) -> Result<TurnPart, String> {
+        let profiles = setup
+            .lathe
+            .as_ref()
+            .map_or(&[][..], |l| l.profiles.as_slice());
+        let mut target = part.clone();
+        for wanted in [TurnSide::Outside, TurnSide::Inside] {
+            let last = setup.operations.iter().rev().find_map(|o| match &o.kind {
+                OperationKind::TurnRough { side, .. } | OperationKind::TurnFinish { side, .. }
+                    if *side == wanted && !o.suppressed =>
+                {
+                    o.turning.as_ref().and_then(|t| t.profile)
+                }
+                _ => None,
+            });
+            if let Some(profile) = last.and_then(|id| profiles.iter().find(|p| p.id == id)) {
+                target = self.turn_profiled(&target, wanted, profile)?.0;
+            }
+        }
+        Ok(target)
+    }
+
     /// One turning operation's toolpath and its program entry; `earlier`
     /// the setup's operations before it that run (not suppressed, not
     /// refused for their place), for a finish into undercuts after a
@@ -901,27 +1049,8 @@ impl<K: Kernel> Document<K> {
                 let profile = profiles.iter().find(|p| p.id == id).ok_or_else(|| {
                     "The operation's points profile is not in the setup.".to_owned()
                 })?;
-                let mut chain = self.turn_points_chain(profile)?;
-                let first = chain[0].z;
-                let face = part.face_z();
-                if first < face - 1e-6 {
-                    let surface = match side {
-                        TurnSide::Outside => part.stock_radius,
-                        TurnSide::Inside => part.stock_inner_radius,
-                    };
-                    chain.splice(
-                        0..0,
-                        [turn::PV::new(surface, face), turn::PV::new(surface, first)],
-                    );
-                    start = Some(first);
-                }
-                let mut with = part.clone();
-                match side {
-                    TurnSide::Outside => with.outside = chain,
-                    TurnSide::Inside => with.inside = chain,
-                }
-                with.validate()
-                    .map_err(|e| format!("Points profile {}: {e}", profile.name))?;
+                let (with, first) = self.turn_profiled(part, *side, profile)?;
+                start = first;
                 profiled = with;
                 &profiled
             }
@@ -1167,6 +1296,8 @@ impl<K: Kernel> Document<K> {
         // here, at Generate, not only when the program is written
         // (mitcad#2392).
         let misplaced = main_after_sub(setup);
+        // A quick job: the bar alone, no bodies.
+        let no_model = self.cam_setup_bodies(setup).is_ok_and(|b| b.is_empty());
         let profiles = setup
             .lathe
             .as_ref()
@@ -1191,6 +1322,17 @@ impl<K: Kernel> Document<K> {
                 let result = (!op.suppressed).then(|| match (&frame, &sub_frame) {
                     _ if misplaced.contains(&op.id) => Err(MAIN_AFTER_SUB.to_owned()),
                     (Err(e), _) => Err(e.clone()),
+                    // Without a model only a points profile says what to cut.
+                    (Ok(_), _)
+                        if no_model
+                            && matches!(
+                                op.kind,
+                                OperationKind::TurnRough { .. } | OperationKind::TurnFinish { .. }
+                            )
+                            && op.turning.as_ref().is_none_or(|t| t.profile.is_none()) =>
+                    {
+                        Err(NO_MODEL_PROFILE.to_owned())
+                    }
                     (Ok(_), Some(sub)) if op.sub_spindle => {
                         let sub = sub.as_ref().map_err(Clone::clone)?;
                         // Turning, or a live tool on the sub-spindle's C
@@ -1690,7 +1832,14 @@ impl<K: Kernel> Document<K> {
             .unwrap_or(crate::cam::simulate::REMAINING_TOLERANCE);
         // Room for the parting blade beyond the stock's back.
         let z_min = tf.stock_back.min(tf.part.back_z()) - 10.0;
-        let sim = turn::simulate_turning(&tf.part, &program, z_min, step, tolerance);
+        // Without a model, what is left and the gouges are against the
+        // points profiles followed.
+        let target = if self.cam_setup_bodies(setup).is_ok_and(|b| b.is_empty()) {
+            self.turn_bar_target(setup, &tf.part).map_err(invalid)?
+        } else {
+            tf.part.clone()
+        };
+        let sim = turn::simulate_turning(&target, &program, z_min, step, tolerance);
         // The live tools' cuts on the face and the diameter (mitcad#2067),
         // each program operation by its id.
         let ids: Vec<u32> = run
