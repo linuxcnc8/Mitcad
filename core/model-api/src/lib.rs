@@ -1474,6 +1474,8 @@ named_enum! {
         "cam_setups" => CamSetups,
         "cam_operations" => CamOperations(cam::OperationsQuery),
         "cam_toolpaths" => CamToolpaths(cam::ToolpathsQuery),
+        // A face picked for Turn Threading: its Z range and diameter.
+        "cam_turn_face" => CamTurnFace(cam::TurnFaceQuery),
         "cam_post" => CamPost(cam::PostQuery),
         "cam_machines" => CamMachines,
         "cam_dialects" => CamDialects,
@@ -2431,6 +2433,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamSetups => self.cam_setups_json(),
             Query::CamOperations(query) => cam::operations(self, &query)?,
             Query::CamToolpaths(query) => cam::toolpaths(self, &query)?,
+            Query::CamTurnFace(query) => cam::turn_face(self, &query)?,
             Query::CamPost(query) => cam::post(self, &query)?,
             Query::CamMachines => self.cam_machines_json(),
             Query::CamDialects => cam::dialects(),

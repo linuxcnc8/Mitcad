@@ -32216,7 +32216,10 @@ an axis; the design's Z through the bodies when none).
   empty, "X1: straight", unless the thread tapers; a taper pipe thread
   with no *Z End* gets its standard length from *Z Start*), each still to
   change; *Z Start* and *Z End* (a taper's X2 worked out again when they
-  change); empty Z and X from the face picked; *Thread Depth* (empty: the
+  change); the face picked fills Z Start, Z End and X1 from it
+  (`cam_turn_face`, each still to change; X2 the standard thread's taper
+  over the face's length when it tapers, else straight), empty Z and X
+  also from it when generated; *Thread Depth* (empty: the
   standard thread's depth with the tool's tip correction, shown grey,
   else "From the pitch"), sent as `kind.diameter`, `diameter_end`,
   `z_start`, `z_end`, `pitch`, `depth` and `thread` `{standard,

@@ -528,6 +528,53 @@ void fillStandardThread(CommandState& state, const CommandContext& context, bool
                            .arg(cam::shortNumber(x2))
                            .arg(cam::shortNumber(thread.value(QStringLiteral("depth")).toDouble()));
 }
+
+// The face picked for a thread: Z Start, Z End and X1 from it
+// (`cam_turn_face`), as eCam loads them, each still to change; X2 the
+// standard thread's taper over the face's length when it tapers, else
+// straight.
+void fillThreadFromFace(CommandState& state, const CommandContext& context) {
+  const Selection items = state.items(QStringLiteral("face"));
+  if (items.isEmpty()) {
+    return;
+  }
+  const SelectionItem& item = items.first();
+  QJsonObject input{{QStringLiteral("kind"), QStringLiteral("face")},
+                    {QStringLiteral("body"), item.owner},
+                    {QStringLiteral("face"), item.name}};
+  if (!item.occurrence.isEmpty()) {
+    input.insert(QStringLiteral("occurrence"), item.occurrence);
+  }
+  QJsonObject face;
+  try {
+    face = context.queryObject({{QStringLiteral("query"), QStringLiteral("cam_turn_face")},
+                                {QStringLiteral("setup"), state.choice(QStringLiteral("setup")).toInt()},
+                                {QStringLiteral("input"), input},
+                                {QStringLiteral("inside"), state.choice(QStringLiteral("side")) == QStringLiteral("inside")}});
+  } catch (const std::exception& e) {
+    qInfo().noquote() << QStringLiteral("CAM thread face not read: %1").arg(QString::fromUtf8(e.what()));
+    return;
+  }
+  const double x1 = face.value(QStringLiteral("diameter")).toDouble();
+  setLength(state, QStringLiteral("z_start"), face.value(QStringLiteral("z_start")).toDouble(), context);
+  setLength(state, QStringLiteral("z_end"), face.value(QStringLiteral("z_end")).toDouble(), context);
+  setLength(state, QStringLiteral("diameter"), x1, context);
+  // The face's values count as typed: a later size keeps them.
+  state.setObject(QStringLiteral("thread_filled"), {});
+  const QJsonObject thread = standardThread(state, context);
+  const double change = thread.isEmpty() ? 0.0
+                                         : thread.value(QStringLiteral("diameter_end")).toDouble() -
+                                               thread.value(QStringLiteral("diameter")).toDouble();
+  if (std::abs(change) > 1e-9) {
+    setLength(state, QStringLiteral("diameter_end"), x1 + change, context);
+  } else {
+    clearValue(state, QStringLiteral("diameter_end"));
+  }
+  qInfo().noquote() << QStringLiteral("CAM thread from the face: Z %1 to %2, X1 %3")
+                           .arg(cam::shortNumber(face.value(QStringLiteral("z_start")).toDouble()))
+                           .arg(cam::shortNumber(face.value(QStringLiteral("z_end")).toDouble()))
+                           .arg(cam::shortNumber(x1));
+}
 } // namespace
 
 void MainWindow::registerCamTurningCommands() {
@@ -616,6 +663,12 @@ CommandDef MainWindow::camTurningCommand(const QString& type) {
   if (picksFace(type)) {
     def.inputs.append(selectionInput(QStringLiteral("face"), tr("Face"), SelectKind::Face, 0, 1)
                           .withAccepts([](const SelectionItem& item) { return item.geometry == QStringLiteral("cylinder"); })
+                          // A thread's face fills its Z and X (eCam's).
+                          .withOnChange([type](CommandState& state, const CommandContext& context) {
+                            if (type == QStringLiteral("turn_thread")) {
+                              fillThreadFromFace(state, context);
+                            }
+                          })
                           .withTooltip(type == QStringLiteral("turn_groove")
                                            ? tr("The groove's bottom face; or give its Z from and to")
                                            : tr("The threaded face; or give the thread's diameter, start and end")));

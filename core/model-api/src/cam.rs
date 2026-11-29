@@ -121,6 +121,16 @@ pub(super) struct ToolpathsQuery {
     operations: Option<Vec<u32>>,
 }
 
+/// The `cam_turn_face` query: a lathe setup's face, outside or in a bore.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TurnFaceQuery {
+    setup: SetupRef,
+    input: mitcad_model::cam::CamInput,
+    #[serde(default)]
+    inside: bool,
+}
+
 /// The `cam_post` query.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -250,6 +260,14 @@ pub(super) fn toolpaths<K: Kernel>(
     query: &ToolpathsQuery,
 ) -> Result<Value, ApiError> {
     Ok(doc.cam_toolpaths_json(&query.setup, query.operations.as_deref())?)
+}
+
+/// The `cam_turn_face` query.
+pub(super) fn turn_face<K: Kernel>(
+    doc: &Document<K>,
+    query: &TurnFaceQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_turn_face_json(&query.setup, &query.input, query.inside)?)
 }
 
 /// The `cam_post` query.

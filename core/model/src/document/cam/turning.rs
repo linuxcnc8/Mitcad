@@ -635,6 +635,27 @@ impl<K: Kernel> Document<K> {
         })
     }
 
+    /// The `cam_turn_face` query: a face picked for Turn Threading, in the
+    /// setup's work coordinates, as its panel fills Z Start, Z End and X1
+    /// from it: the face's Z range (`z_start` towards the face, `z_end`
+    /// towards the chuck) and its crest diameter (the largest outside, the
+    /// smallest in a bore).
+    pub fn cam_turn_face_json(
+        &self,
+        setup: &crate::cam::SetupRef,
+        input: &CamInput,
+        inside: bool,
+    ) -> Result<Value, ModelError> {
+        let index = self.cam_setup_index(setup)?;
+        let setup = &self.state.cam.setups[index];
+        if !self.cam_on_lathe(setup) {
+            return Err(invalid("The setup is not on a lathe.".to_owned()));
+        }
+        let tf = self.turn_frame(setup).map_err(invalid)?;
+        let (z, x) = self.turn_face_extent(&tf, input, inside).map_err(invalid)?;
+        Ok(json!({"z_start": z[1], "z_end": z[0], "diameter": 2.0 * x}))
+    }
+
     /// The Z range and the radius (the largest, or the smallest when
     /// `smallest`) of a face's trace in the section.
     fn turn_face_extent(
