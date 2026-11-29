@@ -32261,7 +32261,10 @@ an axis; the design's Z through the bodies when none).
   profiles with their eyes on are drawn in the view, light and dot-dash
   (`Look::Profile`, the datum axes' colour), while their setup is shown;
   the eye writes the profile's `visible` (display state, no toolpath out
-  of date). Double-click or Edit opens Points Profile on it. Log `CAM
+  of date). Double-click or Edit opens Points Profile on it; Delete (the
+  key or the row's menu) takes it out of its setup, one undo step, unless
+  an operation follows it: then "Cannot delete points profile Pin (used by
+  Turn Roughing 1: choose another Geometry there first)". Log `CAM
   points profiles drawn: 1`, `CAM points profile opened from the Browser:
   profile 1`, `Browser CAM: Setup 1 [..., Pin profile hidden]`,
   `CAM points profile panel: setup 1`, `CAM points

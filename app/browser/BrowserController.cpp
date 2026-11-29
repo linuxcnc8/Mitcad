@@ -1694,6 +1694,11 @@ void BrowserController::deleteNodes(const QVector<BrowserNode>& allNodes) {
   // their places in its `manual_code`, taken out by one edit of the setup.
   QMap<int, QVector<int>> manualBlocks;
   QStringList manualNames;
+  // A lathe setup's points profiles, by setup id: their ids, taken out by
+  // one edit of the setup; one an operation follows is refused, named.
+  QMap<int, QVector<int>> profileIds;
+  QStringList profileNames;
+  QStringList profilesInUse;
   for (const BrowserNode& node : nodes) {
     if (node.type == BrowserNode::Type::CamSetup) {
       camSetups << node.uid;
@@ -1793,6 +1798,32 @@ void BrowserController::deleteNodes(const QVector<BrowserNode>& allNodes) {
       command = cmd("cam_operation_delete", {{QStringLiteral("operation"), node.uid.toInt()}});
       name = tr("operation %1").arg(node.name);
       break;
+    case BrowserNode::Type::CamPointsProfile: {
+      if (camSetups.contains(node.camSetup)) {
+        continue;
+      }
+      const int setup = node.camSetup.toInt();
+      const int id = node.uid.section(QLatin1Char(':'), 1).toInt();
+      QStringList users;
+      for (const QJsonValue& op : m_snapshot.camSetup(setup).value(QStringLiteral("operations")).toArray()) {
+        const QJsonValue profile =
+            op.toObject().value(QStringLiteral("turning")).toObject().value(QStringLiteral("profile"));
+        if (profile.isDouble() && profile.toInt() == id) {
+          users << op.toObject().value(QStringLiteral("name")).toString();
+        }
+      }
+      if (!users.isEmpty()) {
+        profilesInUse << tr("%1 (used by %2: choose another Geometry there first)")
+                             .arg(node.name, users.join(QStringLiteral(", ")));
+        continue;
+      }
+      QVector<int>& ids = profileIds[setup];
+      if (!ids.contains(id)) {
+        ids.append(id);
+        profileNames.append(tr("points profile %1").arg(node.name));
+      }
+      continue;
+    }
     case BrowserNode::Type::CamManualCode: { // mitcad#2532: one edit of its setup, below
       const int block = cam::manualBlockOf(node.uid);
       if (camSetups.contains(node.camSetup) || block < 0) {
@@ -1826,6 +1857,36 @@ void BrowserController::deleteNodes(const QVector<BrowserNode>& allNodes) {
     }
     commands = first;
     names = manualNames + names;
+  }
+  if (!profileIds.isEmpty()) {
+    // Each setup's profiles out by one cam_setup_edit, first.
+    QJsonArray first;
+    for (auto it = profileIds.cbegin(); it != profileIds.cend(); ++it) {
+      QJsonObject lathe = m_snapshot.camSetup(it.key()).value(QStringLiteral("lathe")).toObject();
+      QJsonArray kept;
+      for (const QJsonValue& profile : lathe.value(QStringLiteral("profiles")).toArray()) {
+        if (!it.value().contains(profile.toObject().value(QStringLiteral("id")).toInt())) {
+          kept.append(profile);
+        }
+      }
+      lathe.insert(QStringLiteral("profiles"), kept);
+      first.append(cmd("cam_setup_edit", {{QStringLiteral("setup"), it.key()},
+                                          {QStringLiteral("changes"), QJsonObject{{QStringLiteral("lathe"), lathe}}}}));
+    }
+    for (const QJsonValue& command : std::as_const(commands)) {
+      first.append(command);
+    }
+    commands = first;
+    names = profileNames + names;
+  }
+  if (!profilesInUse.isEmpty()) {
+    m_host.showStatus(tr("Cannot delete points profile %1").arg(profilesInUse.join(QStringLiteral("; "))),
+                      NoticeLevel::Warning);
+    qDebug().noquote() << QStringLiteral("Delete refused, points profile in use: %1")
+                              .arg(profilesInUse.join(QStringLiteral("; ")));
+    if (features.isEmpty() && commands.isEmpty() && skipped.isEmpty() && bodies.isEmpty()) {
+      return;
+    }
   }
   if (!bodies.isEmpty() && features.isEmpty() && commands.isEmpty() && skipped.isEmpty()) {
     deleteBodies(bodyItems); // Delete Body's undo step and log
@@ -3827,6 +3888,8 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     const int id = node.uid.section(QLatin1Char(':'), 1).toInt();
     menu.add(QStringLiteral("edit"), tr("Edit"), [this, setup, id] { m_host.editCamPointsProfile(setup, id); });
     visibility();
+    menu.separator();
+    menu.add(QStringLiteral("delete"), tr("Delete"), [this, node] { deleteNode(node); });
     break;
   }
   case BrowserNode::Type::CamManualCode: {
