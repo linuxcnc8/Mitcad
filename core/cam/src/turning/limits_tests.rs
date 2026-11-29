@@ -221,6 +221,7 @@ fn a_ramped_entry_leaves_what_lies_under_it() {
         from: Some(-15.0),
         to: Some(-30.0),
         entry: 45.0,
+        x: None,
     };
     let path = rough_within(&part, &rough_op(), &tool(), &ramp).unwrap();
     stays_within(&path, ramp.from, ramp.to);
@@ -283,5 +284,130 @@ fn limits_that_leave_nothing_are_refused() {
     assert_eq!(
         message(limits(Some(-50.0), None)),
         "The operation's limits leave none of the part's profile between them."
+    );
+}
+
+/// An X limit (a radius here): roughing and finishing never cut below it,
+/// running along it where the part goes past it; the diameters above it
+/// are cut as usual, and the roughing stays a G71.
+#[test]
+fn an_x_limit_is_not_cut_past() {
+    let part = shaft();
+    let x = TurnLimits {
+        x: Some(10.0),
+        ..TurnLimits::default()
+    };
+    let finish = finish_within(&part, &finish_op(), &tool(), &x).unwrap();
+    let rough = rough_within(&part, &rough_op(), &tool(), &x).unwrap();
+    assert!(rough.cycle.is_some());
+    for path in [&finish, &rough] {
+        for p in points(path) {
+            assert!(p[0] >= 10.0 - 1e-6, "below the X limit at {p:?}");
+        }
+    }
+    // The front diameter (16) left at 20, the middle cut to its 22.
+    assert!(cuts_to(&finish, 10.0, -16.0, 0.0), "{:?}", finish.moves);
+    assert!(cuts_to(&finish, 11.0, -31.0, -15.0), "{:?}", finish.moves);
+    // In a bore it is a radius not opened past: a bore of 12 then 8,
+    // limited to 10, is left at 10 where it is 12.
+    let bored = TurnPart {
+        inside: vec![
+            PV::new(6.0, 0.0),
+            PV::new(6.0, -15.0),
+            PV::new(4.0, -15.0),
+            PV::new(4.0, -30.0),
+        ],
+        stock_inner_radius: 3.0,
+        ..shaft()
+    };
+    let bar = TurningTool {
+        kind: TurningToolKind::Boring { bar_diameter: 5.0 },
+        ..tool()
+    };
+    let inside = FinishOp {
+        side: TurnSide::Inside,
+        ..finish_op()
+    };
+    let x = TurnLimits {
+        x: Some(5.0),
+        ..TurnLimits::default()
+    };
+    let path = finish_within(&bored, &inside, &bar, &x).unwrap();
+    for p in points(&path) {
+        assert!(p[0] <= 5.0 + 1e-6, "past the X limit at {p:?}");
+    }
+    assert!(cuts_to(&path, 5.0, -16.0, 0.0), "{:?}", path.moves);
+}
+
+/// Facing stops at its X limit, short of the centre, and goes out along
+/// the face before it comes away; an X limit that leaves nothing is
+/// refused in words.
+#[test]
+fn facing_stops_at_its_x_limit() {
+    let part = shaft();
+    let op = FaceOp {
+        step: 0.5,
+        clearance: 2.0,
+        feed: 0.2,
+    };
+    let x = TurnLimits {
+        x: Some(5.0),
+        ..TurnLimits::default()
+    };
+    let path = face_within(&part, &op, &tool(), &x).unwrap();
+    let lowest = path
+        .moves
+        .iter()
+        .map(|m| m.to()[0])
+        .fold(f64::INFINITY, f64::min);
+    assert!((lowest - 5.0).abs() < 1e-9, "{lowest}");
+    // From the limit straight out along the face (no move away from the
+    // face at the limit, where the nose left a ridge).
+    for w in path.moves.windows(2) {
+        if (w[0].to()[0] - 5.0).abs() < 1e-9 {
+            assert!((w[1].to()[1] - w[0].to()[1]).abs() < 1e-9, "{w:?}");
+        }
+    }
+    assert_eq!(
+        face(&part, &op, &tool()).unwrap(),
+        face_within(&part, &op, &tool(), &TurnLimits::default()).unwrap()
+    );
+    let outside = TurnLimits {
+        x: Some(STOCK + 5.0),
+        ..TurnLimits::default()
+    };
+    assert_eq!(
+        face_within(&part, &op, &tool(), &outside)
+            .unwrap_err()
+            .message,
+        "The X limit is outside the stock: facing has nothing to cut."
+    );
+    assert_eq!(
+        rough_within(
+            &part,
+            &rough_op(),
+            &tool(),
+            &TurnLimits {
+                x: Some(STOCK),
+                ..TurnLimits::default()
+            }
+        )
+        .unwrap_err()
+        .message,
+        "Nothing to rough within the X limit: the part there is as big as the stock."
+    );
+    assert_eq!(
+        finish_within(
+            &part,
+            &finish_op(),
+            &tool(),
+            &TurnLimits {
+                x: Some(-1.0),
+                ..TurnLimits::default()
+            }
+        )
+        .unwrap_err()
+        .message,
+        "The X limit must not be negative."
     );
 }

@@ -211,3 +211,52 @@ fn a_limited_finish_cuts_only_its_stretch() {
         json!("The limit towards the face must be in front of the limit towards the chuck.")
     );
 }
+
+/// An X limit through the api (`turning.limit_x`, a diameter): the finish
+/// runs along it where the part (40 across) goes past it, and the facing
+/// stops at it, short of the centre; a diameter outside the stock is
+/// refused in words.
+#[test]
+fn an_x_limit_keeps_finishing_and_facing_off_it() {
+    let mut doc = block(json!({}));
+    let mut ids = Vec::new();
+    for operation in [
+        json!({"kind": {"type": "turn_finish", "side": "outside"}, "tool": 1,
+               "turning": {"limit_x": 41}}),
+        json!({"kind": {"type": "turn_face"}, "tool": 1, "turning": {"limit_x": 10}}),
+    ] {
+        let added = command(
+            &mut doc,
+            json!({"cmd": "cam_operation_add", "setup": 1, "operation": operation}),
+        );
+        ids.push(added["operation"].clone());
+    }
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    for op in generated["setups"][0]["operations"].as_array().unwrap() {
+        assert_eq!(op["state"], json!("up_to_date"), "{op}");
+    }
+    let finish = feeds(&doc, 2);
+    assert!(finish.iter().all(|p| p[0] >= 20.5 - 1e-6), "{finish:?}");
+    assert!(
+        finish.iter().any(|p| (p[0] - 20.5).abs() < 1e-6),
+        "{finish:?}"
+    );
+    let lowest = feeds(&doc, 3)
+        .iter()
+        .map(|p| p[0])
+        .fold(f64::INFINITY, f64::min);
+    assert!((lowest - 5.0).abs() < 1e-6, "{lowest}");
+    // Outside the stock (44 across): refused in words.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": ids[1], "changes": {
+            "turning": {"limit_x": 60}}}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let refused = &generated["setups"][0]["operations"][3];
+    assert_eq!(refused["state"], json!("failed"), "{refused}");
+    assert_eq!(
+        refused["error"],
+        json!("The X limit is outside the stock: facing has nothing to cut.")
+    );
+}

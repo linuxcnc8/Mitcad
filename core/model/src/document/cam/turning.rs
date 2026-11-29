@@ -702,6 +702,8 @@ impl<K: Kernel> Document<K> {
             from: self.cam_value(&t.limit_from, Length)?,
             to: self.cam_value(&t.limit_to, Length)?,
             entry,
+            // A diameter given, a radius here.
+            x: self.cam_value(&t.limit_x, Length)?.map(|d| d / 2.0),
         })
     }
 
@@ -821,7 +823,8 @@ impl<K: Kernel> Document<K> {
         };
         let (path, spindle): (Result<TurnPath, engine::CamError>, TurnSpindle) = match &op.kind {
             OperationKind::TurnFace => (
-                turn::face(
+                // Stopped at its X limit, short of the centre.
+                turn::face_within(
                     part,
                     &FaceOp {
                         step: depth,
@@ -829,6 +832,10 @@ impl<K: Kernel> Document<K> {
                         feed,
                     },
                     &engine_tool,
+                    &TurnLimits {
+                        x: self.cam_value(&t.limit_x, Length)?.map(|d| d / 2.0),
+                        ..TurnLimits::default()
+                    },
                 ),
                 spindle_for(part.stock_radius),
             ),

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::plunge::{depth_under, reach};
 use super::profile::{
-    PV, Piece, chain_moves, chain_of, envelope, first_reach, piece_at, pieces, tool_path,
+    PV, Piece, along_x, chain_moves, chain_of, envelope, first_reach, piece_at, pieces, tool_path,
 };
 use super::tool::{TurningTool, TurningToolKind};
 use super::{PXZ, TurnCycle, TurnMove, TurnPart, TurnPath};
@@ -57,7 +57,19 @@ pub struct FaceOp {
 }
 
 pub fn face(part: &TurnPart, op: &FaceOp, tool: &TurningTool) -> Result<TurnPath, CamError> {
+    face_within(part, op, tool, &TurnLimits::default())
+}
+
+/// [`face`] within `limits`: their X limit stops the passes at that
+/// radius instead of the centre (the Z limits are a contour's).
+pub fn face_within(
+    part: &TurnPart,
+    op: &FaceOp,
+    tool: &TurningTool,
+    limits: &TurnLimits,
+) -> Result<TurnPath, CamError> {
     part.validate().map_err(err)?;
+    limits.check()?;
     if tool.kind != TurningToolKind::Turning {
         return Err(err("Facing needs a turning tool."));
     }
@@ -77,6 +89,16 @@ pub fn face(part: &TurnPart, op: &FaceOp, tool: &TurningTool) -> Result<TurnPath
         // The nose's centre over the axis: the face is cut to its centre.
         -r
     };
+    // The X limit: the tip stops on it, short of the centre.
+    let x_end = match limits.x {
+        Some(x) if x >= x_start => {
+            return Err(err(
+                "The X limit is outside the stock: facing has nothing to cut.",
+            ));
+        }
+        Some(x) => x_end.max(x),
+        None => x_end,
+    };
     let z_start = part.stock_face + op.clearance;
     let mut moves = vec![TurnMove::Rapid {
         to: [x_start, z_start],
@@ -88,8 +110,17 @@ pub fn face(part: &TurnPart, op: &FaceOp, tool: &TurningTool) -> Result<TurnPath
             to: [x_end, z],
             feed: op.feed,
         });
+        // At an X limit the nose leaves a ridge round the limit: out
+        // along the pass first, clear of it, then away from the face.
+        let x_back = if limits.x.is_some() {
+            let out = x_end + op.clearance.max(2.0 * r);
+            moves.push(TurnMove::Rapid { to: [out, z] });
+            out
+        } else {
+            x_end
+        };
         moves.push(TurnMove::Rapid {
-            to: [x_end, z + op.clearance],
+            to: [x_back, z + op.clearance],
         });
         moves.push(TurnMove::Rapid {
             to: [x_start, z + op.clearance],
@@ -167,7 +198,10 @@ fn cycle_start(part: &TurnPart, side: TurnSide, clearance: f64) -> Result<PXZ, C
 /// (degrees from the Z axis; 90 straight down) and leaves what lies under
 /// that line, at `to` it stops at a shoulder and goes straight out, the
 /// nose never past either limit. Without limits the operation covers the
-/// whole side, as before.
+/// whole side, as before. `x` is a radius the operation does not cut past
+/// into the part (outside not below it, in a bore not above it): where the
+/// part goes past it the tool runs along it; facing stops at it, short of
+/// the centre.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TurnLimits {
     #[serde(default)]
@@ -176,6 +210,8 @@ pub struct TurnLimits {
     pub to: Option<f64>,
     #[serde(default = "ninety")]
     pub entry: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
 }
 
 fn ninety() -> f64 {
@@ -188,6 +224,7 @@ impl Default for TurnLimits {
             from: None,
             to: None,
             entry: 90.0,
+            x: None,
         }
     }
 }
@@ -196,8 +233,11 @@ impl TurnLimits {
     /// What is wrong with them, in words.
     fn check(&self) -> Result<(), CamError> {
         let finite = |v: Option<f64>| v.is_none_or(f64::is_finite);
-        if !(finite(self.from) && finite(self.to)) {
+        if !(finite(self.from) && finite(self.to) && finite(self.x)) {
             return Err(err("The operation's limits must be numbers."));
+        }
+        if self.x.is_some_and(|x| x < 0.0) {
+            return Err(err("The X limit must not be negative."));
         }
         if let (Some(from), Some(to)) = (self.from, self.to)
             && from <= to + 1e-6
@@ -316,7 +356,12 @@ fn side_contour(
     plunge: f64,
     limits: &TurnLimits,
 ) -> Result<(Vec<PV>, Window), CamError> {
-    let w = window(part, side, limits)?;
+    let mut w = window(part, side, limits)?;
+    // Not past the X limit into the part: along it where the part goes
+    // past it.
+    if let Some(x) = limits.x {
+        w.profile = along_x(&w.profile, side.inside(), x);
+    }
     let mut chain = if plunge > 0.0 {
         reach(&w.profile, side.inside(), plunge)
     } else {
@@ -528,6 +573,12 @@ pub fn rough_within(
         TurnSide::Outside => part.stock_radius,
         TurnSide::Inside => part.stock_inner_radius,
     };
+    // Within an X limit, something to rough there.
+    if limits.x.is_some() && contour.iter().all(|v| s * (v.x - surface) >= -1e-6) {
+        return Err(err(
+            "Nothing to rough within the X limit: the part there is as big as the stock.",
+        ));
+    }
     let mut moves = vec![TurnMove::Rapid { to: start }];
     let mut k = 1;
     loop {

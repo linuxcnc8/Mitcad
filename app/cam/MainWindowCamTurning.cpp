@@ -326,7 +326,8 @@ QJsonObject turningFields(const CommandState& state, const QString& type, QStrin
                                                     MainWindow::tr("Stock to Leave along Z")},
         // A Turn Roughing's or Turn Finishing's limits along Z (mitcad#2629).
         std::tuple<const char*, ValueKind, QString>{"limit_from", ValueKind::Length, MainWindow::tr("Limit from Z")},
-        std::tuple<const char*, ValueKind, QString>{"limit_to", ValueKind::Length, MainWindow::tr("Limit to Z")}}) {
+        std::tuple<const char*, ValueKind, QString>{"limit_to", ValueKind::Length, MainWindow::tr("Limit to Z")},
+        std::tuple<const char*, ValueKind, QString>{"limit_x", ValueKind::Length, MainWindow::tr("Limit X")}}) {
     const QJsonValue v = value(id, kindOf, label);
     if (!v.isNull()) {
       turning.insert(QLatin1String(id), v);
@@ -465,6 +466,20 @@ CommandDef MainWindow::camTurningCommand(const QString& type) {
     def.inputs.append(valueInput(QStringLiteral("limit_to"), tr("Limit to Z"), ValueKind::Length, QString())
                           .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("The part's end"); })
                           .withTooltip(tr("Where the cut ends towards the chuck, in the work's Z")));
+  }
+  // A diameter not cut past into the part; facing stops at it, short of
+  // the centre.
+  const bool contour = type == QStringLiteral("turn_finish") || type == QStringLiteral("turn_rough");
+  if (contour || type == QStringLiteral("turn_face")) {
+    InputDef xLimit = valueInput(QStringLiteral("limit_x"), tr("Limit X"), ValueKind::Length, QString())
+                          .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("No limit"); })
+                          .withTooltip(contour ? tr("The diameter it does not cut past into the part; where the part "
+                                                    "goes past it, the tool runs along it")
+                                               : tr("The diameter facing stops at, short of the center"));
+    if (!contour) {
+      xLimit.withHeading(tr("Limits"));
+    }
+    def.inputs.append(xLimit);
   }
   if (type == QStringLiteral("turn_groove")) {
     def.inputs.append(valueInput(QStringLiteral("z_from"), tr("Z From"), ValueKind::Length, QString())
@@ -624,7 +639,8 @@ CommandDef MainWindow::camTurningCommand(const QString& type) {
     for (const char* key : {"surface_speed", "max_rpm"}) {
       loadTurningValue(state, QString::fromLatin1(key), turning.value(QLatin1String(key)), ValueKind::Unitless, context);
     }
-    for (const char* key : {"feed_per_rev", "depth_of_cut", "peck", "stock_to_leave_z", "limit_from", "limit_to"}) {
+    for (const char* key : {"feed_per_rev", "depth_of_cut", "peck", "stock_to_leave_z", "limit_from", "limit_to",
+                            "limit_x"}) {
       loadTurningValue(state, QString::fromLatin1(key), turning.value(QLatin1String(key)), ValueKind::Length, context);
     }
     state.setChecked(QStringLiteral("constant_rpm"), turning.value(QStringLiteral("constant_rpm")).toBool());

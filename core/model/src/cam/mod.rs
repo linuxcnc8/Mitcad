@@ -1621,6 +1621,12 @@ pub struct TurningInput {
     pub limit_from: Option<CamValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_to: Option<CamValue>,
+    /// The diameter Turn Roughing and Turn Finishing do not cut past into
+    /// the part (outside not below it, in a bore not above it), and the
+    /// one Turn Facing stops at, short of the centre; no limit when left
+    /// out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_x: Option<CamValue>,
 }
 
 impl CamOperation {
@@ -1703,6 +1709,7 @@ impl CamOperation {
                 (&t.stock_to_leave_z, Length),
                 (&t.limit_from, Length),
                 (&t.limit_to, Length),
+                (&t.limit_x, Length),
             ] {
                 if let Some(value) = value {
                     out.push((value, kind));
@@ -1798,6 +1805,7 @@ impl CamOperation {
                 (&mut t.stock_to_leave_z, Length),
                 (&mut t.limit_from, Length),
                 (&mut t.limit_to, Length),
+                (&mut t.limit_x, Length),
             ] {
                 if let Some(value) = value {
                     out.push((value, kind));

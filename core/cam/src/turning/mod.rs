@@ -112,8 +112,8 @@ pub use drawn::{TurretShown, ZoneShown, turret_shown, zones_shown};
 pub use lathe::{Lathe, LatheAxes, MillTurn, StationBody, SubBody, SubSpindle, TurretBody};
 pub use live::{LiveOp, LiveSide, LiveSim, simulate_live};
 pub use ops::{
-    FaceOp, FinishOp, GrooveOp, PartOp, RoughOp, ThreadOp, TurnSide, face, finish, groove,
-    part_off, rough, thread,
+    FaceOp, FinishOp, GrooveOp, PartOp, RoughOp, ThreadOp, TurnSide, face, face_within, finish,
+    groove, part_off, rough, thread,
 };
 // Operation limits along Z (mitcad#2629).
 pub use ops::{TurnLimits, finish_within, rough_within};

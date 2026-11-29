@@ -298,6 +298,38 @@ fn merge_lines(chain: Vec<PV>) -> Vec<PV> {
     out
 }
 
+/// A chain not past the radius `x` into the part (outside not below it,
+/// in a bore not above it): the pieces past it are replaced by lines along
+/// it, so that the tool runs along the limit there.
+pub(crate) fn along_x(chain: &[PV], inside: bool, x: f64) -> Vec<PV> {
+    let s = if inside { -1.0 } else { 1.0 };
+    let mut kept: Vec<Piece> = Vec::new();
+    for p in pieces(chain) {
+        // Split where it crosses the limit, so that each half is on one
+        // side of it.
+        let crosses = (p.a[0] - x) * (p.b[0] - x) < 0.0
+            && (p.a[0] - x).abs() > EPS
+            && (p.b[0] - x).abs() > EPS;
+        let halves = match crosses.then(|| piece_at(&p, 0, x)).flatten() {
+            Some(q) => vec![Piece { b: q, ..p }, Piece { a: q, ..p }],
+            None => vec![p],
+        };
+        for h in halves {
+            if s * ((h.a[0] + h.b[0]) / 2.0 - x) < -EPS {
+                kept.push(Piece {
+                    a: [x, h.a[1]],
+                    b: [x, h.b[1]],
+                    center: None,
+                    ccw: false,
+                });
+            } else {
+                kept.push(h);
+            }
+        }
+    }
+    chain_of(&kept)
+}
+
 /// The envelope a tool cutting towards the chuck can follow: on the
 /// outside (`inside` false) the deepest the part is at any Z towards the
 /// face, on the inside the narrowest. Grooves are bridged at the height of

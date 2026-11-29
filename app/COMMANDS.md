@@ -32206,7 +32206,8 @@ an axis; the design's Z through the bodies when none).
   turret, by default the kind the operation needs on its side), under
   **Limits** (roughing and finishing, mitcad#2629) *Limit from Z* (empty:
   "The face") and *Limit to Z* (empty: "The part's end"), sent as
-  `turning.limit_from` and `limit_to`, the groove's *Z From* and *Z To*,
+  `turning.limit_from` and `limit_to`, *Limit X* (a diameter; roughing,
+  finishing and facing, empty: "No limit") sent as `turning.limit_x`, the groove's *Z From* and *Z To*,
   the *Parting Z*, the thread's *Pitch*
   (1.5 mm), *Thread Diameter*, *Thread Start*, *Thread End* and *Thread
   Depth*; under **Feeds and Speeds** *Surface Speed (m/min)*, *Spindle

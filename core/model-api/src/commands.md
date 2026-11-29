@@ -38155,9 +38155,10 @@ machines](#cam-setups-operations-and-machines)) carry it.
   (radius), `spindle` (direction), `coolant` (flood only on Fanuc) and
   `turning` `{surface_speed (m/min), max_rpm (the machine's when left
   out), constant_rpm (use `cutting.spindle_rpm`), feed_per_rev,
-  depth_of_cut, peck, stock_to_leave_z, limit_from, limit_to}` (the
-  limits along Z of `turn_rough` and `turn_finish`, [Turning limits and
-  the spun target](#cam-turning-limits-and-the-spun-target-mitcad2629)):
+  depth_of_cut, peck, stock_to_leave_z, limit_from, limit_to, limit_x}`
+  (the limits along Z of `turn_rough` and `turn_finish`, [Turning limits
+  and the spun target](#cam-turning-limits-and-the-spun-target-mitcad2629);
+  `limit_x` a diameter, also on `turn_face`):
 
 | Kind (`kind`) | Fields | What it does |
 |---|---|---|
@@ -44191,6 +44192,18 @@ operation covers its whole side as before. Between them:
 - **Refusals in words**: "The limit towards the face must be in front of
   the limit towards the chuck." and "The operation's limits leave none of
   the part's profile between them."
+
+**Limit in X.** `limit_x` (a diameter) is a diameter `turn_rough` and
+`turn_finish` do not cut past into the part: outside not below it, in a
+bore not above it. Where the part goes past it the contour runs along it
+instead, so a diameter is left there for another tool or operation; the
+roughing stays a G71. On `turn_face` it is the diameter the facing stops
+at, short of the centre (a centre drill, a bore or a tailstock follows);
+each pass then goes out along the face, clear of the ridge the nose
+leaves, before it comes away. Refused in words: "The X limit must not be
+negative.", "Nothing to rough within the X limit: the part there is as
+big as the stock." and, for facing, "The X limit is outside the stock:
+facing has nothing to cut."
 
 **The spun target.** A lathe setup's `lathe` takes `spun_target` (true;
 left out when off). The turned profile is then the bodies spun about the
