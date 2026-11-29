@@ -1,0 +1,71 @@
+wait-idle
+command view.fit
+wait-idle
+mark
+workspace MAKE
+click-logged '^Ribbon tab MAKE_CNC at '
+wait-log '^Ribbon tab shown: MAKE_CNC$'
+mark
+command make.cam_setup
+wait-log '^Command New Setup started'
+wait-log '^CAM setup panel: machine lathe$'
+type-in '^Panel New Setup input side at ' '2 mm'
+key Return
+wait-log '^CAM setup added: Setup 1$'
+mark
+command make.cam_points_profile
+wait-log '^Command Points Profile started'
+wait-log '^CAM points profile panel: setup 1$'
+type-in '^Panel Points Profile input name at ' 'Step'
+type-in '^Panel Points Profile input points[.]0[.]x at ' '36'
+type-in '^Panel Points Profile input points[.]0[.]z at ' '0'
+type-in '^Panel Points Profile input points[.]1[.]z at ' '-6'
+type-in '^Panel Points Profile input points[.]1[.]angle at ' '180'
+type-in '^Panel Points Profile input points[.]1[.]corner at ' 'C1'
+click-logged '^Panel Points Profile add points at '
+wait-log '^Panel Points Profile input points[.]2[.]x at '
+type-in '^Panel Points Profile input points[.]2[.]x at ' '40'
+type-in '^Panel Points Profile input points[.]2[.]z at ' '-6'
+type-in '^Panel Points Profile input points[.]2[.]corner at ' 'R0.5'
+key Return
+wait-log '^Panel Points Profile input points[.]3[.]x at '
+type-in '^Panel Points Profile input points[.]3[.]x at ' '40'
+type-in '^Panel Points Profile input points[.]3[.]z at ' '-10'
+wait-idle
+command view.front
+wait-idle
+command view.fit
+wait-idle
+sleep 800
+screenshot '${MITCAD_TEST_WORK}/panel.png'
+click-logged '^Panel Points Profile input points[.]3[.]z at '
+key Return
+wait-log '^Panel Points Profile input points[.]4[.]x at '
+key Return
+wait-log '^CAM points profile: new in Setup 1 [(]1 profiles[)]$'
+mark
+command make.cam_points_profile
+wait-log '^Command Points Profile started'
+qt-choice input_profile 'Step'
+wait-idle
+sleep 500
+screenshot '${MITCAD_TEST_WORK}/reopened.png'
+key Escape
+wait-idle
+mark
+command make.cam_turn_finish
+wait-log '^Command Turn Finishing started'
+click-logged '^Panel Turn Finishing input geometry at '
+key Down
+key Return
+wait-idle
+key Return
+wait-log '^CAM operation added: Turn Finishing 1 to Setup 1$'
+command make.cam_generate
+wait-log '^CAM states: Setup 1: Turn Finishing 1 up_to_date$' 30
+command view.front
+wait-idle
+command view.fit
+wait-idle
+sleep 800
+screenshot '${MITCAD_TEST_WORK}/toolpath.png'
