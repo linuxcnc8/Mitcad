@@ -316,3 +316,29 @@ fn the_block_keeps_its_place_and_follows_only_operations_of_its_setup() {
         "{with}"
     );
 }
+
+/// Some of the setup's operations posted: a block after one of them is
+/// written with it, a block after one left out is left out with it.
+#[test]
+fn a_block_goes_with_the_operation_it_follows_when_some_are_posted() {
+    let mut doc = bar_job();
+    let rough = operation(&doc, "Turn Roughing 1");
+    let part_off = operation(&doc, "Parting Off 1");
+    set_manual(
+        &mut doc,
+        json!([{"name": "Bar pull", "after": part_off, "text": "M64 P1\nG4 P2\nM65 P1"}]),
+    );
+    let posted_only = |doc: &Document<MockKernel>, id: u64| {
+        text(&query(
+            doc,
+            json!({"query": "cam_post", "setup": 1, "operations": [id]}),
+        ))
+    };
+    let roughing = posted_only(&doc, rough);
+    assert!(roughing.contains("(TURN ROUGHING 1)"), "{roughing}");
+    assert!(!roughing.contains("BAR PULL"), "{roughing}");
+    assert!(!roughing.contains("M64"), "{roughing}");
+    let parting = posted_only(&doc, part_off);
+    assert!(parting.contains("(PARTING OFF 1)"), "{parting}");
+    assert!(parting.contains("M64 P1\nG4 P2\nM65 P1\n"), "{parting}");
+}

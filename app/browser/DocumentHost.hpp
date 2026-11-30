@@ -346,6 +346,8 @@ public:
   // mitcad#2767).
   virtual void editCamPointsProfile(int /*setup*/, int /*profile*/) {}
   virtual void runCamAction(const QString& /*action*/, int /*setup*/) {}
+  // Post Process… of some of a setup's operations (their Browser rows).
+  virtual void postCamOperations(int /*setup*/, const QList<int>& /*operations*/) {}
   virtual void setCurrentCamOperation(int /*operation*/) {}
 
   // Forms (mitcad#1757, MainWindowForm.cpp): whether a body carries a

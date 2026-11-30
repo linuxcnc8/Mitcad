@@ -3557,6 +3557,7 @@ private:
   void editCamOperation(int operation) override;
   void editCamPointsProfile(int setup, int profile) override;
   void runCamAction(const QString& action, int setup) override;
+  void postCamOperations(int setup, const QList<int>& operations) override;
   void setCurrentCamOperation(int operation) override;
   // Generate: cam_generate of a setup (0: every one), its result per
   // operation logged ("CAM generate Setup 1: Contour 1 up_to_date, 40
@@ -3641,7 +3642,9 @@ private:
   // Post Process…: the setup, its controller and units asked (its own by
   // default), cam_post written through the save dialog with the dialect's
   // extension ("CAM post written: <path>: grbl, millimetres, 40 lines").
-  void postProcessCam(int setup);
+  // The setup's program, or (`operations`) a program of some of its
+  // operations.
+  void postProcessCam(int setup, const QList<int>& operations = {});
   void openCamMachines();
   // Tools › Libraries › Machine Library… (mitcad#2839): Machines and
   // Tools… on your machine library, also with no design open (then, and

@@ -2693,19 +2693,24 @@ impl<K: Kernel> Document<K> {
     /// repeat post against the program last posted and `record` what
     /// `cam_post_record` keeps when it is written (mitcad#2838). A post of
     /// the user's own (`my:<id>`) writes as the design keeps it. Refused
-    /// while an operation fails.
+    /// while an operation fails. With `operations`, only those of the
+    /// setup: each with the moves it has in the whole program (they follow
+    /// what the earlier operations cut, which must run first), the program
+    /// named for them.
     pub fn cam_post_json(
         &self,
         setup: &SetupRef,
         dialect: Option<&str>,
         units: Option<engine::Units>,
+        operations: Option<&[u32]>,
     ) -> Result<Value, ModelError> {
         let index = self.cam_setup_index(setup)?;
+        let only = Self::cam_post_only(&self.state.cam.setups[index], operations)?;
         if self.cam_on_lathe(&self.state.cam.setups[index]) {
-            return self.turning_post_json(index, dialect, units);
+            return self.turning_post_json(index, dialect, units, only.as_deref());
         }
         let setup = &self.state.cam.setups[index];
-        let run = self.compute_cam_setup(index, None);
+        let run = self.compute_cam_setup(index, only.as_deref());
         let machine = run.machine.ok_or_else(|| invalid(NO_MACHINE))?;
         let id = dialect
             .map(str::to_owned)
@@ -2721,7 +2726,10 @@ impl<K: Kernel> Document<K> {
                     .ok_or_else(|| invalid("MitCad does not write G-code for that controller."))?,
             ),
         };
-        let program = Self::cam_program(setup, &run).map_err(invalid)?;
+        let mut program = Self::cam_program(setup, &run).map_err(invalid)?;
+        if let Some(ids) = &only {
+            program.name = Self::cam_post_only_name(setup, ids);
+        }
         let mut settings = Self::cam_post_settings(setup);
         if let Some(units) = units {
             settings.units = units;
@@ -2779,6 +2787,65 @@ impl<K: Kernel> Document<K> {
                                       "base": post.base});
         }
         Ok(value)
+    }
+
+    /// The operations `cam_post` writes of a setup, in its order: none for
+    /// the whole setup (every operation asked, or none named). Refused for
+    /// an operation of another setup and for an empty list.
+    pub(super) fn cam_post_only(
+        setup: &CamSetup,
+        operations: Option<&[u32]>,
+    ) -> Result<Option<Vec<u32>>, ModelError> {
+        let Some(asked) = operations else {
+            return Ok(None);
+        };
+        if asked.is_empty() {
+            return Err(invalid("Choose the operations to post."));
+        }
+        if let Some(id) = asked
+            .iter()
+            .find(|id| !setup.operations.iter().any(|o| o.id == **id))
+        {
+            return Err(invalid(format!(
+                "{} has no operation {id}: post an operation with its own setup.",
+                setup.name
+            )));
+        }
+        let ids: Vec<u32> = setup
+            .operations
+            .iter()
+            .map(|o| o.id)
+            .filter(|id| asked.contains(id))
+            .collect();
+        Ok((ids.len() < setup.operations.len()).then_some(ids))
+    }
+
+    /// The name of a program of some of a setup's operations: the setup's,
+    /// the operations' and how many of the setup's operations before them
+    /// are left out (those must run first).
+    pub(super) fn cam_post_only_name(setup: &CamSetup, only: &[u32]) -> String {
+        let names: Vec<&str> = setup
+            .operations
+            .iter()
+            .filter(|o| only.contains(&o.id))
+            .map(|o| o.name.as_str())
+            .collect();
+        let last = setup
+            .operations
+            .iter()
+            .rposition(|o| only.contains(&o.id))
+            .unwrap_or(0);
+        let earlier = setup.operations[..last]
+            .iter()
+            .filter(|o| !o.suppressed && !only.contains(&o.id))
+            .count();
+        let mut name = format!("{}: {} only", setup.name, names.join(", "));
+        match earlier {
+            0 => {}
+            1 => name.push_str(" (after 1 earlier operation)"),
+            n => name.push_str(&format!(" (after {n} earlier operations)")),
+        }
+        name
     }
 
     /// The `cam_machines` query: the design's machines with their tool

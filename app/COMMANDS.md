@@ -31570,8 +31570,9 @@ every program starts with the same notice as comments.
   (`cam_setup_edit` / `cam_operation_edit` of the name). The menus: the
   folder's New Setup and Generate; a setup's Edit, Generate, Simulate,
   Post Process…, Move Up, Move Down, Show/Hide, Rename and Delete (with
-  its operations); an operation's Edit, Generate (its setup), Suppress
-  or Unsuppress, Move Up, Move Down, Rename and Delete. An operation's row
+  its operations); an operation's Edit, Generate (its setup), Post
+  Process… (the operations selected with it in its setup, else it alone),
+  Suppress or Unsuppress, Move Up, Move Down, Rename and Delete. An operation's row
   dragged onto another operation's row goes to that place (in its
   setup), onto a setup's row to the end of that setup
   (`cam_operation_move`, one undo step). The operation whose row is
@@ -31642,7 +31643,16 @@ every program starts with the same notice as comments.
   save dialog *Save G-code* with the dialect's file type (`G-code for
   grbl (*.nc)`) in the Export folder group, the extension added when
   none is typed; the text written whole (`QSaveFile`). A refusal (an
-  operation that fails, no machine) is a warning dialog in words.
+  operation that fails, no machine) is a warning dialog in words. From
+  operations' rows: the Setup fixed, a row *Operations* with their names
+  (`camPostOperations`), and when operations of the setup before them are
+  left out a second warning box (`camPostOrderNotice`): "Only these
+  operations, after 2 earlier operations of the setup left out: their
+  toolpaths follow what the earlier operations cut. Run those first, or
+  post the whole setup." (logged `CAM post dialog: operations Turn
+  Finishing 1, after 2 earlier operation(s) left out`); `cam_post` with
+  their `operations`, the file named `<design>-<setup>-<operation>` (one)
+  or `…-<n> operations`.
   Posts of your own and repeat posts (mitcad#2838, GitHub
   mitcad/Mitcad#895, docs/cam.md "Posts of your own"):
   - The Controller list (`cam_dialects`) ends with the design's posts of

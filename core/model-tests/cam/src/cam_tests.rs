@@ -1708,3 +1708,43 @@ fn a_parameter_that_a_cam_value_uses_is_not_deleted() {
     );
     assert_eq!(operations(&doc)[1]["depths"]["bottom"], json!(-3.0));
 }
+
+/// One operation of a milling setup posted (Post Process… on its Browser
+/// row): its moves as in the whole program, the program named for it and
+/// for the operations before it that must run first, only its tool.
+#[test]
+fn one_operation_of_a_milling_setup_is_posted() {
+    let doc = machined();
+    let ids: Vec<u64> = operations(&doc)
+        .iter()
+        .map(|o| o["id"].as_u64().unwrap())
+        .collect();
+    let whole = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let whole = whole["text"].as_str().unwrap();
+    let post = query(
+        &doc,
+        json!({"query": "cam_post", "setup": 1, "operations": [ids[2]]}),
+    );
+    let text = post["text"].as_str().unwrap();
+    assert!(
+        text.contains("(Setup 1: Contour 1 only [after 2 earlier operations])\n"),
+        "{text}"
+    );
+    for left_out in ["(Facing 1)", "(Pocket 1)", "(Drill 1)", "(T2 "] {
+        assert!(!text.contains(left_out), "{left_out} in {text}");
+    }
+    // The contour's cutting moves, the same in both.
+    let cuts = |text: &str| -> Vec<String> {
+        let from = text.find("(Contour 1)\n").expect("the contour");
+        text[from..]
+            .lines()
+            .skip(1)
+            .skip_while(|l| l.starts_with('('))
+            .take_while(|l| !l.starts_with('('))
+            .filter(|l| l.starts_with("G1") || l.starts_with("G2") || l.starts_with("G3"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert!(!cuts(text).is_empty(), "{text}");
+    assert_eq!(cuts(text), cuts(whole));
+}

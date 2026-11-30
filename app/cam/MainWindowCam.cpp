@@ -3321,6 +3321,8 @@ void MainWindow::runCamAction(const QString& action, int setup) {
   }
 }
 
+void MainWindow::postCamOperations(int setup, const QList<int>& operations) { postProcessCam(setup, operations); }
+
 void MainWindow::setCurrentCamOperation(int operation) {
   if (operation == m_camCurrentOperation) {
     return;
@@ -3776,7 +3778,7 @@ void MainWindow::camSimulateAt(int index) {
 // ---------------------------------------------------------------------------
 // Post Process…
 
-void MainWindow::postProcessCam(int setup) {
+void MainWindow::postProcessCam(int setup, const QList<int>& operations) {
   if (m_snapshot.camSetups.isEmpty()) {
     showHint(tr("Add a setup first: New Setup."));
     return;
@@ -3793,6 +3795,27 @@ void MainWindow::postProcessCam(int setup) {
   }
   setups->setCurrentIndex(std::max(0, setups->findData(setup > 0 ? setup : camDefaultSetup())));
   form->addRow(tr("Setup"), setups);
+  // Some of the setup's operations (their Browser rows' Post Process…):
+  // named, in the setup's order, and how many before them are left out.
+  QStringList operationNames;
+  int earlier = 0;
+  if (!operations.isEmpty()) {
+    setups->setEnabled(false);
+    int skipped = 0;
+    for (const QJsonValue& value : m_snapshot.camSetup(setup).value(QStringLiteral("operations")).toArray()) {
+      const QJsonObject op = value.toObject();
+      if (operations.contains(idOf(op))) {
+        operationNames << str(op, "name");
+        earlier = skipped;
+      } else if (!op.value(QStringLiteral("suppressed")).toBool()) {
+        ++skipped;
+      }
+    }
+    auto* names = new QLabel(operationNames.join(QStringLiteral(", ")));
+    names->setObjectName(QStringLiteral("camPostOperations"));
+    names->setWordWrap(true);
+    form->addRow(tr("Operations"), names);
+  }
   auto* dialect = new QComboBox;
   dialect->setObjectName(QStringLiteral("camPostDialect"));
   // The built-in dialects and the design's posts of your own (mitcad#2838),
@@ -3887,8 +3910,29 @@ void MainWindow::postProcessCam(int setup) {
   notice->setPalette(noticePalette);
   auto* layout = new QVBoxLayout(&dialog);
   layout->addLayout(form);
+  // Operations after others left out: their toolpaths follow what those cut.
+  if (earlier > 0) {
+    auto* order = new QLabel(noticeLevelText(
+        NoticeLevel::Warning,
+        tr("Only these operations, after %n earlier operation(s) of the setup left out: their toolpaths follow "
+           "what the earlier operations cut. Run those first, or post the whole setup.",
+           nullptr, earlier)));
+    order->setObjectName(QStringLiteral("camPostOrderNotice"));
+    order->setWordWrap(true);
+    order->setMargin(8);
+    order->setAutoFillBackground(true);
+    QPalette orderPalette = order->palette();
+    orderPalette.setColor(QPalette::Window, noticeFill(NoticeLevel::Warning, orderPalette));
+    order->setPalette(orderPalette);
+    layout->addWidget(order);
+  }
   layout->addWidget(notice);
   layout->addWidget(buttons);
+  if (!operations.isEmpty()) {
+    qInfo().noquote() << QStringLiteral("CAM post dialog: operations %1, after %2 earlier operation(s) left out")
+                             .arg(operationNames.join(QStringLiteral(", ")))
+                             .arg(earlier);
+  }
   qInfo().noquote() << QStringLiteral("CAM post dialog: the notice that CAM is highly experimental is shown");
   qInfo().noquote() << QStringLiteral("CAM post dialog: setup %1, %2, %3")
                            .arg(setups->currentText(), dialect->currentData().toString(), units->currentData().toString());
@@ -3897,14 +3941,24 @@ void MainWindow::postProcessCam(int setup) {
     return;
   }
   const int id = setups->currentData().toInt();
-  const QString setupName = setups->currentText();
-  QJsonObject posted;
-  try {
-    posted = query({{QStringLiteral("query"), QStringLiteral("cam_post")},
+  // The program's name in the messages: the setup's, or its operations'.
+  const QString setupName = operations.isEmpty()
+                                ? setups->currentText()
+                                : tr("%1 of %2").arg(operationNames.join(QStringLiteral(", ")), setups->currentText());
+  QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_post")},
                     {QStringLiteral("setup"), id},
                     {QStringLiteral("dialect"), dialect->currentData().toString()},
-                    {QStringLiteral("units"), units->currentData().toString()}})
-                 .toObject();
+                    {QStringLiteral("units"), units->currentData().toString()}};
+  if (!operations.isEmpty()) {
+    QJsonArray ids;
+    for (const int operation : operations) {
+      ids.append(operation);
+    }
+    asked.insert(QStringLiteral("operations"), ids);
+  }
+  QJsonObject posted;
+  try {
+    posted = query(asked).toObject();
   } catch (const std::exception& e) {
     const QString error = QString::fromUtf8(e.what());
     qInfo().noquote() << QStringLiteral("CAM post refused: %1").arg(error);
@@ -3924,7 +3978,14 @@ void MainWindow::postProcessCam(int setup) {
     return;
   }
   const QString extension = str(posted, "extension");
-  const QString base = m_filePath.isEmpty() ? setupName : QFileInfo(m_filePath).completeBaseName() + QLatin1Char('-') + setupName;
+  // The file named for the setup, and for its operation when one is posted.
+  QString program = setups->currentText();
+  if (operationNames.size() == 1) {
+    program += QLatin1Char('-') + operationNames.first();
+  } else if (!operationNames.isEmpty()) {
+    program += QLatin1Char('-') + tr("%n operation(s)", nullptr, static_cast<int>(operationNames.size()));
+  }
+  const QString base = m_filePath.isEmpty() ? program : QFileInfo(m_filePath).completeBaseName() + QLatin1Char('-') + program;
   const QString suggested = QDir(dialogFolder(DialogGroup::Export)).filePath(base + QLatin1Char('.') + extension);
   const QString filter = tr("G-code for %1 (*.%2)").arg(str(posted, "label"), extension);
   QString path = dialogSaveFileName(this, tr("Save G-code"), suggested, filter);

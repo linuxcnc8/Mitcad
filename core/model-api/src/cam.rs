@@ -245,6 +245,9 @@ pub(super) struct PostQuery {
     /// `millimetres` or `inches` in place of the setup's.
     #[serde(default)]
     units: Option<Units>,
+    /// Only these operations of the setup (ids); all when left out.
+    #[serde(default)]
+    operations: Option<Vec<u32>>,
 }
 
 /// The `cam_auto_bottom` query (mitcad#2792): the Bottom an operation's
@@ -632,7 +635,12 @@ pub(super) fn turn_face<K: Kernel>(
 
 /// The `cam_post` query.
 pub(super) fn post<K: Kernel>(doc: &Document<K>, query: &PostQuery) -> Result<Value, ApiError> {
-    Ok(doc.cam_post_json(&query.setup, query.dialect.as_deref(), query.units)?)
+    Ok(doc.cam_post_json(
+        &query.setup,
+        query.dialect.as_deref(),
+        query.units,
+        query.operations.as_deref(),
+    )?)
 }
 
 /// The `cam_library` query.
