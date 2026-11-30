@@ -30886,10 +30886,49 @@ every program starts with the same notice as comments.
   hidden there; Duplicate Machine (`<id>-copy`, log `CAM machine
   duplicated: router as router-copy`) and Add to Design
   (`cam_machine_from_library`) are added. Import Fusion Tools… (both
-  windows, milling machines) reads `cam_fusion_tools` (log `CAM Fusion
-  tools: 50 tool(s), 12 skipped`), asks with the skipped tools' reasons,
-  and sends the machine with the tools appended as one
-  `cam_machine_put`. The
+  windows, milling machines, now Import › Fusion Tools (.json, .tools)…)
+  reads `cam_fusion_tools` (log `CAM Fusion tools: 50 tool(s), 12
+  skipped`), asks with the skipped tools' reasons, and sends the machine
+  with the tools appended as one `cam_machine_put`.
+  The tool table (both windows, Fusion's tool library): a search field
+  (Ctrl+F; every word in any column or `T<n>`) and a shape filter (log
+  `CAM tool filter: 'ball 1/8' any: 1 of 50 shown`), a count, columns
+  sorted by a heading's click (numbers and lengths by value), moved,
+  chosen by the heading's context menu (Fit Columns to Tools), their
+  widths, order, sort and the window's size and split kept in QSettings
+  (`cam/toolTable/mill|lathe`, `cam/machinesDialog/*`); a long name is
+  cut at 300 px with its tooltip. Several tools are selected (Shift,
+  Ctrl, Ctrl+A); the Tools button and the table's context menu have
+  Duplicate (Ctrl+D, `<name> (copy)` at the next free numbers above),
+  Copy (Ctrl+C: `application/x-mitcad-cam-tools` `{format:
+  "mitcad-cam-tools", version, machine, lathe, tools}` and the same rows
+  tab-separated as text), Paste (Ctrl+V), Copy to Machine and Move to
+  Machine (this window's other machines; the design's or the other
+  library's in submenus, written through their host), Renumber… (first
+  number, step, preview; refused on a number another tool has or past
+  999, 99 on a lathe) and Select All; tools dragged onto another machine
+  in the list are copied, moved with Shift. Each adds the tools to the
+  target machine in one `cam_machine_put`: a tool keeps its number when
+  free, else the next free one above it (said, except for Duplicate); a
+  lathe tool on a milling machine, or a milling tool on a lathe without
+  live tools, is left out with the reason; a live tool's `mount` is
+  dropped on a milling machine (log `CAM tools to router-copy (My
+  library): 2 tool(s), 2 renumbered, 0 left out`). Edit Tools… (several
+  selected) sets what they share, each row ticked: stick-out, flute
+  length, flutes, holder, speeds and feeds (all three, or none to clear);
+  on a lathe overhang, depth of cut, holder size. Delete Tools, Renumber,
+  Move and Edit Tools are one `cam_machine_put` (one undo step, one
+  library version). In a design, deleting, moving or renumbering a tool
+  an operation of a setup on the machine uses (`cam_setups`) asks first,
+  naming the operations (log `CAM tools used by 1 operation(s)`).
+  Export: the selected tools (all shown when none is) to a CSV
+  spreadsheet (mm, deg, rpm, mm/min columns; a lathe's insert columns
+  after) or to a tools file (`.json`, the clipboard's format), and the
+  machine to a file as a library keeps it (`{format:
+  "mitcad-cam-machine", version, id, machine, tools}`). Import: Tools from
+  File… (a tools or machine file, added as Paste adds), Fusion Tools…,
+  Machine from File… (a machine of the same id: Replace It or Add as a
+  Copy, `<id>-2`). The
   selected machine's tool table has Add Tool…, Edit Tool… (also a
   double-click), and Delete
   Tool: number, name, shape (flat, ball, bull nose with its corner

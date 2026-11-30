@@ -13,6 +13,16 @@
 #include <utility>
 
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFile>
+#include <QDir>
+#include <QFileInfo>
+#include <QKeySequence>
+#include <QMimeData>
+#include <QSaveFile>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -33,7 +43,10 @@
 #include <QPolygonF>
 #include <QPushButton>
 #include <QRectF>
+#include <QSettings>
 #include <QSignalBlocker>
+#include <QSplitter>
+#include <QTimer>
 #include <QSpinBox>
 #include <QStringList>
 #include <QTabBar>
@@ -645,6 +658,36 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
   return result;
 }
 
+// The tool table's rows (CamMachinesDialog::showMachine): the tool's number
+// (Qt::UserRole), its shape's kind (kShapeRole) and, in a column of a
+// number or a length, the value it sorts by (kSortRole: 10 mm after 9 mm).
+constexpr int kShapeRole = Qt::UserRole + 1;
+constexpr int kSortRole = Qt::UserRole + 2;
+
+class ToolRow : public QTreeWidgetItem {
+public:
+  using QTreeWidgetItem::QTreeWidgetItem;
+
+  bool operator<(const QTreeWidgetItem& other) const override {
+    const int column = treeWidget() != nullptr ? treeWidget()->sortColumn() : 0;
+    const QVariant mine = data(column, kSortRole);
+    const QVariant theirs = other.data(column, kSortRole);
+    if (mine.isValid() != theirs.isValid()) {
+      return mine.isValid(); // values before empty cells
+    }
+    if (mine.isValid() && mine.toDouble() != theirs.toDouble()) {
+      return mine.toDouble() < theirs.toDouble();
+    }
+    if (!mine.isValid()) {
+      const int order = QString::localeAwareCompare(text(column), other.text(column));
+      if (order != 0) {
+        return order < 0;
+      }
+    }
+    return data(0, Qt::UserRole).toInt() < other.data(0, Qt::UserRole).toInt();
+  }
+};
+
 // The window's host on a machine library (Library…): `cam_machines` reads
 // the library's machines whole (`cam_library`, `cam_library_machine`), and
 // the window's four commands write its files (`cam_library_put`, …);
@@ -725,13 +768,24 @@ CamMachinesDialog::CamMachinesDialog(Host host, QWidget* parent)
                  : ofProject  ? tr("Machine Library: This Project")
                               : tr("Machine Library: My Library"));
   auto* layout = new QHBoxLayout(this);
-
-  auto* left = new QVBoxLayout;
+  // The machines beside their tools, the split remembered.
+  auto* split = new QSplitter(Qt::Horizontal);
+  split->setObjectName(QStringLiteral("camMachinesSplit"));
+  split->setChildrenCollapsible(false);
+  layout->addWidget(split);
+  auto* leftWidget = new QWidget;
+  auto* left = new QVBoxLayout(leftWidget);
+  left->setContentsMargins(0, 0, 0, 0);
   left->addWidget(new QLabel(!inLibrary() ? tr("Machines of this design")
                              : ofProject  ? tr("Machines of this project's library")
                                           : tr("Machines of your library")));
   m_list = new QListWidget;
   m_list->setObjectName(QStringLiteral("camMachineList"));
+  m_list->setToolTip(tr("Drag tools onto a machine to copy them there; hold Shift to move them"));
+  // Tools dropped from the table (eventFilter).
+  m_list->setAcceptDrops(true);
+  m_list->viewport()->setAcceptDrops(true);
+  m_list->viewport()->installEventFilter(this);
   left->addWidget(m_list, 1);
   const auto button = [this](const char* objectName, const QString& label, const QString& tip, auto slot) {
     auto* b = new QPushButton(label);
@@ -790,49 +844,192 @@ CamMachinesDialog::CamMachinesDialog(Host host, QWidget* parent)
   importButton->setVisible(!inLibrary());
   m_saveMachine->setVisible(!inLibrary());
   libraryButton->setVisible(!inLibrary());
-  layout->addLayout(left, 1);
+  split->addWidget(leftWidget);
 
-  auto* right = new QVBoxLayout;
+  auto* rightWidget = new QWidget;
+  auto* right = new QVBoxLayout(rightWidget);
+  right->setContentsMargins(0, 0, 0, 0);
   m_summary = new QLabel;
   m_summary->setObjectName(QStringLiteral("camMachineSummary"));
   m_summary->setWordWrap(true);
   right->addWidget(m_summary);
+  // Search and filter (Fusion's tool library): words found in any column,
+  // and one shape or kind.
+  auto* findRow = new QHBoxLayout;
+  m_search = new QLineEdit;
+  m_search->setObjectName(QStringLiteral("camToolSearch"));
+  m_search->setPlaceholderText(tr("Search tools: number, name, holder, size…"));
+  m_search->setToolTip(tr("Shows the tools with all these words in their number, name, shape, sizes or holder (Ctrl+F)"));
+  m_search->setClearButtonEnabled(true);
+  findRow->addWidget(m_search, 1);
+  m_shapeFilter = new QComboBox;
+  m_shapeFilter->setObjectName(QStringLiteral("camToolShapeFilter"));
+  m_shapeFilter->setToolTip(tr("Shows the tools of one shape only"));
+  m_shapeFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+  findRow->addWidget(m_shapeFilter);
+  m_count = new QLabel;
+  m_count->setObjectName(QStringLiteral("camToolCount"));
+  findRow->addWidget(m_count);
+  right->addLayout(findRow);
   m_tools = new QTreeWidget;
   m_tools->setObjectName(QStringLiteral("camToolTable"));
   m_tools->setRootIsDecorated(false);
+  m_tools->setUniformRowHeights(true);
+  m_tools->setAlternatingRowColors(true);
+  // Several tools at once (Shift, Ctrl), sorted by a click on a heading.
+  m_tools->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  m_tools->setSortingEnabled(true);
+  m_tools->sortByColumn(0, Qt::AscendingOrder);
+  // Dragged onto a machine in the list (copied there, moved with Shift).
+  m_tools->setDragEnabled(true);
+  m_tools->setDragDropMode(QAbstractItemView::DragOnly);
+  m_tools->setDefaultDropAction(Qt::CopyAction);
+  m_tools->setContextMenuPolicy(Qt::CustomContextMenu);
   // A table of tools: rows without children.
   panel::setCompactIndentation(m_tools, panel::Indent::Flat);
-  m_tools->setHeaderLabels({tr("Number"), tr("Name"), tr("Shape"), tr("Diameter"), tr("Shank"), tr("Flute Length"),
-                            tr("Stick-Out"), tr("Holder"), tr("Speeds and Feeds")});
   m_tools->header()->setStretchLastSection(true);
+  m_tools->header()->setSectionsMovable(true);
+  m_tools->header()->setContextMenuPolicy(Qt::CustomContextMenu);
+  m_tools->header()->setToolTip(tr("Click a heading to sort; right-click to choose the columns"));
   right->addWidget(m_tools, 1);
+  m_status = new QLabel;
+  m_status->setObjectName(QStringLiteral("camToolStatus"));
+  m_status->setWordWrap(true);
+  m_status->setVisible(false);
+  right->addWidget(m_status);
   auto* toolButtons = new QHBoxLayout;
   m_addTool = button("camAddTool", tr("Add Tool…"), tr("Adds a tool to the machine's library"), [this] { addTool(); });
-  m_editTool = button("camEditTool", tr("Edit Tool…"), tr("Changes the selected tool"), [this] { editTool(); });
-  m_deleteTool = button("camDeleteTool", tr("Delete Tool"), tr("Takes the selected tool out of the library"),
+  m_editTool = button("camEditTool", tr("Edit Tool…"), tr("Changes the selected tool, or what the selected tools share"),
+                      [this] { editTool(); });
+  m_deleteTool = button("camDeleteTool", tr("Delete Tool"), tr("Takes the selected tools out of the library (Delete)"),
                         [this] { deleteTool(); });
   toolButtons->addWidget(m_addTool);
   toolButtons->addWidget(m_editTool);
   toolButtons->addWidget(m_deleteTool);
-  m_fusionTools = button("camFusionTools", tr("Import Fusion Tools…"),
-                         tr("Adds the milling tools of a Fusion tool library (.json or .tools) to the machine"),
-                         [this] { importFusionTools(); });
-  toolButtons->addWidget(m_fusionTools);
+  // The rest of the tool commands (also the table's context menu).
+  m_moreTools = new QPushButton(tr("Tools"));
+  m_moreTools->setObjectName(QStringLiteral("camMoreTools"));
+  m_moreTools->setToolTip(tr("Duplicate, copy, paste, copy or move to another machine, renumber"));
+  m_moreTools->setAutoDefault(false);
+  auto* moreMenu = new QMenu(m_moreTools);
+  connect(moreMenu, &QMenu::aboutToShow, this, [this, moreMenu] { fillToolMenu(moreMenu, false); });
+  m_moreTools->setMenu(moreMenu);
+  toolButtons->addWidget(m_moreTools);
   toolButtons->addStretch(1);
+  // Files: tools and machines written and read back (and Fusion's tools).
+  m_import = new QPushButton(tr("Import"));
+  m_import->setObjectName(QStringLiteral("camImport"));
+  m_import->setToolTip(tr("Reads tools or a machine from a file"));
+  m_import->setAutoDefault(false);
+  auto* importMenu = new QMenu(m_import);
+  QAction* toolsFile = importMenu->addAction(tr("Tools from File…"));
+  toolsFile->setObjectName(QStringLiteral("camImportToolsFile"));
+  toolsFile->setToolTip(tr("Adds the tools of a MitCad tools or machine file to the machine"));
+  connect(toolsFile, &QAction::triggered, this, [this] { importTools(); });
+  QAction* fusion = importMenu->addAction(tr("Fusion Tools (.json, .tools)…"));
+  connect(fusion, &QAction::triggered, this, [this] { importFusionTools(); });
+  importMenu->addSeparator();
+  QAction* machineFile = importMenu->addAction(tr("Machine from File…"));
+  connect(machineFile, &QAction::triggered, this, [this] { importMachineFile(); });
+  connect(importMenu, &QMenu::aboutToShow, this, [this, toolsFile, fusion] {
+    const QJsonObject machine = machineJson(currentMachine());
+    toolsFile->setEnabled(!machine.isEmpty());
+    // Fusion's milling tools go to a milling machine.
+    fusion->setEnabled(!machine.isEmpty() && !isLathe(machine.value(QStringLiteral("machine")).toObject()));
+  });
+  m_import->setMenu(importMenu);
+  toolButtons->addWidget(m_import);
+  m_export = new QPushButton(tr("Export"));
+  m_export->setObjectName(QStringLiteral("camExport"));
+  m_export->setToolTip(tr("Writes the tools or the machine to a file: a backup, another computer, a spreadsheet"));
+  m_export->setAutoDefault(false);
+  auto* exportMenu = new QMenu(m_export);
+  QAction* csv = exportMenu->addAction(QString());
+  connect(csv, &QAction::triggered, this, [this] { exportTools(true); });
+  QAction* toolsOut = exportMenu->addAction(QString());
+  connect(toolsOut, &QAction::triggered, this, [this] { exportTools(false); });
+  exportMenu->addSeparator();
+  QAction* machineOut = exportMenu->addAction(tr("Machine to File…"));
+  machineOut->setToolTip(tr("The machine with its tools and zones, to read back with Import › Machine from File…"));
+  connect(machineOut, &QAction::triggered, this, [this] { exportMachine(); });
+  connect(exportMenu, &QMenu::aboutToShow, this, [this, csv, toolsOut] {
+    const QList<int> chosen = selectedTools();
+    const int n = static_cast<int>(selectedTools(true).size());
+    csv->setText(chosen.isEmpty() ? tr("All %n Tool(s) to Spreadsheet (CSV)…", nullptr, n)
+                                  : tr("%n Selected Tool(s) to Spreadsheet (CSV)…", nullptr, n));
+    toolsOut->setText(chosen.isEmpty() ? tr("All %n Tool(s) to File…", nullptr, n)
+                                       : tr("%n Selected Tool(s) to File…", nullptr, n));
+    csv->setEnabled(n > 0);
+    toolsOut->setEnabled(n > 0);
+  });
+  m_export->setMenu(exportMenu);
+  toolButtons->addWidget(m_export);
   auto* close = new QDialogButtonBox(QDialogButtonBox::Close);
   connect(close, &QDialogButtonBox::rejected, this, &QDialog::reject);
   toolButtons->addWidget(close);
   right->addLayout(toolButtons);
-  layout->addLayout(right, 3);
+  split->addWidget(rightWidget);
+  split->setStretchFactor(0, 1);
+  split->setStretchFactor(1, 3);
+
+  // Keys of the table (only there: Delete in the search field deletes text).
+  const auto shortcut = [this](const QKeySequence& keys, auto slot) {
+    auto* action = new QAction(this);
+    action->setShortcut(keys);
+    action->setShortcutContext(Qt::WidgetShortcut);
+    m_tools->addAction(action);
+    connect(action, &QAction::triggered, this, slot);
+  };
+  shortcut(QKeySequence::Delete, [this] { deleteTool(); });
+  shortcut(QKeySequence::Copy, [this] { copyTools(); });
+  shortcut(QKeySequence::Paste, [this] { pasteTools(); });
+  shortcut(QKeySequence(Qt::CTRL | Qt::Key_D), [this] { duplicateTools(); });
+  shortcut(QKeySequence(Qt::Key_F2), [this] { editTool(); });
+  auto* find = new QAction(this);
+  find->setShortcut(QKeySequence::Find);
+  find->setShortcutContext(Qt::WindowShortcut);
+  addAction(find);
+  connect(find, &QAction::triggered, this, [this] {
+    m_search->setFocus();
+    m_search->selectAll();
+  });
 
   connect(m_list, &QListWidget::currentRowChanged, this, [this] { showMachine(); });
-  connect(m_tools, &QTreeWidget::itemDoubleClicked, this, [this] { editTool(); });
-  connect(m_tools, &QTreeWidget::currentItemChanged, this, [this] {
-    m_editTool->setEnabled(currentTool() > 0);
-    m_deleteTool->setEnabled(currentTool() > 0);
+  // Enter or a double click edits.
+  connect(m_tools, &QTreeWidget::itemActivated, this, [this] { editTool(); });
+  connect(m_tools, &QTreeWidget::itemSelectionChanged, this, [this] { updateToolButtons(); });
+  connect(m_tools, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+    if (machineJson(currentMachine()).isEmpty()) {
+      return;
+    }
+    QMenu menu(this);
+    fillToolMenu(&menu, true);
+    execMenu(&menu, m_tools->viewport()->mapToGlobal(at));
   });
-  resize(900, 460);
+  connect(m_tools->header(), &QWidget::customContextMenuRequested, this,
+          [this](const QPoint& at) { showHeaderMenu(at); });
+  // A column the user widens or narrows keeps its width (no more fitting).
+  connect(m_tools->header(), &QHeaderView::sectionResized, this, [this] {
+    if (QApplication::mouseButtons() != Qt::NoButton) {
+      m_tableRestored = true;
+    }
+  });
+  connect(m_search, &QLineEdit::textChanged, this, [this] { filterTools(); });
+  connect(m_shapeFilter, &QComboBox::currentIndexChanged, this, [this] { filterTools(); });
+  resize(980, 520);
+  const QSettings settings;
+  restoreGeometry(settings.value(QStringLiteral("cam/machinesDialog/geometry")).toByteArray());
+  split->restoreState(settings.value(QStringLiteral("cam/machinesDialog/split")).toByteArray());
   refresh();
+}
+
+CamMachinesDialog::~CamMachinesDialog() {
+  saveTable();
+  QSettings settings;
+  settings.setValue(QStringLiteral("cam/machinesDialog/geometry"), saveGeometry());
+  if (auto* split = findChild<QSplitter*>(QStringLiteral("camMachinesSplit"))) {
+    settings.setValue(QStringLiteral("cam/machinesDialog/split"), split->saveState());
+  }
 }
 
 void CamMachinesDialog::refresh() {
@@ -856,7 +1053,10 @@ void CamMachinesDialog::refresh() {
     for (const QJsonValue& value : std::as_const(m_machines)) {
       const QJsonObject machine = value.toObject();
       const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
+      const int tools = static_cast<int>(
+          machine.value(QStringLiteral("tools")).toObject().value(QStringLiteral("tools")).toArray().size());
       auto* item = new QListWidgetItem(QStringLiteral("%1 (%2)").arg(text(body, "name"), text(body, "controller")), m_list);
+      item->setToolTip(tr("%n tool(s)", nullptr, tools));
       item->setData(Qt::UserRole, text(machine, "id"));
     }
   }
@@ -920,15 +1120,24 @@ void CamMachinesDialog::showMachine() {
     m_duplicateMachine->setEnabled(any);
     m_addToDesign->setEnabled(any);
   }
-  // Fusion's milling tools go to a milling machine.
-  m_fusionTools->setEnabled(any && !isLathe(machine.value(QStringLiteral("machine")).toObject()));
+  m_moreTools->setEnabled(any);
+  m_export->setEnabled(any);
+  // The tools selected stay selected when the same machine is shown again.
+  const QString shownId = currentMachine();
+  if (m_select.isEmpty() && shownId == m_shown) {
+    m_select = selectedTools();
+  } else if (shownId != m_shown) {
+    m_select.clear();
+  }
+  m_shown = shownId;
   m_tools->clear();
   if (!any) {
     m_summary->setText(inLibrary() ? tr("No machine in this library yet: New Machine…, or Save to Library in a "
                                         "design's Machines and Tools…")
                                    : tr("No machine yet: New Machine… or Import from Library…"));
-    m_editTool->setEnabled(false);
-    m_deleteTool->setEnabled(false);
+    m_shapeFilter->clear();
+    m_count->clear();
+    updateToolButtons();
     return;
   }
   const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
@@ -980,8 +1189,8 @@ void CamMachinesDialog::showMachine() {
                                 QString::number(latheJson.value(QStringLiteral("turret_stations")).toInt(12)),
                                 m_host.lengthText(numberOf(latheJson, "chuck_diameter")),
                                 m_host.lengthText(numberOf(latheJson, "chuck_length"))));
-    m_tools->setHeaderLabels({tr("Station"), tr("Name"), tr("Kind"), tr("Nose Radius"), tr("Width"),
-                              tr("Thread Angle"), tr("Holder Size"), tr("Depth of Cut"), tr("Overhang")});
+    setTableKind(QStringLiteral("lathe"), {tr("Station"), tr("Name"), tr("Kind"), tr("Nose Radius"), tr("Width"),
+                                           tr("Thread Angle"), tr("Holder Size"), tr("Depth of Cut"), tr("Overhang")});
     qInfo().noquote() << QStringLiteral("CAM lathe shown: %1: %2, turret %3 stations, chuck %4 x %5 mm")
                              .arg(text(machine, "id"), text(body, "controller"))
                              .arg(latheJson.value(QStringLiteral("turret_stations")).toInt(12))
@@ -999,9 +1208,12 @@ void CamMachinesDialog::showMachine() {
                                 m_host.lengthText(max.at(1).toDouble() - min.at(1).toDouble()),
                                 m_host.lengthText(max.at(2).toDouble() - min.at(2).toDouble()),
                                 plain(numberOf(spindle, "min_rpm")), plain(numberOf(spindle, "max_rpm"))));
-    m_tools->setHeaderLabels({tr("Number"), tr("Name"), tr("Shape"), tr("Diameter"), tr("Shank"), tr("Flute Length"),
-                              tr("Stick-Out"), tr("Holder"), tr("Speeds and Feeds")});
+    setTableKind(QStringLiteral("mill"), {tr("Number"), tr("Name"), tr("Shape"), tr("Diameter"), tr("Shank"),
+                                          tr("Flute Length"), tr("Stick-Out"), tr("Holder"), tr("Speeds and Feeds")});
   }
+  // Rows sorted while filled: sorting is turned on again after.
+  m_tools->setSortingEnabled(false);
+  QStringList shapesShown;
   QStringList logged;
   for (const QJsonValue& value : machine.value(QStringLiteral("tools")).toObject().value(QStringLiteral("tools")).toArray()) {
     const QJsonObject tool = value.toObject();
@@ -1027,11 +1239,21 @@ void CamMachinesDialog::showMachine() {
       const QString angle = kind == QStringLiteral("threading")
                                 ? plain(numberOf(shape, "angle", 60.0)) + QStringLiteral("°")
                                 : QString();
-      auto* row = new QTreeWidgetItem(
+      auto* row = new ToolRow(
           m_tools, {QString::number(number), text(tool, "name"), kindShown, shapeLength("nose_radius"),
                     shapeLength("width"), angle, m_host.lengthText(numberOf(tool, "diameter")),
                     m_host.lengthText(numberOf(tool, "flute_length")), m_host.lengthText(numberOf(tool, "length"))});
       row->setData(0, Qt::UserRole, number);
+      row->setData(0, kShapeRole, kind);
+      row->setData(0, kSortRole, number);
+      row->setToolTip(1, text(tool, "name"));
+      if (shape.contains(QStringLiteral("nose_radius"))) row->setData(3, kSortRole, numberOf(shape, "nose_radius"));
+      if (shape.contains(QStringLiteral("width"))) row->setData(4, kSortRole, numberOf(shape, "width"));
+      if (!angle.isEmpty()) row->setData(5, kSortRole, numberOf(shape, "angle", 60.0));
+      row->setData(6, kSortRole, numberOf(tool, "diameter"));
+      row->setData(7, kSortRole, numberOf(tool, "flute_length"));
+      row->setData(8, kSortRole, numberOf(tool, "length"));
+      if (!shapesShown.contains(kind)) shapesShown << kind;
       logged << QStringLiteral("T%1 %2").arg(number).arg(text(tool, "name"));
       continue;
     }
@@ -1045,19 +1267,63 @@ void CamMachinesDialog::showMachine() {
                                     .arg(plain(numberOf(cutting, "spindle_rpm")),
                                          m_host.lengthText(numberOf(cutting, "feed")),
                                          m_host.lengthText(numberOf(cutting, "plunge_feed")));
-    auto* row = new QTreeWidgetItem(
-        m_tools, {QString::number(number), text(tool, "name"),
-                  shapeName(text(tool.value(QStringLiteral("shape")).toObject(), "kind")),
+    const QString kind = text(tool.value(QStringLiteral("shape")).toObject(), "kind");
+    auto* row = new ToolRow(
+        m_tools, {QString::number(number), text(tool, "name"), shapeName(kind),
                   m_host.lengthText(numberOf(tool, "diameter")), shank, m_host.lengthText(numberOf(tool, "flute_length")),
                   m_host.lengthText(numberOf(tool, "length")), text(tool, "holder"), feeds});
     row->setData(0, Qt::UserRole, number);
+    row->setData(0, kShapeRole, kind);
+    row->setData(0, kSortRole, number);
+    row->setToolTip(1, text(tool, "name")); // a long name is cut short
+    row->setData(3, kSortRole, numberOf(tool, "diameter"));
+    if (!shank.isEmpty()) row->setData(4, kSortRole, numberOf(tool, "shank_diameter"));
+    row->setData(5, kSortRole, numberOf(tool, "flute_length"));
+    row->setData(6, kSortRole, numberOf(tool, "length"));
+    if (!cutting.isEmpty()) row->setData(8, kSortRole, numberOf(cutting, "spindle_rpm"));
+    if (!shapesShown.contains(kind)) shapesShown << kind;
     logged << QStringLiteral("T%1 %2").arg(number).arg(text(tool, "name"));
   }
-  for (int column = 0; column < m_tools->columnCount() - 1; ++column) {
-    m_tools->resizeColumnToContents(column);
+  m_tools->setSortingEnabled(true);
+  // Columns fitted to the tools until the user's own widths are restored;
+  // a long name does not push the other columns out of sight.
+  if (!m_tableRestored) {
+    for (int column = 0; column < m_tools->columnCount() - 1; ++column) {
+      m_tools->resizeColumnToContents(column);
+    }
+    m_tools->setColumnWidth(1, std::min(m_tools->columnWidth(1), 300));
   }
-  m_editTool->setEnabled(false);
-  m_deleteTool->setEnabled(false);
+  // The shape filter: the shapes this machine's tools have.
+  {
+    const QString filtered = m_shapeFilter->currentData().toString();
+    const QSignalBlocker blocker(m_shapeFilter);
+    m_shapeFilter->clear();
+    m_shapeFilter->addItem(lathe ? tr("All kinds") : tr("All shapes"), QString());
+    for (const QString& kind : lathe ? latheKinds() + shapeKinds() : shapeKinds()) {
+      if (shapesShown.contains(kind)) {
+        m_shapeFilter->addItem(shapeName(kind), kind);
+      }
+    }
+    m_shapeFilter->setCurrentIndex(std::max(0, m_shapeFilter->findData(filtered)));
+  }
+  // The tools to select (kept, pasted, duplicated, renumbered…).
+  {
+    const QSignalBlocker blocker(m_tools);
+    QTreeWidgetItem* first = nullptr;
+    for (int i = 0; i < m_tools->topLevelItemCount(); ++i) {
+      QTreeWidgetItem* row = m_tools->topLevelItem(i);
+      if (m_select.contains(row->data(0, Qt::UserRole).toInt())) {
+        row->setSelected(true);
+        if (first == nullptr) first = row;
+      }
+    }
+    if (first != nullptr) {
+      m_tools->setCurrentItem(first, 0, QItemSelectionModel::NoUpdate);
+      m_tools->scrollToItem(first);
+    }
+  }
+  m_select.clear();
+  filterTools();
   qInfo().noquote() << QStringLiteral("CAM machine shown: %1: %2")
                            .arg(text(machine, "id"), logged.isEmpty() ? QStringLiteral("no tools")
                                                                       : logged.join(QStringLiteral(" | ")));
@@ -2239,7 +2505,13 @@ void CamMachinesDialog::addTool() {
 
 void CamMachinesDialog::editTool() {
   const QString id = currentMachine();
-  const int number = currentTool();
+  const QList<int> chosen = selectedTools();
+  // Several tools: what they share, changed together.
+  if (chosen.size() > 1) {
+    editTools();
+    return;
+  }
+  const int number = chosen.isEmpty() ? currentTool() : chosen.first();
   if (id.isEmpty() || number <= 0) {
     return;
   }
@@ -2261,6 +2533,11 @@ void CamMachinesDialog::editTool() {
     return;
   }
   const int newNumber = changed->value(QStringLiteral("number")).toInt();
+  if (newNumber != number &&
+      !operationsAllow({number}, tr("Give the tool the number %1 anyway? The operations keep T%2.").arg(newNumber).arg(number))) {
+    return;
+  }
+  m_select = {newNumber};
   QJsonObject result;
   if (!run({{QStringLiteral("cmd"), QStringLiteral("cam_tool_put")}, {QStringLiteral("machine"), id},
             {QStringLiteral("tool"), *changed}},
@@ -2269,6 +2546,7 @@ void CamMachinesDialog::editTool() {
   }
   // A tool given another number is that tool now: the old number goes.
   if (newNumber != number) {
+    m_select = {newNumber};
     run({{QStringLiteral("cmd"), QStringLiteral("cam_tool_delete")}, {QStringLiteral("machine"), id},
          {QStringLiteral("number"), number}},
         tr("Could not change the tool's number"), QStringLiteral("renumber tool"));
@@ -2281,19 +2559,46 @@ void CamMachinesDialog::editTool() {
 
 void CamMachinesDialog::deleteTool() {
   const QString id = currentMachine();
-  const int number = currentTool();
-  if (id.isEmpty() || number <= 0) {
+  QList<int> numbers = selectedTools();
+  if (numbers.isEmpty() && currentTool() > 0) {
+    numbers = {currentTool()};
+  }
+  if (id.isEmpty() || numbers.isEmpty()) {
     return;
   }
+  QStringList named;
+  for (const int number : std::as_const(numbers)) {
+    named << QStringLiteral("T%1").arg(number);
+  }
+  const QString list = named.mid(0, 12).join(QStringLiteral(", ")) + (named.size() > 12 ? QStringLiteral(", …") : QString());
   if (inLibrary() && sheetQuestion(this, windowTitle(),
-                                   tr("Delete tool %1 from the library? This cannot be undone.").arg(number)) !=
-                         QMessageBox::Yes) {
+                                   numbers.size() == 1
+                                       ? tr("Delete tool %1 from the library? This cannot be undone.").arg(numbers.first())
+                                       : tr("Delete %n tools (%1) from the library? This cannot be undone.", nullptr,
+                                            static_cast<int>(numbers.size()))
+                                             .arg(list)) != QMessageBox::Yes) {
     return;
   }
-  if (run({{QStringLiteral("cmd"), QStringLiteral("cam_tool_delete")}, {QStringLiteral("machine"), id},
-           {QStringLiteral("number"), number}},
-          tr("Could not delete the tool"), QStringLiteral("delete tool"))) {
-    qInfo().noquote() << QStringLiteral("CAM tool deleted: %1 T%2").arg(id).arg(number);
+  if (!operationsAllow(numbers, tr("Delete anyway? The operations then have no tool."))) {
+    return;
+  }
+  if (numbers.size() == 1) {
+    if (run({{QStringLiteral("cmd"), QStringLiteral("cam_tool_delete")}, {QStringLiteral("machine"), id},
+             {QStringLiteral("number"), numbers.first()}},
+            tr("Could not delete the tool"), QStringLiteral("delete tool"))) {
+      qInfo().noquote() << QStringLiteral("CAM tool deleted: %1 T%2").arg(id).arg(numbers.first());
+    }
+    return;
+  }
+  // All at once: one undo step in a design, one new version in a library.
+  QJsonArray kept;
+  for (const QJsonValue& value : toolsOf(machineJson(id))) {
+    if (!numbers.contains(value.toObject().value(QStringLiteral("number")).toInt())) {
+      kept.append(value);
+    }
+  }
+  if (putTools(id, kept, tr("Could not delete the tools"), QStringLiteral("delete tools"))) {
+    qInfo().noquote() << QStringLiteral("CAM tools deleted: %1 %2").arg(id, named.join(QLatin1Char(' ')));
   }
 }
 
@@ -2421,6 +2726,1173 @@ void CamMachinesDialog::importFusionTools() {
           tr("Could not add the Fusion tools"), QStringLiteral("import Fusion tools"))) {
     qInfo().noquote() << QStringLiteral("CAM Fusion tools added: %1 tool(s) to %2").arg(fusion.size()).arg(id);
   }
+}
+
+// The tool table (CamMachinesDialog.hpp): Fusion's tool library's ways
+// with a list of tools.
+
+namespace {
+
+// The clipboard's tools (Copy, Paste) and a tools file: `{format:
+// "mitcad-cam-tools", version, machine, lathe, tools}`, the tools as the
+// machine keeps them (millimetres, degrees).
+QString toolsMime() { return QStringLiteral("application/x-mitcad-cam-tools"); }
+QString toolsFormat() { return QStringLiteral("mitcad-cam-tools"); }
+// A machine file: as a library keeps one (`{format: "mitcad-cam-machine",
+// version, machine, tools}`) with the machine's id.
+QString machineFormat() { return QStringLiteral("mitcad-cam-machine"); }
+
+int topNumber(bool lathe) { return lathe ? 99 : 999; }
+
+// Why a machine cannot take a tool (the model's `tool_fits` in words);
+// empty when it can.
+QString toolRefusal(const QJsonObject& tool, const QJsonObject& body) {
+  const QString kind = text(tool.value(QStringLiteral("shape")).toObject(), "kind");
+  const bool turning = latheKinds().contains(kind);
+  if (!isLathe(body)) {
+    return turning ? CamMachinesDialog::tr("a lathe tool; %1 takes milling tools only").arg(text(body, "name"))
+                   : QString();
+  }
+  if (!turning && !latheMills(body)) {
+    return CamMachinesDialog::tr("a milling tool; the lathe %1 has no live tools").arg(text(body, "name"));
+  }
+  return {};
+}
+
+// A tool's row of a spreadsheet: its values in millimetres, degrees, rpm
+// and millimetres per minute.
+QStringList sheetHeadings(bool lathe) {
+  QStringList headings{lathe ? QStringLiteral("Station") : QStringLiteral("Number"),
+                       QStringLiteral("Name"),
+                       lathe ? QStringLiteral("Kind") : QStringLiteral("Shape"),
+                       lathe ? QStringLiteral("Holder Size (mm)") : QStringLiteral("Diameter (mm)"),
+                       QStringLiteral("Shank Diameter (mm)"),
+                       lathe ? QStringLiteral("Depth of Cut (mm)") : QStringLiteral("Flute Length (mm)"),
+                       lathe ? QStringLiteral("Overhang (mm)") : QStringLiteral("Stick-Out (mm)"),
+                       QStringLiteral("Flutes"),
+                       QStringLiteral("Corner Radius (mm)"),
+                       QStringLiteral("Point Angle (deg)"),
+                       QStringLiteral("Angle (deg)"),
+                       QStringLiteral("Tip Diameter (mm)"),
+                       QStringLiteral("Holder"),
+                       QStringLiteral("Spindle Speed (rpm)"),
+                       QStringLiteral("Feed (mm/min)"),
+                       QStringLiteral("Plunge Feed (mm/min)")};
+  if (lathe) {
+    headings << QStringLiteral("Nose Radius (mm)") << QStringLiteral("Width (mm)") << QStringLiteral("Thread Angle (deg)")
+             << QStringLiteral("In a Bore") << QStringLiteral("Insert Code") << QStringLiteral("Holder Code")
+             << QStringLiteral("Hand") << QStringLiteral("Live Mount");
+  }
+  return headings;
+}
+
+QStringList sheetRow(const QJsonObject& tool, bool lathe) {
+  const QJsonObject shape = tool.value(QStringLiteral("shape")).toObject();
+  const QJsonObject cutting = tool.value(QStringLiteral("cutting")).toObject();
+  const auto value = [](const QJsonObject& object, const char* key) {
+    return object.contains(QLatin1String(key)) ? plain(numberOf(object, key)) : QString();
+  };
+  const QString kind = text(shape, "kind");
+  const bool angled = kind == QStringLiteral("chamfer") || kind == QStringLiteral("engraver");
+  QStringList row{QString::number(tool.value(QStringLiteral("number")).toInt()),
+                  text(tool, "name"),
+                  shapeName(kind),
+                  value(tool, "diameter"),
+                  value(tool, "shank_diameter"),
+                  value(tool, "flute_length"),
+                  value(tool, "length"),
+                  tool.contains(QStringLiteral("flutes")) ? QString::number(tool.value(QStringLiteral("flutes")).toInt())
+                                                          : QString(),
+                  value(shape, "corner_radius"),
+                  value(shape, "point_angle"),
+                  angled ? value(shape, "angle") : QString(),
+                  value(shape, "tip_diameter"),
+                  text(tool, "holder"),
+                  value(cutting, "spindle_rpm"),
+                  value(cutting, "feed"),
+                  value(cutting, "plunge_feed")};
+  if (lathe) {
+    const QJsonObject insert = tool.value(QStringLiteral("insert")).toObject();
+    row << value(shape, "nose_radius") << value(shape, "width")
+        << (kind == QStringLiteral("threading") ? value(shape, "angle") : QString())
+        << (shape.value(QStringLiteral("inside")).toBool() ? QStringLiteral("yes") : QString()) << text(insert, "insert")
+        << text(insert, "holder") << text(insert, "hand") << text(tool, "mount");
+  }
+  return row;
+}
+
+QString csvField(QString field) {
+  if (field.contains(QLatin1Char(',')) || field.contains(QLatin1Char('"')) || field.contains(QLatin1Char('\n'))) {
+    field.replace(QStringLiteral("\""), QStringLiteral("\"\""));
+    return QLatin1Char('"') + field + QLatin1Char('"');
+  }
+  return field;
+}
+
+// The tools as a table: CSV for a file, tab-separated for the clipboard
+// (a spreadsheet takes either).
+QString sheetText(const QJsonArray& tools, bool lathe, bool csv) {
+  QStringList lines;
+  const auto line = [csv](QStringList fields) {
+    for (QString& field : fields) {
+      if (csv) {
+        field = csvField(field);
+      } else {
+        field.replace(QLatin1Char('\t'), QLatin1Char(' ')).replace(QLatin1Char('\n'), QLatin1Char(' '));
+      }
+    }
+    return fields.join(csv ? QLatin1Char(',') : QLatin1Char('\t'));
+  };
+  lines << line(sheetHeadings(lathe));
+  for (const QJsonValue& value : tools) {
+    lines << line(sheetRow(value.toObject(), lathe));
+  }
+  return lines.join(csv ? QStringLiteral("\r\n") : QStringLiteral("\n")) + (csv ? QStringLiteral("\r\n") : QStringLiteral("\n"));
+}
+
+QJsonObject toolsDocument(const QJsonArray& tools, const QJsonObject& body) {
+  return {{QStringLiteral("format"), toolsFormat()},
+          {QStringLiteral("version"), 1},
+          {QStringLiteral("machine"), text(body, "name")},
+          {QStringLiteral("lathe"), isLathe(body)},
+          {QStringLiteral("tools"), tools}};
+}
+
+// A file written whole or not at all; the reason when it was not.
+QString writeFile(const QString& path, const QByteArray& bytes) {
+  QSaveFile file(path);
+  if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+    return file.errorString();
+  }
+  return {};
+}
+
+// A JSON file of at most 64 MB, or why not.
+std::optional<QJsonObject> readJsonFile(const QString& path, QString* error) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) {
+    *error = file.errorString();
+    return std::nullopt;
+  }
+  if (file.size() > 64 << 20) {
+    *error = CamMachinesDialog::tr("The file is larger than 64 MB.");
+    return std::nullopt;
+  }
+  QJsonParseError parsed{};
+  const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parsed);
+  if (parsed.error != QJsonParseError::NoError || !document.isObject()) {
+    *error = CamMachinesDialog::tr("It is not a JSON file: %1").arg(parsed.errorString());
+    return std::nullopt;
+  }
+  return document.object();
+}
+
+// A machine's id made from a file's name: letters, digits, `_` and `-`.
+QString idFrom(const QString& name) {
+  QString id;
+  for (const QChar c : name) {
+    id += (c.isLetterOrNumber() && c.unicode() < 128) || c == QLatin1Char('_') || c == QLatin1Char('-') ? c.toLower()
+                                                                                                         : QLatin1Char('-');
+  }
+  id = id.left(64);
+  return id.isEmpty() ? QStringLiteral("machine") : id;
+}
+
+} // namespace
+
+QJsonArray CamMachinesDialog::toolsOf(const QJsonObject& machine) const {
+  return machine.value(QStringLiteral("tools")).toObject().value(QStringLiteral("tools")).toArray();
+}
+
+QJsonArray CamMachinesDialog::toolsOf(const QJsonObject& machine, const QList<int>& numbers) const {
+  // In the order of `numbers` (the table's).
+  QJsonArray out;
+  const QJsonArray tools = toolsOf(machine);
+  for (const int number : numbers) {
+    for (const QJsonValue& value : tools) {
+      if (value.toObject().value(QStringLiteral("number")).toInt() == number) {
+        out.append(value);
+      }
+    }
+  }
+  return out;
+}
+
+QList<int> CamMachinesDialog::selectedTools(bool all) const {
+  QList<int> numbers;
+  QList<int> shown;
+  for (int i = 0; i < m_tools->topLevelItemCount(); ++i) {
+    const QTreeWidgetItem* row = m_tools->topLevelItem(i);
+    if (row->isHidden()) {
+      continue;
+    }
+    shown << row->data(0, Qt::UserRole).toInt();
+    if (row->isSelected()) {
+      numbers << shown.last();
+    }
+  }
+  return numbers.isEmpty() && all ? shown : numbers;
+}
+
+void CamMachinesDialog::setTableKind(const QString& kind, const QStringList& labels) {
+  if (kind == m_tableKind) {
+    return;
+  }
+  if (!m_tableKind.isEmpty()) {
+    saveTable();
+  }
+  m_tableKind = kind;
+  m_tools->setHeaderLabels(labels);
+  const QByteArray state = QSettings().value(QStringLiteral("cam/toolTable/%1").arg(kind)).toByteArray();
+  m_tableRestored = !state.isEmpty() && m_tools->header()->restoreState(state);
+  if (!m_tableRestored) {
+    for (int column = 0; column < m_tools->columnCount(); ++column) {
+      m_tools->header()->setSectionHidden(column, false);
+    }
+    m_tools->sortByColumn(0, Qt::AscendingOrder);
+  }
+}
+
+void CamMachinesDialog::saveTable() const {
+  if (!m_tableKind.isEmpty()) {
+    QSettings().setValue(QStringLiteral("cam/toolTable/%1").arg(m_tableKind), m_tools->header()->saveState());
+  }
+}
+
+void CamMachinesDialog::showHeaderMenu(const QPoint& at) {
+  // The columns shown (Fusion's Settings › columns); the number and the
+  // name always.
+  QMenu menu(this);
+  QHeaderView* header = m_tools->header();
+  for (int column = 2; column < m_tools->columnCount(); ++column) {
+    QAction* action = menu.addAction(m_tools->headerItem()->text(column));
+    action->setCheckable(true);
+    action->setChecked(!header->isSectionHidden(column));
+    connect(action, &QAction::toggled, this, [this, header, column](bool on) {
+      header->setSectionHidden(column, !on);
+      if (on && header->sectionSize(column) < 40) {
+        m_tools->resizeColumnToContents(column);
+      }
+      m_tableRestored = true;
+      saveTable();
+    });
+  }
+  menu.addSeparator();
+  connect(menu.addAction(tr("Fit Columns to Tools")), &QAction::triggered, this, [this] {
+    for (int column = 0; column < m_tools->columnCount() - 1; ++column) {
+      m_tools->resizeColumnToContents(column);
+    }
+    m_tools->setColumnWidth(1, std::min(m_tools->columnWidth(1), 300));
+  });
+  execMenu(&menu, header->viewport()->mapToGlobal(at));
+}
+
+void CamMachinesDialog::filterTools() {
+  // Every word somewhere in the row (the number, the name, the shape, the
+  // sizes as shown, the holder), and the shape chosen.
+  const QStringList words = m_search->text().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+  const QString shape = m_shapeFilter->currentData().toString();
+  int shown = 0;
+  for (int i = 0; i < m_tools->topLevelItemCount(); ++i) {
+    QTreeWidgetItem* row = m_tools->topLevelItem(i);
+    QStringList cells;
+    for (int column = 0; column < m_tools->columnCount(); ++column) {
+      cells << row->text(column);
+    }
+    cells << QStringLiteral("T%1").arg(row->data(0, Qt::UserRole).toInt());
+    const QString all = cells.join(QLatin1Char('\n'));
+    bool match = shape.isEmpty() || row->data(0, kShapeRole).toString() == shape;
+    for (const QString& word : words) {
+      match = match && all.contains(word, Qt::CaseInsensitive);
+    }
+    row->setHidden(!match);
+    if (!match) {
+      row->setSelected(false);
+    }
+    shown += match ? 1 : 0;
+  }
+  const int total = m_tools->topLevelItemCount();
+  m_count->setText(shown == total ? tr("%n tool(s)", nullptr, total)
+                                  : tr("%1 of %n tool(s)", nullptr, total).arg(shown));
+  if (!words.isEmpty() || !shape.isEmpty()) {
+    qInfo().noquote() << QStringLiteral("CAM tool filter: '%1' %2: %3 of %4 shown")
+                             .arg(words.join(QLatin1Char(' ')), shape.isEmpty() ? QStringLiteral("any") : shape)
+                             .arg(shown)
+                             .arg(total);
+  }
+  updateToolButtons();
+}
+
+void CamMachinesDialog::updateToolButtons() {
+  const QList<int> numbers = selectedTools();
+  const int chosen = static_cast<int>(numbers.size());
+  if (!qEnvironmentVariableIsEmpty("MITCAD_TEST_INPUT") && chosen > 0) {
+    QStringList named;
+    for (const int number : numbers) {
+      named << QStringLiteral("T%1").arg(number);
+    }
+    qInfo().noquote() << QStringLiteral("CAM tools selected: %1").arg(named.join(QLatin1Char(' ')));
+  }
+  const bool any = !machineJson(currentMachine()).isEmpty();
+  m_editTool->setEnabled(any && chosen > 0);
+  m_editTool->setText(chosen > 1 ? tr("Edit Tools…") : tr("Edit Tool…"));
+  m_deleteTool->setEnabled(any && chosen > 0);
+  m_deleteTool->setText(chosen > 1 ? tr("Delete Tools") : tr("Delete Tool"));
+}
+
+void CamMachinesDialog::fillToolMenu(QMenu* menu, bool context) {
+  menu->clear();
+  // The submenus of the last time (clear() leaves them).
+  for (QMenu* sub : menu->findChildren<QMenu*>(Qt::FindDirectChildrenOnly)) {
+    sub->deleteLater();
+  }
+  const QList<int> chosen = selectedTools();
+  const bool some = !chosen.isEmpty();
+  const auto add = [this, menu](const QString& label, const char* objectName, const QKeySequence& keys, bool enabled,
+                                auto slot) {
+    QAction* action = menu->addAction(label);
+    action->setObjectName(QString::fromLatin1(objectName));
+    action->setShortcut(keys);
+    action->setEnabled(enabled);
+    connect(action, &QAction::triggered, this, slot);
+    return action;
+  };
+  if (context) {
+    add(chosen.size() > 1 ? tr("Edit Tools…") : tr("Edit Tool…"), "camToolMenuEdit", QKeySequence(Qt::Key_F2), some,
+        [this] { editTool(); });
+    add(chosen.size() > 1 ? tr("Delete Tools") : tr("Delete Tool"), "camToolMenuDelete", QKeySequence::Delete, some,
+        [this] { deleteTool(); });
+    menu->addSeparator();
+  }
+  add(tr("Duplicate"), "camToolDuplicate", QKeySequence(Qt::CTRL | Qt::Key_D), some, [this] { duplicateTools(); });
+  add(tr("Copy"), "camToolCopy", QKeySequence::Copy, some, [this] { copyTools(); });
+  const QMimeData* clip = QApplication::clipboard()->mimeData();
+  add(tr("Paste"), "camToolPaste", QKeySequence::Paste, clip != nullptr && clip->hasFormat(toolsMime()),
+      [this] { pasteTools(); });
+  menu->addSeparator();
+  // Copy to and Move to: this window's other machines first, then the
+  // design's or the libraries'.
+  const QList<Place> where = places();
+  for (const bool move : {false, true}) {
+    QMenu* sub = menu->addMenu(move ? tr("Move to Machine") : tr("Copy to Machine"));
+    sub->setObjectName(move ? QStringLiteral("camToolMoveTo") : QStringLiteral("camToolCopyTo"));
+    sub->setEnabled(some);
+    if (!some) {
+      continue;
+    }
+    for (const Place& place : where) {
+      QMenu* into = sub;
+      if (!place.same) {
+        sub->addSeparator();
+        into = sub->addMenu(place.label);
+      }
+      QJsonArray machines;
+      try {
+        machines = place.same ? m_machines
+                              : place.host.query({{QStringLiteral("query"), QStringLiteral("cam_machines")}})
+                                    .toObject()
+                                    .value(QStringLiteral("machines"))
+                                    .toArray();
+      } catch (const std::exception& e) {
+        qInfo().noquote() << QStringLiteral("CAM machines of %1 not read: %2").arg(place.label, QString::fromUtf8(e.what()));
+      }
+      int offered = 0;
+      for (const QJsonValue& value : std::as_const(machines)) {
+        const QString id = text(value.toObject(), "id");
+        if (place.same && id == currentMachine()) {
+          continue;
+        }
+        const QJsonObject body = value.toObject().value(QStringLiteral("machine")).toObject();
+        QAction* action = into->addAction(QStringLiteral("%1 (%2)").arg(text(body, "name"), text(body, "controller")));
+        connect(action, &QAction::triggered, this, [this, place, id, move] { transferTools(place, id, move); });
+        ++offered;
+      }
+      if (offered == 0) {
+        into->addAction(place.same ? tr("No other machine here") : tr("No machine"))->setEnabled(false);
+      }
+    }
+  }
+  menu->addSeparator();
+  add(tr("Renumber…"), "camToolRenumber", QKeySequence(), m_tools->topLevelItemCount() > 0, [this] { renumberTools(); });
+  add(tr("Select All"), "camToolSelectAll", QKeySequence::SelectAll, m_tools->topLevelItemCount() > 0,
+      [this] { m_tools->selectAll(); });
+}
+
+QList<CamMachinesDialog::Place> CamMachinesDialog::places() const {
+  const auto libraryLabel = [](const QString& library) {
+    return library == QStringLiteral("project") ? tr("This project's library") : tr("My library");
+  };
+  QList<Place> out;
+  out << Place{inLibrary() ? libraryLabel(m_host.library) : tr("This design"), m_host, true};
+  if (inLibrary()) {
+    out << Place{tr("This design"), m_design, false};
+  }
+  for (const QString& library : {QStringLiteral("user"), QStringLiteral("project")}) {
+    if (library == m_host.library || (library == QStringLiteral("project") && m_design.projectFolder.isEmpty())) {
+      continue;
+    }
+    Host host = m_design;
+    host.library = library;
+    out << Place{libraryLabel(library), libraryHost(host), false};
+  }
+  return out;
+}
+
+bool CamMachinesDialog::operationsAllow(const QList<int>& numbers, const QString& question) {
+  // A library's machine has no operations; a design's setups name theirs
+  // by number (`cam_setups`).
+  if (inLibrary()) {
+    return true;
+  }
+  const QString id = currentMachine();
+  QStringList users;
+  try {
+    const QJsonArray setups =
+        m_host.query({{QStringLiteral("query"), QStringLiteral("cam_setups")}}).toObject().value(QStringLiteral("setups")).toArray();
+    for (const QJsonValue& value : setups) {
+      const QJsonObject setup = value.toObject();
+      if (text(setup, "machine") != id) {
+        continue;
+      }
+      for (const QJsonValue& op : setup.value(QStringLiteral("operations")).toArray()) {
+        const int tool = op.toObject().value(QStringLiteral("tool")).toInt();
+        if (numbers.contains(tool)) {
+          users << QStringLiteral("• %1 › %2 (T%3)").arg(text(setup, "name"), text(op.toObject(), "name")).arg(tool);
+        }
+      }
+    }
+  } catch (const std::exception& e) {
+    qInfo().noquote() << QStringLiteral("CAM setups not read: %1").arg(QString::fromUtf8(e.what()));
+  }
+  if (users.isEmpty()) {
+    return true;
+  }
+  qInfo().noquote() << QStringLiteral("CAM tools used by %1 operation(s)").arg(users.size());
+  return sheetQuestion(this, windowTitle(),
+                       tr("Operations use these tools by their numbers:") + QStringLiteral("\n") +
+                           users.mid(0, 15).join(QStringLiteral("\n")) +
+                           (users.size() > 15 ? QStringLiteral("\n…") : QString()) + QStringLiteral("\n\n") + question,
+                       QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+}
+
+bool CamMachinesDialog::putTools(const QString& id, const QJsonArray& tools, const QString& what, const QString& action) {
+  QJsonObject machine = machineJson(id);
+  if (machine.isEmpty()) {
+    return false;
+  }
+  QJsonObject toolsJson = machine.value(QStringLiteral("tools")).toObject();
+  toolsJson.insert(QStringLiteral("tools"), tools);
+  machine.insert(QStringLiteral("tools"), toolsJson);
+  machine.remove(QStringLiteral("used_by"));
+  return run({{QStringLiteral("cmd"), QStringLiteral("cam_machine_put")}, {QStringLiteral("machine"), machine}}, what,
+             action);
+}
+
+std::optional<QList<int>> CamMachinesDialog::addTools(const Place& place, const QString& id, const QJsonArray& tools,
+                                                      const QString& what, bool tellRenumbered, QList<int>* from) {
+  // The machine as it is now where the tools go.
+  QJsonObject machine;
+  try {
+    for (const QJsonValue& value : place.host.query({{QStringLiteral("query"), QStringLiteral("cam_machines")}})
+                                       .toObject()
+                                       .value(QStringLiteral("machines"))
+                                       .toArray()) {
+      if (text(value.toObject(), "id") == id) {
+        machine = value.toObject();
+      }
+    }
+  } catch (const std::exception& e) {
+    sheetWarning(this, windowTitle(),
+                 tr("Could not read the machines:\n%1").arg(modelMessage(userText(QString::fromUtf8(e.what())))));
+    return std::nullopt;
+  }
+  if (machine.isEmpty()) {
+    return std::nullopt;
+  }
+  const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
+  const QString name = text(body, "name");
+  const bool lathe = isLathe(body);
+  const int top = topNumber(lathe);
+  QJsonObject toolsJson = machine.value(QStringLiteral("tools")).toObject();
+  QJsonArray kept = toolsJson.value(QStringLiteral("tools")).toArray();
+  QList<int> taken;
+  for (const QJsonValue& value : std::as_const(kept)) {
+    taken << value.toObject().value(QStringLiteral("number")).toInt();
+  }
+  QList<int> numbers;
+  QStringList renumbered;
+  QStringList skipped;
+  for (const QJsonValue& value : tools) {
+    QJsonObject tool = value.toObject();
+    const int was = tool.value(QStringLiteral("number")).toInt();
+    const QString label = QStringLiteral("T%1 %2").arg(was).arg(text(tool, "name"));
+    // A live tool's holder is the lathe's only.
+    if (!lathe) {
+      tool.remove(QStringLiteral("mount"));
+    }
+    const QString refusal = toolRefusal(tool, body);
+    if (!refusal.isEmpty()) {
+      skipped << QStringLiteral("• %1: %2").arg(label, refusal);
+      continue;
+    }
+    if (kept.size() >= 1000) {
+      skipped << QStringLiteral("• %1: %2").arg(label, tr("the machine has 1000 tools"));
+      continue;
+    }
+    // Its own number when free, else the next free one above it.
+    int number = was;
+    if (number < 1 || number > top || taken.contains(number)) {
+      number = 0;
+      for (int step = 1; step <= top; ++step) {
+        const int candidate = (std::clamp(was, 0, top) + step - 1) % top + 1;
+        if (!taken.contains(candidate)) {
+          number = candidate;
+          break;
+        }
+      }
+      if (number == 0) {
+        skipped << QStringLiteral("• %1: %2").arg(label, lathe ? tr("no free station") : tr("no free number"));
+        continue;
+      }
+      renumbered << QStringLiteral("• %1 → T%2").arg(label).arg(number);
+      tool.insert(QStringLiteral("number"), number);
+    }
+    taken << number;
+    numbers << number;
+    if (from != nullptr) {
+      from->append(was);
+    }
+    kept.append(tool);
+  }
+  const auto listed = [](const QStringList& lines) {
+    return lines.mid(0, 15).join(QStringLiteral("\n")) + (lines.size() > 15 ? QStringLiteral("\n…") : QString());
+  };
+  qInfo().noquote() << QStringLiteral("CAM tools to %1 (%2): %3 tool(s), %4 renumbered, %5 left out")
+                           .arg(id, place.label)
+                           .arg(numbers.size())
+                           .arg(renumbered.size())
+                           .arg(skipped.size());
+  if (numbers.isEmpty()) {
+    sheetInformation(this, windowTitle(), tr("No tool was added to %1.").arg(name) + QStringLiteral("\n\n") + listed(skipped));
+    return std::nullopt;
+  }
+  toolsJson.insert(QStringLiteral("tools"), kept);
+  machine.insert(QStringLiteral("tools"), toolsJson);
+  machine.remove(QStringLiteral("used_by"));
+  const QJsonObject command{{QStringLiteral("cmd"), QStringLiteral("cam_machine_put")}, {QStringLiteral("machine"), machine}};
+  if (place.same) {
+    if (id == currentMachine()) {
+      m_select = numbers;
+    }
+    if (!run(command, tr("Could not add the tools to %1").arg(name), QStringLiteral("add tools"))) {
+      return std::nullopt;
+    }
+  } else if (!place.host.run(command, nullptr)) {
+    qInfo().noquote() << QStringLiteral("CAM machines: add tools refused: %1").arg(place.host.lastError());
+    sheetWarning(this, windowTitle(), QStringLiteral("%1:\n%2").arg(tr("Could not add the tools to %1").arg(name),
+                                                                     modelMessage(userText(place.host.lastError()))));
+    return std::nullopt;
+  }
+  QString said = tr("%1 %n tool(s) to %2.", nullptr, static_cast<int>(numbers.size())).arg(what, name);
+  if (!place.same) {
+    said = tr("%1 %n tool(s) to %2 (%3).", nullptr, static_cast<int>(numbers.size())).arg(what, name, place.label);
+  }
+  m_status->setText(said);
+  m_status->setVisible(true);
+  if ((tellRenumbered && !renumbered.isEmpty()) || !skipped.isEmpty()) {
+    QString told = said;
+    if (tellRenumbered && !renumbered.isEmpty()) {
+      told += QStringLiteral("\n\n") + tr("Given another number (theirs was taken):") + QStringLiteral("\n") + listed(renumbered);
+    }
+    if (!skipped.isEmpty()) {
+      told += QStringLiteral("\n\n") + tr("Not added:") + QStringLiteral("\n") + listed(skipped);
+    }
+    sheetInformation(this, windowTitle(), told);
+  }
+  return numbers;
+}
+
+void CamMachinesDialog::copyTools() {
+  const QJsonObject machine = machineJson(currentMachine());
+  const QJsonArray tools = toolsOf(machine, selectedTools());
+  if (tools.isEmpty()) {
+    return;
+  }
+  const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
+  auto* data = new QMimeData;
+  data->setData(toolsMime(), QJsonDocument(toolsDocument(tools, body)).toJson(QJsonDocument::Compact));
+  // A spreadsheet takes the rows as a table.
+  data->setText(sheetText(tools, isLathe(body), false));
+  QApplication::clipboard()->setMimeData(data);
+  m_status->setText(tr("Copied %n tool(s): Paste (Ctrl+V) in another machine, here or in a library.", nullptr,
+                       static_cast<int>(tools.size())));
+  m_status->setVisible(true);
+  qInfo().noquote() << QStringLiteral("CAM tools copied: %1 tool(s) from %2").arg(tools.size()).arg(currentMachine());
+}
+
+void CamMachinesDialog::pasteTools() {
+  const QString id = currentMachine();
+  const QMimeData* data = QApplication::clipboard()->mimeData();
+  if (id.isEmpty()) {
+    return;
+  }
+  if (data == nullptr || !data->hasFormat(toolsMime())) {
+    sheetInformation(this, windowTitle(), tr("The clipboard holds no tools: select tools and Copy (Ctrl+C) first."));
+    return;
+  }
+  const QJsonArray tools =
+      QJsonDocument::fromJson(data->data(toolsMime())).object().value(QStringLiteral("tools")).toArray();
+  addTools(places().first(), id, tools, tr("Pasted"));
+}
+
+void CamMachinesDialog::duplicateTools() {
+  const QString id = currentMachine();
+  QJsonArray tools = toolsOf(machineJson(id), selectedTools());
+  if (tools.isEmpty()) {
+    return;
+  }
+  for (QJsonValueRef value : tools) {
+    QJsonObject tool = value.toObject();
+    tool.insert(QStringLiteral("name"), tr("%1 (copy)").arg(text(tool, "name")).left(120));
+    value = tool;
+  }
+  // The copies' numbers are the next free ones: no need to say so.
+  addTools(places().first(), id, tools, tr("Duplicated"), false);
+}
+
+void CamMachinesDialog::transferTools(const Place& place, const QString& machine, bool move) {
+  const QString id = currentMachine();
+  const QList<int> numbers = selectedTools();
+  if (id.isEmpty() || numbers.isEmpty() || (place.same && machine == id)) {
+    return;
+  }
+  if (move && !operationsAllow(numbers, tr("Move them anyway? The operations then have no tool."))) {
+    return;
+  }
+  QList<int> from;
+  const std::optional<QList<int>> added =
+      addTools(place, machine, toolsOf(machineJson(id), numbers), move ? tr("Moved") : tr("Copied"), true, &from);
+  if (!added) {
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM tools %1: %2 tool(s) from %3 to %4 (%5)")
+                           .arg(move ? QStringLiteral("moved") : QStringLiteral("copied"))
+                           .arg(added->size())
+                           .arg(id, machine, place.label);
+  if (!move) {
+    return;
+  }
+  // Moved: the tools that went there leave this machine.
+  const QString said = m_status->text();
+  QJsonArray kept;
+  for (const QJsonValue& value : toolsOf(machineJson(id))) {
+    if (!from.contains(value.toObject().value(QStringLiteral("number")).toInt())) {
+      kept.append(value);
+    }
+  }
+  if (putTools(id, kept, tr("Could not take the moved tools out of this machine"), QStringLiteral("move tools"))) {
+    m_status->setText(said);
+    m_status->setVisible(true);
+  }
+}
+
+void CamMachinesDialog::renumberTools() {
+  // Fusion's Renumber tools: the selected tools (all shown when none is),
+  // in the table's order, from a first number by a step.
+  const QString id = currentMachine();
+  const QJsonObject machine = machineJson(id);
+  const QList<int> numbers = selectedTools(true);
+  if (machine.isEmpty() || numbers.isEmpty()) {
+    return;
+  }
+  const bool lathe = isLathe(machine.value(QStringLiteral("machine")).toObject());
+  const int top = topNumber(lathe);
+  QList<int> others;
+  for (const QJsonValue& value : toolsOf(machine)) {
+    const int number = value.toObject().value(QStringLiteral("number")).toInt();
+    if (!numbers.contains(number)) {
+      others << number;
+    }
+  }
+  const QJsonArray tools = toolsOf(machine, numbers);
+  QDialog dialog(this);
+  dialog.setObjectName(QStringLiteral("camRenumberDialog"));
+  dialog.setWindowTitle(tr("Renumber Tools"));
+  auto* layout = new QVBoxLayout(&dialog);
+  layout->addWidget(new QLabel(tr("%n tool(s), in the table's order:", nullptr, static_cast<int>(numbers.size()))));
+  auto* form = new QFormLayout;
+  auto* start = new QSpinBox;
+  start->setObjectName(QStringLiteral("camRenumberStart"));
+  start->setRange(1, top);
+  start->setValue(*std::min_element(numbers.begin(), numbers.end()));
+  form->addRow(lathe ? tr("First station") : tr("First number"), start);
+  auto* step = new QSpinBox;
+  step->setObjectName(QStringLiteral("camRenumberStep"));
+  step->setRange(1, 100);
+  step->setValue(1);
+  form->addRow(tr("Step"), step);
+  layout->addLayout(form);
+  auto* preview = new QTreeWidget;
+  preview->setObjectName(QStringLiteral("camRenumberPreview"));
+  preview->setRootIsDecorated(false);
+  preview->setHeaderLabels({tr("Now"), tr("New"), tr("Name")});
+  layout->addWidget(preview, 1);
+  auto* message = new QLabel;
+  message->setObjectName(QStringLiteral("camRenumberMessage"));
+  message->setWordWrap(true);
+  layout->addWidget(message);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  buttons->button(QDialogButtonBox::Ok)->setText(tr("Renumber"));
+  layout->addWidget(buttons);
+  QList<int> renumbered;
+  const auto update = [&] {
+    renumbered.clear();
+    preview->clear();
+    QStringList clashes;
+    for (int i = 0; i < tools.size(); ++i) {
+      const QJsonObject tool = tools.at(i).toObject();
+      const int number = start->value() + i * step->value();
+      renumbered << number;
+      new QTreeWidgetItem(preview, {QString::number(tool.value(QStringLiteral("number")).toInt()),
+                                    QString::number(number), text(tool, "name")});
+      if (others.contains(number)) {
+        clashes << QStringLiteral("T%1").arg(number);
+      }
+    }
+    preview->resizeColumnToContents(0);
+    preview->resizeColumnToContents(1);
+    QString problem;
+    if (renumbered.last() > top) {
+      problem = tr("The last tool would be T%1: numbers go to %2.").arg(renumbered.last()).arg(top);
+    } else if (!clashes.isEmpty()) {
+      problem = tr("Other tools have %1 already.").arg(clashes.mid(0, 8).join(QStringLiteral(", ")));
+    }
+    message->setText(problem);
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(problem.isEmpty());
+  };
+  connect(start, &QSpinBox::valueChanged, &dialog, update);
+  connect(step, &QSpinBox::valueChanged, &dialog, update);
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  update();
+  dialog.resize(420, 420);
+  prepareModal(&dialog);
+  if (execDialog(&dialog) != QDialog::Accepted || renumbered == numbers) {
+    return;
+  }
+  QList<int> changed;
+  for (int i = 0; i < numbers.size(); ++i) {
+    if (numbers.at(i) != renumbered.at(i)) {
+      changed << numbers.at(i);
+    }
+  }
+  if (!operationsAllow(changed, tr("Renumber anyway? The operations keep their numbers: check which tool each one "
+                                   "cuts with after."))) {
+    return;
+  }
+  QJsonArray all;
+  for (const QJsonValue& value : toolsOf(machine)) {
+    QJsonObject tool = value.toObject();
+    const qsizetype at = numbers.indexOf(tool.value(QStringLiteral("number")).toInt());
+    if (at >= 0) {
+      tool.insert(QStringLiteral("number"), renumbered.at(at));
+    }
+    all.append(tool);
+  }
+  m_select = renumbered;
+  if (putTools(id, all, tr("Could not renumber the tools"), QStringLiteral("renumber tools"))) {
+    qInfo().noquote() << QStringLiteral("CAM tools renumbered: %1 %2 tool(s) from T%3 by %4")
+                             .arg(id)
+                             .arg(numbers.size())
+                             .arg(start->value())
+                             .arg(step->value());
+    m_status->setText(tr("Renumbered %n tool(s).", nullptr, static_cast<int>(numbers.size())));
+    m_status->setVisible(true);
+  }
+}
+
+void CamMachinesDialog::editTools() {
+  // What several tools share, changed together: a ticked value goes to
+  // every one of them; a value they differ in shows empty.
+  const QString id = currentMachine();
+  const QJsonObject machine = machineJson(id);
+  const QList<int> numbers = selectedTools();
+  const QJsonArray tools = toolsOf(machine, numbers);
+  if (tools.size() < 2) {
+    return;
+  }
+  const bool lathe = isLathe(machine.value(QStringLiteral("machine")).toObject());
+  // A value the tools share, as typed back; empty when they differ.
+  const auto shared = [&tools](const std::function<QString(const QJsonObject&)>& of) {
+    const QString first = of(tools.first().toObject());
+    for (const QJsonValue& value : tools) {
+      if (of(value.toObject()) != first) {
+        return QString();
+      }
+    }
+    return first;
+  };
+  const auto mmOf = [](const char* key) {
+    return [key](const QJsonObject& tool) {
+      return tool.contains(QLatin1String(key)) ? plain(numberOf(tool, key)) + QStringLiteral(" mm") : QString();
+    };
+  };
+  const auto cutOf = [](const char* key, bool length) {
+    return [key, length](const QJsonObject& tool) {
+      const QJsonObject cutting = tool.value(QStringLiteral("cutting")).toObject();
+      return cutting.isEmpty() ? QString()
+                               : plain(numberOf(cutting, key)) + (length ? QStringLiteral(" mm") : QString());
+    };
+  };
+  QDialog dialog(this);
+  dialog.setObjectName(QStringLiteral("camEditToolsDialog"));
+  dialog.setWindowTitle(tr("Edit %n Tools", nullptr, static_cast<int>(tools.size())));
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* intro = new QLabel(tr("Tick what to change in all %n tools; the rest stays as each tool has it.", nullptr,
+                              static_cast<int>(tools.size())));
+  intro->setWordWrap(true);
+  layout->addWidget(intro);
+  auto* form = new QFormLayout;
+  layout->addLayout(form);
+  struct Row {
+    QCheckBox* tick;
+    QList<QLineEdit*> edits;
+  };
+  QList<Row> rows;
+  const auto row = [&](const QString& label, const char* objectName, const QList<std::pair<QString, QString>>& fields) {
+    auto* tick = new QCheckBox(label);
+    tick->setObjectName(QStringLiteral("%1Tick").arg(QLatin1String(objectName)));
+    auto* line = new QHBoxLayout;
+    QList<QLineEdit*> edits;
+    for (int i = 0; i < fields.size(); ++i) {
+      QLineEdit* edit = field(QStringLiteral("%1%2").arg(QLatin1String(objectName)).arg(i == 0 ? QString() : QString::number(i)),
+                              fields.at(i).second);
+      edit->setPlaceholderText(fields.at(i).second.isEmpty() ? tr("(differs)") : QString());
+      if (!fields.at(i).first.isEmpty()) {
+        line->addWidget(new QLabel(fields.at(i).first));
+      }
+      line->addWidget(edit);
+      // Typing ticks the row.
+      connect(edit, &QLineEdit::textEdited, tick, [tick] { tick->setChecked(true); });
+      edits << edit;
+    }
+    form->addRow(tick, line);
+    rows << Row{tick, edits};
+  };
+  row(lathe ? tr("Overhang") : tr("Stick-Out"), "camToolsLength", {{QString(), shared(mmOf("length"))}});
+  row(lathe ? tr("Depth of Cut") : tr("Flute Length"), "camToolsFluteLength", {{QString(), shared(mmOf("flute_length"))}});
+  if (!lathe) {
+    row(tr("Flutes"), "camToolsFlutes", {{QString(), shared([](const QJsonObject& tool) {
+                                            return QString::number(tool.value(QStringLiteral("flutes")).toInt(2));
+                                          })}});
+    row(tr("Holder"), "camToolsHolder", {{QString(), shared([](const QJsonObject& tool) { return text(tool, "holder"); })}});
+    row(tr("Speeds and Feeds"), "camToolsCutting",
+        {{tr("rpm"), shared(cutOf("spindle_rpm", false))},
+         {tr("feed/min"), shared(cutOf("feed", true))},
+         {tr("plunge/min"), shared(cutOf("plunge_feed", true))}});
+  } else {
+    row(tr("Holder Size"), "camToolsDiameter", {{QString(), shared(mmOf("diameter"))}});
+  }
+  auto* message = new QLabel;
+  message->setObjectName(QStringLiteral("camEditToolsMessage"));
+  message->setWordWrap(true);
+  layout->addWidget(message);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  layout->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  QJsonArray changed;
+  connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+    // Each ticked value read once, then given to every tool.
+    QJsonObject values;     // key → number (millimetres, a count)
+    QJsonObject cleared;    // keys taken out (an empty holder or speeds)
+    QString problem;
+    const auto length = [&](QLineEdit* edit, const QString& what, double* out) {
+      if (!evaluate(edit->text(), QStringLiteral("length"), out) || !std::isfinite(*out) || *out < 0.0) {
+        problem = tr("%1 needs a length, such as 25 mm or 1 in.").arg(what);
+        return false;
+      }
+      return true;
+    };
+    for (const Row& r : std::as_const(rows)) {
+      if (!r.tick->isChecked()) {
+        continue;
+      }
+      const QString key = r.edits.first()->objectName();
+      double value = 0.0;
+      if (key == QStringLiteral("camToolsLength") && length(r.edits.first(), r.tick->text(), &value)) {
+        values.insert(QStringLiteral("length"), value);
+      } else if (key == QStringLiteral("camToolsFluteLength") && length(r.edits.first(), r.tick->text(), &value)) {
+        values.insert(QStringLiteral("flute_length"), value);
+      } else if (key == QStringLiteral("camToolsDiameter") && length(r.edits.first(), r.tick->text(), &value)) {
+        values.insert(QStringLiteral("diameter"), value);
+      } else if (key == QStringLiteral("camToolsFlutes")) {
+        bool ok = false;
+        const int flutes = r.edits.first()->text().trimmed().toInt(&ok);
+        if (!ok || flutes < 1 || flutes > 32) {
+          problem = tr("Flutes needs a whole number from 1 to 32.");
+        } else {
+          values.insert(QStringLiteral("flutes"), flutes);
+        }
+      } else if (key == QStringLiteral("camToolsHolder")) {
+        const QString holder = r.edits.first()->text().trimmed();
+        if (holder.isEmpty()) {
+          cleared.insert(QStringLiteral("holder"), true);
+        } else {
+          values.insert(QStringLiteral("holder"), holder);
+        }
+      } else if (key == QStringLiteral("camToolsCutting")) {
+        const bool none = std::all_of(r.edits.begin(), r.edits.end(), [](QLineEdit* e) { return e->text().trimmed().isEmpty(); });
+        double rpm = 0.0;
+        double feed = 0.0;
+        double plunge = 0.0;
+        if (none) {
+          cleared.insert(QStringLiteral("cutting"), true);
+        } else if (!evaluate(r.edits.at(0)->text(), QStringLiteral("unitless"), &rpm) || rpm <= 0.0) {
+          problem = tr("The spindle speed needs a number of revolutions per minute.");
+        } else if (length(r.edits.at(1), tr("The feed"), &feed) && length(r.edits.at(2), tr("The plunge feed"), &plunge)) {
+          values.insert(QStringLiteral("cutting"), QJsonObject{{QStringLiteral("spindle_rpm"), rpm},
+                                                               {QStringLiteral("feed"), feed},
+                                                               {QStringLiteral("plunge_feed"), plunge}});
+        }
+      }
+      if (!problem.isEmpty()) {
+        break;
+      }
+    }
+    if (problem.isEmpty() && values.isEmpty() && cleared.isEmpty()) {
+      problem = tr("Tick what to change.");
+    }
+    if (!problem.isEmpty()) {
+      message->setText(problem);
+      return;
+    }
+    for (const QJsonValue& value : toolsOf(machine)) {
+      QJsonObject tool = value.toObject();
+      if (numbers.contains(tool.value(QStringLiteral("number")).toInt())) {
+        for (auto it = values.begin(); it != values.end(); ++it) {
+          tool.insert(it.key(), it.value());
+        }
+        for (auto it = cleared.begin(); it != cleared.end(); ++it) {
+          tool.remove(it.key());
+        }
+      }
+      changed.append(tool);
+    }
+    qInfo().noquote() << QStringLiteral("CAM tools edited: %1 %2 tool(s): %3")
+                             .arg(id)
+                             .arg(numbers.size())
+                             .arg((values.keys() + cleared.keys()).join(QLatin1Char(' ')));
+    dialog.accept();
+  });
+  prepareModal(&dialog);
+  if (execDialog(&dialog) != QDialog::Accepted) {
+    return;
+  }
+  m_select = numbers;
+  if (putTools(id, changed, tr("Could not change the tools"), QStringLiteral("edit tools"))) {
+    m_status->setText(tr("Changed %n tool(s).", nullptr, static_cast<int>(numbers.size())));
+    m_status->setVisible(true);
+  }
+}
+
+void CamMachinesDialog::exportTools(bool csv) {
+  const QJsonObject machine = machineJson(currentMachine());
+  const QJsonArray tools = toolsOf(machine, selectedTools(true));
+  if (tools.isEmpty()) {
+    return;
+  }
+  const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
+  const QString suggested = idFrom(text(body, "name")) + (csv ? QStringLiteral("-tools.csv") : QStringLiteral("-tools.json"));
+  QString path = dialogSaveFileName(this, csv ? tr("Export Tools to Spreadsheet") : tr("Export Tools"), suggested,
+                                    csv ? tr("CSV spreadsheet (*.csv)") : tr("MitCad tools (*.json)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  const QString suffix = csv ? QStringLiteral(".csv") : QStringLiteral(".json");
+  if (!path.endsWith(suffix, Qt::CaseInsensitive)) {
+    path += suffix;
+  }
+  const QByteArray bytes = csv ? sheetText(tools, isLathe(body), true).toUtf8()
+                               : QJsonDocument(toolsDocument(tools, body)).toJson(QJsonDocument::Indented);
+  const QString error = writeFile(path, bytes);
+  if (!error.isEmpty()) {
+    qInfo().noquote() << QStringLiteral("CAM tools not exported: %1: %2").arg(path, error);
+    sheetCritical(this, windowTitle(), tr("Could not write %1:\n%2").arg(QDir::toNativeSeparators(path), error));
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM tools exported: %1 tool(s) to %2").arg(tools.size()).arg(path);
+  m_status->setText(tr("Wrote %n tool(s) to %1.", nullptr, static_cast<int>(tools.size()))
+                        .arg(QDir::toNativeSeparators(path)));
+  m_status->setVisible(true);
+}
+
+void CamMachinesDialog::exportMachine() {
+  const QString id = currentMachine();
+  const QJsonObject machine = machineJson(id);
+  if (machine.isEmpty()) {
+    return;
+  }
+  QString path = dialogSaveFileName(this, tr("Export Machine"), id + QStringLiteral(".json"),
+                                    tr("MitCad machine (*.json)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  if (!path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
+    path += QStringLiteral(".json");
+  }
+  // As a library keeps it, with its id.
+  const QJsonObject document{{QStringLiteral("format"), machineFormat()},
+                             {QStringLiteral("version"), machine.value(QStringLiteral("version")).toInt(1)},
+                             {QStringLiteral("id"), id},
+                             {QStringLiteral("machine"), machine.value(QStringLiteral("machine"))},
+                             {QStringLiteral("tools"), machine.value(QStringLiteral("tools"))}};
+  const QString error = writeFile(path, QJsonDocument(document).toJson(QJsonDocument::Indented));
+  if (!error.isEmpty()) {
+    qInfo().noquote() << QStringLiteral("CAM machine not exported: %1: %2").arg(path, error);
+    sheetCritical(this, windowTitle(), tr("Could not write %1:\n%2").arg(QDir::toNativeSeparators(path), error));
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM machine exported: %1 to %2").arg(id, path);
+  m_status->setText(tr("Wrote %1 with its %n tool(s) to %2.", nullptr, static_cast<int>(toolsOf(machine).size()))
+                        .arg(text(machine.value(QStringLiteral("machine")).toObject(), "name"),
+                             QDir::toNativeSeparators(path)));
+  m_status->setVisible(true);
+}
+
+void CamMachinesDialog::importTools() {
+  const QString id = currentMachine();
+  if (id.isEmpty()) {
+    return;
+  }
+  const QString path = dialogOpenFileName(this, tr("Import Tools"), QString(),
+                                          tr("MitCad tools or machine (*.json);;All files (*)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  QString error;
+  const std::optional<QJsonObject> document = readJsonFile(path, &error);
+  QJsonArray tools;
+  if (document) {
+    const QString format = text(*document, "format");
+    if (format == toolsFormat()) {
+      tools = document->value(QStringLiteral("tools")).toArray();
+    } else if (format == machineFormat()) {
+      tools = document->value(QStringLiteral("tools")).toObject().value(QStringLiteral("tools")).toArray();
+    } else {
+      error = tr("It is neither a MitCad tools file nor a machine file (a Fusion library: Import › Fusion Tools…).");
+    }
+  }
+  if (!error.isEmpty()) {
+    qInfo().noquote() << QStringLiteral("CAM tools not imported: %1: %2").arg(path, error);
+    sheetWarning(this, windowTitle(), tr("Could not read %1:\n%2").arg(QDir::toNativeSeparators(path), error));
+    return;
+  }
+  if (tools.isEmpty()) {
+    sheetInformation(this, windowTitle(), tr("The file has no tools."));
+    return;
+  }
+  addTools(places().first(), id, tools, tr("Imported"));
+}
+
+void CamMachinesDialog::importMachineFile() {
+  const QString path = dialogOpenFileName(this, tr("Import Machine"), QString(),
+                                          tr("MitCad machine (*.json);;All files (*)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  QString error;
+  const std::optional<QJsonObject> document = readJsonFile(path, &error);
+  if (document && text(*document, "format") != machineFormat()) {
+    error = tr("It is not a MitCad machine file (Export › Machine to File… writes one).");
+  }
+  if (!error.isEmpty()) {
+    qInfo().noquote() << QStringLiteral("CAM machine not imported: %1: %2").arg(path, error);
+    sheetWarning(this, windowTitle(), tr("Could not read %1:\n%2").arg(QDir::toNativeSeparators(path), error));
+    return;
+  }
+  QString id = text(*document, "id");
+  if (id.isEmpty()) {
+    id = idFrom(QFileInfo(path).completeBaseName());
+  }
+  QJsonObject body = document->value(QStringLiteral("machine")).toObject();
+  // A machine of the same id here: replaced, or added as a copy.
+  if (!machineJson(id).isEmpty()) {
+    QMessageBox box(QMessageBox::Question, windowTitle(),
+                    tr("%1 has a machine %2 already (%3).")
+                        .arg(inLibrary() ? tr("The library") : tr("The design"), id,
+                             text(machineJson(id).value(QStringLiteral("machine")).toObject(), "name")),
+                    QMessageBox::NoButton, this);
+    QPushButton* replace = box.addButton(tr("Replace It"), QMessageBox::DestructiveRole);
+    QPushButton* copy = box.addButton(tr("Add as a Copy"), QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(copy);
+    prepareModal(&box);
+    execDialog(&box);
+    if (box.clickedButton() == copy) {
+      QString copyId = id + QStringLiteral("-2");
+      for (int n = 3; !machineJson(copyId).isEmpty(); ++n) {
+        copyId = QStringLiteral("%1-%2").arg(id).arg(n);
+      }
+      id = copyId;
+      body.insert(QStringLiteral("name"), tr("%1 (copy)").arg(text(body, "name")));
+    } else if (box.clickedButton() != replace) {
+      return;
+    }
+  }
+  const QJsonObject machine{{QStringLiteral("id"), id},
+                            {QStringLiteral("machine"), body},
+                            {QStringLiteral("tools"), document->value(QStringLiteral("tools"))}};
+  if (run({{QStringLiteral("cmd"), QStringLiteral("cam_machine_put")}, {QStringLiteral("machine"), machine}},
+          tr("Could not add the machine"), QStringLiteral("import machine file"))) {
+    qInfo().noquote() << QStringLiteral("CAM machine imported: %1 from file %2").arg(id, path);
+    selectMachine(id);
+  }
+}
+
+bool CamMachinesDialog::eventFilter(QObject* watched, QEvent* event) {
+  // Tools dragged from the table onto another machine in the list: copied
+  // there, moved with Shift.
+  if (m_list != nullptr && watched == m_list->viewport()) {
+    const auto target = [this](QDropEvent* drop) {
+      const QListWidgetItem* item = m_list->itemAt(drop->position().toPoint());
+      const QString id = item != nullptr ? item->data(Qt::UserRole).toString() : QString();
+      return drop->source() == m_tools && id != currentMachine() ? id : QString();
+    };
+    switch (event->type()) {
+    case QEvent::DragEnter:
+    case QEvent::DragMove: {
+      auto* drag = static_cast<QDragMoveEvent*>(event);
+      if (drag->source() != m_tools) {
+        return false;
+      }
+      // Copied in the drag itself: the table keeps its rows.
+      drag->setDropAction(Qt::CopyAction);
+      if (event->type() == QEvent::DragEnter || !target(drag).isEmpty()) {
+        drag->accept();
+      } else {
+        drag->ignore();
+      }
+      return true;
+    }
+    case QEvent::Drop: {
+      auto* drop = static_cast<QDropEvent*>(event);
+      const QString id = target(drop);
+      if (id.isEmpty()) {
+        drop->ignore();
+        return true;
+      }
+      const bool move = drop->modifiers().testFlag(Qt::ShiftModifier);
+      drop->setDropAction(Qt::CopyAction);
+      drop->accept();
+      // After the drag has ended: asking and refreshing inside it is not safe.
+      QTimer::singleShot(0, this, [this, id, move] { transferTools(places().first(), id, move); });
+      return true;
+    }
+    default:
+      break;
+    }
+  }
+  return QDialog::eventFilter(watched, event);
 }
 
 } // namespace mitcad

@@ -2844,7 +2844,32 @@ file, and every program starts with the same notice as comments.
    windows, for a milling machine) adds the milling tools of a Fusion
    tool library, its `.json` export or a `.tools` file, in mm, numbered
    after the machine's own tools; tapered mills, holders and lathe tools
-   are listed as not imported. In a design it is one undo step.
+   are listed as not imported. In a design it is one undo step. It is in
+   the **Import** menu.
+   The tool table works like Fusion's tool library. Type in **Search
+   tools** (Ctrl+F) to show only the tools with those words in their
+   number, name, shape, sizes or holder, or pick one shape beside it.
+   Click a column heading to sort by it; right-click a heading to choose
+   the columns. Select several tools with Shift or Ctrl (Ctrl+A for all)
+   to work on them together: **Edit Tools…** changes what you tick
+   (stick-out, flute length, flutes, holder, speeds and feeds) in all of
+   them, **Delete Tools** removes them. The **Tools** button and the
+   right-click menu have **Duplicate** (Ctrl+D), **Copy** (Ctrl+C),
+   **Paste** (Ctrl+V), **Copy to Machine** and **Move to Machine** (to
+   another machine here, in the design or in a library), **Renumber…**
+   (a first number and a step, with a preview) and **Select All**. You
+   can also drag tools onto a machine in the list to copy them there;
+   hold Shift to move them. A tool keeps its number where it goes when
+   that number is free, otherwise it takes the next free one, and you are
+   told. Lathe tools do not go onto a milling machine. Copied tools paste
+   into a spreadsheet as a table, too. Before a tool that an operation
+   uses is deleted, moved away or renumbered, you are asked: operations
+   name their tool by its number.
+   **Export** writes the selected tools (or all) to a CSV spreadsheet or
+   to a MitCad tools file, or the whole machine to a file, for a backup
+   or another computer. **Import** › **Tools from File…** adds the tools
+   of such a file to the machine, **Machine from File…** adds the
+   machine (replacing one with the same name, or as a copy).
    In **Edit Machine…** › **Keep-Out Zones**, add, edit or remove named
    areas the tool should keep clear of. Enter minimum and maximum
    coordinates as lengths or expressions in machine coordinates. A mill

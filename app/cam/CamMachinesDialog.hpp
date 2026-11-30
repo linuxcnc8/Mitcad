@@ -21,9 +21,21 @@
 // machines and tools edited in place, their files written (no undo), with
 // Duplicate and Add to Design. Import Fusion Tools… (both windows) adds a
 // Fusion tool library's milling tools to a milling machine in one step.
+//
+// The tool table (Fusion's tool library again): searched and filtered by
+// shape, sorted by any column, its columns chosen and remembered; several
+// tools selected at once are copied (the clipboard, also as a table a
+// spreadsheet takes), pasted, duplicated, copied or moved to another
+// machine (of the design or a library, or dragged onto one in the list),
+// renumbered, edited together and deleted, each one model command (one
+// undo step in a design, one new version in a library). Tools and whole
+// machines are written to files (MitCad's own, CSV for a spreadsheet) and
+// read back.
 
 #include <functional>
 #include <optional>
+
+#include <QList>
 
 #include <QDialog>
 #include <QJsonArray>
@@ -31,8 +43,11 @@
 #include <QJsonValue>
 #include <QString>
 
+class QComboBox;
 class QLabel;
+class QLineEdit;
 class QListWidget;
+class QMenu;
 class QPushButton;
 class QTreeWidget;
 
@@ -58,13 +73,25 @@ public:
   };
 
   CamMachinesDialog(Host host, QWidget* parent = nullptr);
+  ~CamMachinesDialog() override;
 
   // Reads the design's machines again, keeping the one selected.
   void refresh();
   // Selects a machine by its id (none when it is not there).
   void selectMachine(const QString& id);
 
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
+  // Where tools can go (Copy to Machine, Move to Machine): this window's
+  // machines, the design's, or a library's, each through its own host.
+  struct Place {
+    QString label;
+    Host host;
+    bool same = false; // this window's own
+  };
+
   QString currentMachine() const;
   QJsonObject machineJson(const QString& id) const;
   int currentTool() const;
@@ -95,6 +122,45 @@ private:
   void addTool();
   void editTool();
   void deleteTool();
+
+  // The tool table.
+  // The selected tools' numbers in the table's order (rows the search
+  // hides left out); `all`: every tool shown when none is selected.
+  QList<int> selectedTools(bool all = false) const;
+  // The machine's tools as stored (millimetres), and those of `numbers`.
+  QJsonArray toolsOf(const QJsonObject& machine) const;
+  QJsonArray toolsOf(const QJsonObject& machine, const QList<int>& numbers) const;
+  void filterTools();
+  void updateToolButtons();
+  void fillToolMenu(QMenu* menu, bool context);
+  void showHeaderMenu(const QPoint& at);
+  void saveTable() const;
+  void copyTools();
+  void pasteTools();
+  void duplicateTools();
+  void renumberTools();
+  void editTools(); // several tools' common values at once
+  // Copies (`move`: moves) the selected tools to another machine.
+  void transferTools(const Place& place, const QString& machine, bool move);
+  // Adds `tools` to the machine `id` of `place` in one `cam_machine_put`:
+  // each keeps its number when free there, the next free one otherwise;
+  // tools the machine cannot take are left out. Says what changed when
+  // something was renumbered or left out (`what`: "Pasted"…). The numbers
+  // the tools have there; none when nothing was added.
+  // `from`: the numbers the added tools had where they came from.
+  std::optional<QList<int>> addTools(const Place& place, const QString& id, const QJsonArray& tools,
+                                     const QString& what, bool tellRenumbered = true, QList<int>* from = nullptr);
+  // In a design: whether the operations using any of `numbers` on the
+  // machine shown may be left as they are (asked, saying which), for a
+  // change that takes those tools away (`what`: "Delete"…).
+  bool operationsAllow(const QList<int>& numbers, const QString& question);
+  // The machine's tools replaced in one `cam_machine_put`.
+  bool putTools(const QString& id, const QJsonArray& tools, const QString& what, const QString& action);
+  QList<Place> places() const;
+  void exportTools(bool csv);
+  void exportMachine();
+  void importTools();
+  void importMachineFile();
   // A model command; on refusal a warning with `what` ("Could not …") and
   // the model's reason, logged "CAM machines: <log> refused: <reason>".
   bool run(const QJsonObject& command, const QString& what, const QString& action, QJsonObject* result = nullptr);
@@ -116,10 +182,22 @@ private:
   QPushButton* m_saveMachine = nullptr;
   QPushButton* m_duplicateMachine = nullptr;
   QPushButton* m_addToDesign = nullptr;
-  QPushButton* m_fusionTools = nullptr;
   QPushButton* m_addTool = nullptr;
   QPushButton* m_editTool = nullptr;
   QPushButton* m_deleteTool = nullptr;
+  QPushButton* m_moreTools = nullptr;
+  QPushButton* m_import = nullptr;
+  QPushButton* m_export = nullptr;
+  QLineEdit* m_search = nullptr;
+  QComboBox* m_shapeFilter = nullptr;
+  QLabel* m_count = nullptr;
+  QLabel* m_status = nullptr; // what the last tool command did
+  QString m_shown;       // the machine the table shows
+  QList<int> m_select;   // the tools to select when the table is next filled
+  QString m_tableKind;   // "mill" or "lathe": the columns shown
+  bool m_tableRestored = false; // the columns as the user left them
+  // Sets the table's headings for `kind`, its columns restored once.
+  void setTableKind(const QString& kind, const QStringList& labels);
   QString m_logged; // the last "CAM machines dialog: …" line
 };
 
