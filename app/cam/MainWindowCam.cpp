@@ -273,6 +273,22 @@ QString toolProblem(const CommandState& state, const QString& type) {
   return MainWindow::tr("This operation cuts with a flat or bull nose end mill: choose one as the Tool.");
 }
 
+// The design's copy of your library's default machine (Machines and
+// Tools…, Default for new setups); empty when it has none.
+QString defaultMachineOf(const QJsonObject& data) {
+  const QString id = CamMachinesDialog::defaultMachine();
+  if (id.isEmpty()) {
+    return {};
+  }
+  for (const QJsonValue& value : data.value(QStringLiteral("machines")).toArray()) {
+    const QJsonObject origin = value.toObject().value(QStringLiteral("origin")).toObject();
+    if (str(origin, "library") == QStringLiteral("user") && str(origin, "id") == id) {
+      return str(value.toObject(), "id");
+    }
+  }
+  return {};
+}
+
 Choices machineChoices(const QJsonObject& data) {
   Choices choices{{kNoMachine, MainWindow::tr("None")}};
   for (const QJsonValue& value : data.value(QStringLiteral("machines")).toArray()) {
@@ -1071,6 +1087,12 @@ CommandDef MainWindow::camSetupCommand() {
                   QStringLiteral("mill"),  QStringLiteral("router"),    QStringLiteral("g54")};
   // An edit logs "Editing CAM setup Setup 1 with New Setup".
   def.editedKind = QStringLiteral("CAM setup");
+  // Your default machine copied into a design that lacks it, before the
+  // panel opens (an edit opens the panel directly); the panel then opens.
+  def.runsAtOnce = [this] {
+    addDefaultCamMachine();
+    return false;
+  };
   const auto around = [](const CommandState& state) { return state.choice(QStringLiteral("stock")) != QStringLiteral("body"); };
   const auto onBody = [](const CommandState& state) { return state.choice(QStringLiteral("stock")) == QStringLiteral("body"); };
   const auto atPoint = [](const CommandState& state) {
@@ -1214,9 +1236,12 @@ CommandDef MainWindow::camSetupCommand() {
   };
   def.init = [this](CommandState& state, const CommandContext&) {
     state.setObject(QStringLiteral("cam"), camPanelData());
-    // The design's first machine, its only one usually.
+    // Your default machine, else the design's first, its only one usually.
     const Choices machinesNow = machineChoices(camData(state));
-    state.setChoice(QStringLiteral("machine"), machinesNow.size() > 1 ? machinesNow.at(1).first : kNoMachine);
+    const QString preferred = defaultMachineOf(camData(state));
+    state.setChoice(QStringLiteral("machine"), !preferred.isEmpty()    ? preferred
+                                               : machinesNow.size() > 1 ? machinesNow.at(1).first
+                                                                        : kNoMachine);
     qInfo().noquote() << QStringLiteral("CAM setup panel: machine %1").arg(state.choice(QStringLiteral("machine")));
   };
   def.modelChanged = [this](CommandState& state, const CommandContext&) {
@@ -1304,6 +1329,39 @@ CommandDef MainWindow::camSetupCommand() {
   };
   def.accept = [this](const CommandState& state, const CommandContext&) { return acceptCamSetup(state); };
   return def;
+}
+
+void MainWindow::addDefaultCamMachine() {
+  const QString id = CamMachinesDialog::defaultMachine();
+  if (id.isEmpty()) {
+    return;
+  }
+  QJsonArray machines;
+  try {
+    machines = query({{QStringLiteral("query"), QStringLiteral("cam_machines")}})
+                   .toObject()
+                   .value(QStringLiteral("machines"))
+                   .toArray();
+  } catch (const std::exception&) {
+    return;
+  }
+  // Not when the design has it, nor over a machine of its own by that id.
+  for (const QJsonValue& value : std::as_const(machines)) {
+    const QJsonObject origin = value.toObject().value(QStringLiteral("origin")).toObject();
+    if (str(value.toObject(), "id") == id ||
+        (str(origin, "library") == QStringLiteral("user") && str(origin, "id") == id)) {
+      return;
+    }
+  }
+  if (!runModelCommand({{QStringLiteral("cmd"), QStringLiteral("cam_machine_from_library")},
+                        {QStringLiteral("library"), QStringLiteral("user")},
+                        {QStringLiteral("id"), id}})) {
+    qInfo().noquote() << QStringLiteral("CAM default machine not added: %1: %2").arg(id, m_lastError);
+    showStatus(tr("Your default machine %1 is not in your library any more: Machines and Tools… sets another.").arg(id),
+               NoticeLevel::Warning);
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM default machine added: %1 from your library").arg(id);
 }
 
 bool MainWindow::acceptCamSetup(const CommandState& state) {

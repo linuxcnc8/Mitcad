@@ -32,6 +32,7 @@
 #include <QPolygonF>
 #include <QPushButton>
 #include <QRectF>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringList>
@@ -686,6 +687,13 @@ CamMachinesDialog::CamMachinesDialog(Host host, QWidget* parent) : QDialog(paren
   connect(project, &QAction::triggered, this, [this] { saveMachine(QStringLiteral("project")); });
   m_saveMachine->setMenu(saveMenu);
   left->addWidget(m_saveMachine);
+  // The machine New Setup starts with, in every design.
+  m_default = new QCheckBox(tr("Default for new setups"));
+  m_default->setObjectName(QStringLiteral("camDefaultMachine"));
+  m_default->setToolTip(tr("Saves the machine to your library; New Setup then starts with it, copied into designs "
+                           "that do not have it yet"));
+  connect(m_default, &QCheckBox::toggled, this, [this](bool on) { setDefault(on); });
+  left->addWidget(m_default);
   layout->addLayout(left, 1);
 
   auto* right = new QVBoxLayout;
@@ -807,6 +815,14 @@ void CamMachinesDialog::showMachine() {
   m_editMachine->setEnabled(any);
   m_deleteMachine->setEnabled(any);
   m_saveMachine->setEnabled(any);
+  {
+    // Ticked for the design's copy of your library's default machine.
+    const QJsonObject origin = machine.value(QStringLiteral("origin")).toObject();
+    const QSignalBlocker blocker(m_default);
+    m_default->setEnabled(any);
+    m_default->setChecked(any && !defaultMachine().isEmpty() && text(origin, "library") == QStringLiteral("user") &&
+                          text(origin, "id") == defaultMachine());
+  }
   m_addTool->setEnabled(any);
   m_tools->clear();
   if (!any) {
@@ -2046,6 +2062,45 @@ void CamMachinesDialog::importMachine() {
     qInfo().noquote() << QStringLiteral("CAM machine imported: %1 from %2 library").arg(id, text(entry, "library"));
     selectMachine(id);
   }
+}
+
+QString CamMachinesDialog::defaultMachine() {
+  return QSettings().value(QStringLiteral("cam/defaultMachine")).toString();
+}
+
+void CamMachinesDialog::setDefaultMachine(const QString& id) {
+  QSettings settings;
+  if (id.isEmpty()) {
+    settings.remove(QStringLiteral("cam/defaultMachine"));
+  } else {
+    settings.setValue(QStringLiteral("cam/defaultMachine"), id);
+  }
+}
+
+void CamMachinesDialog::setDefault(bool on) {
+  const QString id = currentMachine();
+  if (id.isEmpty()) {
+    return;
+  }
+  if (!on) {
+    setDefaultMachine(QString());
+    qInfo().noquote() << QStringLiteral("CAM default machine: none");
+    showMachine();
+    return;
+  }
+  // Saved as it is now, so that the default is what the window shows.
+  QJsonObject command{{QStringLiteral("cmd"), QStringLiteral("cam_machine_to_library")},
+                      {QStringLiteral("machine"), id},
+                      {QStringLiteral("library"), QStringLiteral("user")}};
+  if (!run(command, tr("Could not save the machine to your library"), QStringLiteral("default"))) {
+    showMachine();
+    return;
+  }
+  const QJsonObject origin = machineJson(id).value(QStringLiteral("origin")).toObject();
+  const QString library = text(origin, "id").isEmpty() ? id : text(origin, "id");
+  setDefaultMachine(library);
+  qInfo().noquote() << QStringLiteral("CAM default machine: %1 in your library").arg(library);
+  showMachine();
 }
 
 void CamMachinesDialog::saveMachine(const QString& libraryName) {

@@ -14,7 +14,9 @@
 // their own fields and kinds (turning, boring, grooving, parting,
 // threading), with the turret station as the number. Every change is
 // one model command and undo step (`cam_machine_put`, `cam_tool_put`, …).
-// The window reads the design again after each.
+// The window reads the design again after each. A machine is made the
+// default for new setups (saved to your library, kept in the settings):
+// New Setup copies it into a design without it and starts with it.
 
 #include <functional>
 #include <optional>
@@ -25,6 +27,7 @@
 #include <QJsonValue>
 #include <QString>
 
+class QCheckBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -55,6 +58,11 @@ public:
   // Selects a machine by its id (none when it is not there).
   void selectMachine(const QString& id);
 
+  // The id in your library of the machine New Setup starts with (the
+  // settings' cam/defaultMachine); empty: none.
+  static QString defaultMachine();
+  static void setDefaultMachine(const QString& id);
+
 private:
   QString currentMachine() const;
   QJsonObject machineJson(const QString& id) const;
@@ -73,6 +81,9 @@ private:
   void deleteMachine();
   void importMachine();
   void saveMachine(const QString& library);
+  // Default for new setups ticked or cleared: ticked saves the machine to
+  // your library as it is now and makes it the default.
+  void setDefault(bool on);
   void addTool();
   void editTool();
   void deleteTool();
@@ -92,6 +103,7 @@ private:
   QPushButton* m_editMachine = nullptr;
   QPushButton* m_deleteMachine = nullptr;
   QPushButton* m_saveMachine = nullptr;
+  QCheckBox* m_default = nullptr;
   QPushButton* m_addTool = nullptr;
   QPushButton* m_editTool = nullptr;
   QPushButton* m_deleteTool = nullptr;

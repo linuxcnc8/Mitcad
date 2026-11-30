@@ -30700,7 +30700,7 @@ every program starts with the same notice as comments.
   construction point, or a circular edge's center), Z Axis (a planar or
   cylindrical face, a plane, an axis or an edge), X Axis (an edge or an
   axis), Work Offset (G54 to G59), Safe Height, Machine (the design's
-  first by default; None), Controller (the machine's, or another
+  copy of your default machine, else its first; None), Controller (the machine's, or another
   dialect), Program Units (Millimeters, Inches; kept in the setup's
   `post` with its other settings) and, while the effective dialect is
   MillenniumOS, Probe the work zero first (`probe_work_zero`).
@@ -30876,7 +30876,18 @@ every program starts with the same notice as comments.
   Machine, Import from Library… (`cam_library`: the user's and the
   project's machines, `cam_machine_from_library`) and Save to Library
   (My Library, This Project's Library: `cam_machine_to_library`); both
-  library commands keep the machine's tools and keep-out zones. The
+  library commands keep the machine's tools and keep-out zones. **Default
+  for new setups** (`camDefaultMachine`, a check box under them, ticked
+  for the design's copy of the default): ticked, the machine is saved to
+  your library as it is (`cam_machine_to_library`) and its id there kept
+  in the settings (`cam/defaultMachine`, logged `CAM default machine:
+  lathe in your library`); cleared, there is none (`CAM default machine:
+  none`). New Setup (not an edit) in a design without it first copies it
+  from your library (`cam_machine_from_library`, its own undo step, logged
+  `CAM default machine added: lathe from your library`), never over a
+  machine of the design with that id; gone from the library, the status
+  says so ("Your default machine lathe is not in your library any more:
+  Machines and Tools… sets another.") and the panel opens as before. The
   selected machine's tool table has Add Tool…, Edit Tool… (also a
   double-click), and Delete
   Tool: number, name, shape (flat, ball, bull nose with its corner

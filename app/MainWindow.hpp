@@ -3462,6 +3462,9 @@ private:
   CommandDef camSetupCommand();
   CommandDef camOperationCommand(const QString& type);
   bool acceptCamSetup(const CommandState& state);
+  // New Setup's start: your default machine (Machines and Tools…) copied
+  // from your library into a design that does not have it.
+  void addDefaultCamMachine();
   bool acceptCamOperation(const CommandState& state, const QString& type);
   // Turning on a lathe setup (mitcad#1869, cam/MainWindowCamTurning.cpp).
   void registerCamTurningCommands();
