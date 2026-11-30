@@ -30876,7 +30876,20 @@ every program starts with the same notice as comments.
   Machine, Import from Library… (`cam_library`: the user's and the
   project's machines, `cam_machine_from_library`) and Save to Library
   (My Library, This Project's Library: `cam_machine_to_library`); both
-  library commands keep the machine's tools and keep-out zones. The
+  library commands keep the machine's tools and keep-out zones.
+  Library… (My library, This project) opens the window on that library
+  (`Host::library`): `cam_machines` read as `cam_library` +
+  `cam_library_machine`, and New/Edit/Delete Machine and the tool buttons
+  sent as `cam_library_put`, `cam_library_delete`, `cam_library_tool_put`,
+  `cam_library_tool_delete` (files written, no undo step, deletes asked
+  first; log `CAM machine library opened: user`). Import and Save are
+  hidden there; Duplicate Machine (`<id>-copy`, log `CAM machine
+  duplicated: router as router-copy`) and Add to Design
+  (`cam_machine_from_library`) are added. Import Fusion Tools… (both
+  windows, milling machines) reads `cam_fusion_tools` (log `CAM Fusion
+  tools: 50 tool(s), 12 skipped`), asks with the skipped tools' reasons,
+  and sends the machine with the tools appended as one
+  `cam_machine_put`. The
   selected machine's tool table has Add Tool…, Edit Tool… (also a
   double-click), and Delete
   Tool: number, name, shape (flat, ball, bull nose with its corner

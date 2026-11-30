@@ -2834,6 +2834,17 @@ file, and every program starts with the same notice as comments.
    operations use unless they set their own. **Save to Library** writes
    the machine with its tools and zones to your library or the project's,
    so other designs can import it. The design keeps its own copy.
+   **Library…** (My library, This project) opens the same window on the
+   library itself, like Fusion's tool library: add, edit and delete its
+   machines and their tools there, without a design using them. Changes
+   are written to the library's files at once and cannot be undone, so
+   deleting asks first; designs that copied a machine keep their copies.
+   **Duplicate Machine** adds a copy under a new name, **Add to Design**
+   copies the machine into the design. **Import Fusion Tools…** (in both
+   windows, for a milling machine) adds the milling tools of a Fusion
+   tool library, its `.json` export or a `.tools` file, in mm, numbered
+   after the machine's own tools; tapered mills, holders and lathe tools
+   are listed as not imported. In a design it is one undo step.
    In **Edit Machine…** › **Keep-Out Zones**, add, edit or remove named
    areas the tool should keep clear of. Enter minimum and maximum
    coordinates as lengths or expressions in machine coordinates. A mill

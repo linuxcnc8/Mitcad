@@ -1493,6 +1493,8 @@ named_enum! {
         "cam_machines" => CamMachines,
         "cam_dialects" => CamDialects,
         "cam_library" => CamLibrary(cam::LibraryQuery),
+        "cam_library_machine" => CamLibraryMachine(cam::LibraryMachineQuery),
+        "cam_fusion_tools" => CamFusionTools(cam::FusionToolsQuery),
         // The stock simulation (mitcad#1013, phase 3, `cam.rs`): a setup's
         // program cut out of its stock on a height map.
         "cam_simulate" => CamSimulate(cam::SimulateQuery),
@@ -2466,6 +2468,8 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamMachines => self.cam_machines_json(),
             Query::CamDialects => cam::dialects(),
             Query::CamLibrary(query) => cam::library_json(self, &query),
+            Query::CamLibraryMachine(query) => cam::library_machine(self, &query)?,
+            Query::CamFusionTools(query) => cam::fusion_tools(self, &query)?,
             // The stock simulation (mitcad#1013, phase 3).
             Query::CamSimulate(query) => cam::simulate(self, query)?,
             // The design at values of a parameter, on a copy (mitcad#1730).

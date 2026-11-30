@@ -2169,4 +2169,142 @@ impl<K: Kernel> Document<K> {
         });
         self.commit_cam(cam, "Save CAM Machine", (path, version))
     }
+
+    // The machine library edited in place (Machines and Tools…'s Library…):
+    // its files written, the design not changed.
+
+    /// A library's machine (`library_kind`, `id`).
+    fn cam_library_item(
+        library_kind: CamLibrary,
+        id: &str,
+        project: Option<&Path>,
+    ) -> Result<(PathBuf, library::LibraryMachine), ModelError> {
+        let folder = library::library_folder(library_kind, project).map_err(invalid)?;
+        let (found, _) = library::read_library(library_kind, &folder);
+        let item = found
+            .into_iter()
+            .find(|m| m.id == id)
+            .ok_or_else(|| invalid("The library has no such machine."))?;
+        Ok((folder, item))
+    }
+
+    /// The `cam_library_machine` query: a library's machine whole, `{library,
+    /// id, version, path, machine: {id, machine, tools}}`.
+    pub fn cam_library_machine_json(
+        &self,
+        library_kind: CamLibrary,
+        id: &str,
+        project: Option<&Path>,
+    ) -> Result<Value, ModelError> {
+        let (_, item) = Self::cam_library_item(library_kind, id, project)?;
+        Ok(json!({
+            "library": library_kind.id(),
+            "id": item.id,
+            "version": item.version,
+            "path": item.path.display().to_string(),
+            "machine": {"id": item.id, "machine": item.machine, "tools": item.tools},
+        }))
+    }
+
+    /// Writes a machine with its tools into a library
+    /// (`cam_library_put`): a new version of its file, a new file for a new
+    /// id. Checked as `cam_machine_put` checks it; the design not changed.
+    pub fn put_cam_library_machine(
+        &self,
+        library_kind: CamLibrary,
+        project: Option<&Path>,
+        machine: &CamMachine,
+    ) -> Result<(PathBuf, u32), ModelError> {
+        machine.check().map_err(invalid)?;
+        let folder = library::library_folder(library_kind, project).map_err(invalid)?;
+        library::write_machine(&folder, &machine.id, machine).map_err(invalid)
+    }
+
+    /// Puts a tool into a library machine's tools (`cam_library_tool_put`),
+    /// replacing the one of its number; lengths with units evaluated in the
+    /// design. Returns the tool as kept and the file's new version.
+    pub fn put_cam_library_tool(
+        &self,
+        library_kind: CamLibrary,
+        project: Option<&Path>,
+        machine: &str,
+        tool: &CamToolInput,
+    ) -> Result<(crate::cam::CamTool, u32), ModelError> {
+        let (folder, item) = Self::cam_library_item(library_kind, machine, project)?;
+        let tool = tool.resolve(self.parameters()).map_err(invalid)?;
+        crate::cam::tool_fits(&tool, &item.machine).map_err(invalid)?;
+        let mut kept = CamMachine {
+            id: item.id,
+            machine: item.machine,
+            tools: item.tools,
+            origin: None,
+        };
+        if kept.tools.get(tool.number).is_none() && kept.tools.tools.len() >= crate::cam::MAX_TOOLS
+        {
+            return Err(invalid(format!(
+                "A tool library has at most {} tools.",
+                crate::cam::MAX_TOOLS
+            )));
+        }
+        kept.tools.put(tool.clone());
+        let (_, version) = library::write_machine(&folder, &kept.id, &kept).map_err(invalid)?;
+        Ok((tool, version))
+    }
+
+    /// Takes a tool out of a library machine's tools
+    /// (`cam_library_tool_delete`); the file's new version.
+    pub fn delete_cam_library_tool(
+        &self,
+        library_kind: CamLibrary,
+        project: Option<&Path>,
+        machine: &str,
+        number: u32,
+    ) -> Result<u32, ModelError> {
+        let (folder, item) = Self::cam_library_item(library_kind, machine, project)?;
+        let mut kept = CamMachine {
+            id: item.id,
+            machine: item.machine,
+            tools: item.tools,
+            origin: None,
+        };
+        if !kept.tools.remove(number) {
+            return Err(invalid(format!("The machine has no tool {number}.")));
+        }
+        let (_, version) = library::write_machine(&folder, &kept.id, &kept).map_err(invalid)?;
+        Ok(version)
+    }
+
+    /// Takes a machine's file out of a library (`cam_library_delete`). The
+    /// designs that copied it keep their copies.
+    pub fn delete_cam_library_machine(
+        &self,
+        library_kind: CamLibrary,
+        project: Option<&Path>,
+        id: &str,
+    ) -> Result<(), ModelError> {
+        let (_, item) = Self::cam_library_item(library_kind, id, project)?;
+        std::fs::remove_file(&item.path)
+            .map_err(|e| invalid(format!("The machine file cannot be removed: {e}")))
+    }
+
+    /// The `cam_fusion_tools` query: the milling tools of a Fusion tool
+    /// library (`.json`, or a `.tools` zip) as `cam_tool_put` takes them,
+    /// numbered clear of `taken`; `{tools, skipped: [{name, reason}]}`.
+    pub fn cam_fusion_tools_json(&self, path: &Path, taken: &[u32]) -> Result<Value, ModelError> {
+        let size = std::fs::metadata(path)
+            .map_err(|e| invalid(format!("{} cannot be read: {e}", path.display())))?
+            .len();
+        if size > 64 << 20 {
+            return Err(invalid("The tool library is larger than 64 MB."));
+        }
+        let bytes = std::fs::read(path)
+            .map_err(|e| invalid(format!("{} cannot be read: {e}", path.display())))?;
+        let (tools, skipped) =
+            crate::cam::fusion::read_fusion_tools(&bytes, taken).map_err(invalid)?;
+        let skipped: Vec<Value> = skipped
+            .iter()
+            .map(|s| json!({"name": s.name, "reason": s.reason}))
+            .collect();
+        Ok(json!({"tools": tools, "skipped": skipped}))
+    }
 }

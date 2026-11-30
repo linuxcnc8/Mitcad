@@ -1600,3 +1600,107 @@ fn a_parameter_that_a_cam_value_uses_is_not_deleted() {
     );
     assert_eq!(operations(&doc)[1]["depths"]["bottom"], json!(-3.0));
 }
+
+/// The machine library edited in place (Machines and Tools…'s Library…):
+/// a machine written into it, a tool put with units and taken out again
+/// (each a new version of its file, the design unchanged), a lathe tool
+/// refused on the mill, Fusion's tools read numbered clear of the
+/// machine's, and the machine's file taken out.
+#[test]
+fn the_library_is_edited_in_place_and_fusion_tools_come_in() {
+    let project = unique_temp_dir("cam-library-edit");
+    let folder = project.display().to_string();
+    let mut doc = machined();
+    let machines = query(&doc, json!({"query": "cam_machines"}));
+    let mut router = machines["machines"][0].clone();
+    router.as_object_mut().unwrap().remove("used_by");
+    let put = command(
+        &mut doc,
+        json!({"cmd": "cam_library_put", "library": "project", "project": folder, "machine": router}),
+    );
+    assert_eq!(put["version"], json!(1));
+
+    let tool = command(
+        &mut doc,
+        json!({"cmd": "cam_library_tool_put", "library": "project", "project": folder,
+               "machine": "router",
+               "tool": {"number": 7, "name": "1/4 flat", "shape": {"kind": "flat"},
+                        "diameter": "0.25 in", "flute_length": "10 mm", "length": 20}}),
+    );
+    assert_eq!(tool["version"], json!(2));
+    assert_eq!(tool["tool"]["diameter"], json!(6.35));
+    let kept = query(
+        &doc,
+        json!({"query": "cam_library_machine", "library": "project", "project": folder, "id": "router"}),
+    );
+    assert_eq!(kept["version"], json!(2));
+    let numbers: Vec<u64> = kept["machine"]["tools"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["number"].as_u64().unwrap())
+        .collect();
+    assert_eq!(numbers, [1, 2, 7]);
+    // The design's own copy is not changed.
+    let design = query(&doc, json!({"query": "cam_machines"}));
+    assert_eq!(design["machines"][0]["tools"]["tools"].as_array().unwrap().len(), 2);
+
+    let lathe_tool = refused(
+        &mut doc,
+        json!({"cmd": "cam_library_tool_put", "library": "project", "project": folder,
+               "machine": "router",
+               "tool": {"number": 8, "shape": {"kind": "turning", "nose_radius": 0.4},
+                        "diameter": 20, "flute_length": 3, "length": 30}}),
+    );
+    assert!(lathe_tool.contains("milling tools only"), "{lathe_tool}");
+    let deleted = command(
+        &mut doc,
+        json!({"cmd": "cam_library_tool_delete", "library": "project", "project": folder,
+               "machine": "router", "number": 7}),
+    );
+    assert_eq!(deleted["version"], json!(3));
+    let again = refused(
+        &mut doc,
+        json!({"cmd": "cam_library_tool_delete", "library": "project", "project": folder,
+               "machine": "router", "number": 7}),
+    );
+    assert!(again.contains("no tool 7"), "{again}");
+
+    // A Fusion library: numbered clear of the machine's 1 and 2.
+    let fusion = project.join("fusion.json");
+    std::fs::write(
+        &fusion,
+        json!({"version": 14, "data": [
+            {"type": "flat end mill", "unit": "millimeters", "description": "6 mm flat",
+             "geometry": {"DC": 6, "LCF": 20, "LB": 30, "NOF": 3}, "post-process": {"number": 1}},
+            {"type": "holder", "description": "ER32"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let read = query(
+        &doc,
+        json!({"query": "cam_fusion_tools", "path": fusion.display().to_string(), "taken": [1, 2]}),
+    );
+    assert_eq!(read["tools"][0]["number"], json!(3));
+    assert_eq!(read["tools"][0]["flutes"], json!(3));
+    assert_eq!(
+        read["skipped"],
+        json!([{"name": "ER32", "reason": "a holder, not a tool"}])
+    );
+
+    command(
+        &mut doc,
+        json!({"cmd": "cam_library_delete", "library": "project", "project": folder, "id": "router"}),
+    );
+    let library = query(&doc, json!({"query": "cam_library", "project": folder}));
+    assert!(
+        !library["machines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["library"] == json!("project")),
+        "{library}"
+    );
+    remove_temp(&project);
+}

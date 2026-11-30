@@ -101,6 +101,36 @@ named_enum! {
             #[serde(default)]
             as_id: Option<String>,
         },
+        // The library edited in place: its files written, the design not
+        // changed (no undo step).
+        "cam_library_put" => LibraryPut {
+            /// `user` or `project`.
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            machine: Box<CamMachine>,
+        },
+        "cam_library_delete" => LibraryDelete {
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            id: String,
+        },
+        "cam_library_tool_put" => LibraryToolPut {
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            /// The library machine's id.
+            machine: String,
+            tool: Box<CamToolInput>,
+        },
+        "cam_library_tool_delete" => LibraryToolDelete {
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            machine: String,
+            number: u32,
+        },
     }
 }
 
@@ -141,6 +171,48 @@ pub(super) struct LibraryQuery {
     /// The project's folder, when the design is in one.
     #[serde(default)]
     project: Option<String>,
+}
+
+/// The `cam_library_machine` query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LibraryMachineQuery {
+    /// `user` or `project`.
+    library: String,
+    id: String,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// The `cam_library_machine` query: a library's machine whole.
+pub(super) fn library_machine<K: Kernel>(
+    doc: &Document<K>,
+    query: &LibraryMachineQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_library_machine_json(
+        library(&query.library)?,
+        &query.id,
+        query.project.as_deref().map(Path::new),
+    )?)
+}
+
+/// The `cam_fusion_tools` query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FusionToolsQuery {
+    /// A Fusion tool library: its `.json`, or a `.tools` file.
+    path: String,
+    /// Tool numbers not to give (the machine's own).
+    #[serde(default)]
+    taken: Vec<u32>,
+}
+
+/// The `cam_fusion_tools` query: a Fusion tool library's milling tools.
+pub(super) fn fusion_tools<K: Kernel>(
+    doc: &Document<K>,
+    query: &FusionToolsQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_fusion_tools_json(Path::new(&query.path), &query.taken)?)
 }
 
 fn library(text: &str) -> Result<CamLibrary, ApiError> {
@@ -232,6 +304,54 @@ pub(super) fn run_cam_command<K: Kernel>(
                 as_id.as_deref(),
             )?;
             json!({"path": path.display().to_string(), "version": version})
+        }
+        CamCommand::LibraryPut {
+            library: to,
+            project,
+            machine,
+        } => {
+            let (path, version) = doc.put_cam_library_machine(
+                library(&to)?,
+                project.as_deref().map(Path::new),
+                &machine,
+            )?;
+            json!({"path": path.display().to_string(), "version": version})
+        }
+        CamCommand::LibraryDelete {
+            library: from,
+            project,
+            id,
+        } => {
+            doc.delete_cam_library_machine(library(&from)?, project.as_deref().map(Path::new), &id)?;
+            json!({})
+        }
+        CamCommand::LibraryToolPut {
+            library: to,
+            project,
+            machine,
+            tool,
+        } => {
+            let (tool, version) = doc.put_cam_library_tool(
+                library(&to)?,
+                project.as_deref().map(Path::new),
+                &machine,
+                &tool,
+            )?;
+            json!({"tool": tool, "version": version})
+        }
+        CamCommand::LibraryToolDelete {
+            library: from,
+            project,
+            machine,
+            number,
+        } => {
+            let version = doc.delete_cam_library_tool(
+                library(&from)?,
+                project.as_deref().map(Path::new),
+                &machine,
+                number,
+            )?;
+            json!({"version": version})
         }
     })
 }

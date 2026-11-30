@@ -15,6 +15,12 @@
 // threading), with the turret station as the number. Every change is
 // one model command and undo step (`cam_machine_put`, `cam_tool_put`, …).
 // The window reads the design again after each.
+//
+// Library… opens the same window on the user's or the project's machine
+// library (`Host::library`), modelled on Fusion's tool library: its
+// machines and tools edited in place, their files written (no undo), with
+// Duplicate and Add to Design. Import Fusion Tools… (both windows) adds a
+// Fusion tool library's milling tools to a milling machine in one step.
 
 #include <functional>
 #include <optional>
@@ -46,6 +52,9 @@ public:
     std::function<QString()> lastError;
     std::function<QString(double millimetres)> lengthText;
     QString projectFolder;
+    // Empty: the design's machines. `user` or `project`: that machine
+    // library, edited in place (`cam_library_put`, …).
+    QString library;
   };
 
   CamMachinesDialog(Host host, QWidget* parent = nullptr);
@@ -73,6 +82,16 @@ private:
   void deleteMachine();
   void importMachine();
   void saveMachine(const QString& library);
+  // Library…: the window on a machine library; the design read again after.
+  void openLibrary(const QString& library);
+  // In a library window: a copy of the machine under a new id, and the
+  // machine copied into the design (`cam_machine_from_library`).
+  void duplicateMachine();
+  void addToDesign();
+  // A Fusion tool library's milling tools (`cam_fusion_tools`) added to
+  // the machine in one `cam_machine_put`.
+  void importFusionTools();
+  bool inLibrary() const { return !m_host.library.isEmpty(); }
   void addTool();
   void editTool();
   void deleteTool();
@@ -83,7 +102,10 @@ private:
   // (degrees), evaluated by the design; none when it is not one.
   bool evaluate(const QString& text, const QString& kind, double* value) const;
 
+  // The window's host: in a library window, the library's (libraryHost in
+  // the .cpp), `m_design` the design's.
   Host m_host;
+  Host m_design;
   QJsonArray m_machines; // the `cam_machines` query's
   QJsonArray m_dialects; // the `cam_dialects` query's
   QListWidget* m_list = nullptr;
@@ -92,6 +114,9 @@ private:
   QPushButton* m_editMachine = nullptr;
   QPushButton* m_deleteMachine = nullptr;
   QPushButton* m_saveMachine = nullptr;
+  QPushButton* m_duplicateMachine = nullptr;
+  QPushButton* m_addToDesign = nullptr;
+  QPushButton* m_fusionTools = nullptr;
   QPushButton* m_addTool = nullptr;
   QPushButton* m_editTool = nullptr;
   QPushButton* m_deleteTool = nullptr;

@@ -21,6 +21,8 @@
 //! The machine library (a machine with its tools per file, in the user's
 //! folder and in the project's) is in [`library`].
 
+// Fusion's tool libraries read into a machine's tools.
+pub mod fusion;
 pub mod library;
 pub mod outline;
 // The stock simulation's options (mitcad#1013, phase 3).

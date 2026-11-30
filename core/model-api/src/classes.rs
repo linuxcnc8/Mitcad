@@ -485,6 +485,10 @@ const COMMANDS: &[(&str, ApiClass)] = &[
     ("cam_generate", Model),
     ("cam_machine_from_library", FileIo),
     ("cam_machine_to_library", FileIo),
+    ("cam_library_put", FileIo),
+    ("cam_library_delete", FileIo),
+    ("cam_library_tool_put", FileIo),
+    ("cam_library_tool_delete", FileIo),
     // Forms: control cages and their edits (mitcad#1757).
     ("form.create", Model),
     ("form.move", Model),
@@ -871,6 +875,8 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_machines", Model),
     ("cam_dialects", Model),
     ("cam_library", FileIo),
+    ("cam_library_machine", FileIo),
+    ("cam_fusion_tools", FileIo),
     // The stock simulation (mitcad#1013, phase 3).
     ("cam_simulate", Model),
     // The design at values of a parameter, tried on a copy (mitcad#1730).
