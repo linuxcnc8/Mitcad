@@ -3489,7 +3489,8 @@ private:
   // the panel has it, while it is open) to the view.
   void showCamWorkZeros();
   // The setup panel's work zero for its fields (`cam_setup_work`); empty
-  // fields take it away.
+  // fields take it away. Why that setup cannot be machined (its work's
+  // `error`) goes to m_camPanelSetupProblem, the panel's warning.
   void previewCamSetupWorkZero(const QJsonObject& fields);
   void drawCamScene();
   // Simulate: a setup's toolpaths played back in CamSimulateDialog, the
@@ -3581,6 +3582,7 @@ private:
   std::vector<cam::WorkZero> m_camWorkZeros;
   int m_camPanelSetup = 0;
   std::optional<cam::WorkZero> m_camPanelWorkZero;
+  QString m_camPanelSetupProblem;
   int m_camCurrentOperation = 0;  // its Browser row selected, or Simulate's
   int m_camEditedOperation = 0;   // its panel open
   QByteArray m_camDrawnKey;       // the setups and eyes the toolpaths were read for

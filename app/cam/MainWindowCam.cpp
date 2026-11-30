@@ -47,6 +47,7 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QStringList>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtLogging>
 
@@ -1358,6 +1359,13 @@ CommandDef MainWindow::camSetupCommand() {
     previewCamSetupWorkZero(fields);
     return QString();
   };
+  // Why the setup cannot be machined as it stands (a bar shorter than the
+  // part, no spindle axis), shown while it is open; OK still keeps it.
+  def.acceptWarning = [this] {
+    return m_camPanelSetupProblem.isEmpty()
+               ? QString()
+               : tr("This setup cannot be machined yet: %1").arg(modelMessage(userText(m_camPanelSetupProblem)));
+  };
   return def;
 }
 
@@ -1386,6 +1394,14 @@ bool MainWindow::acceptCamSetup(const CommandState& state) {
   const QString name = str(m_snapshot.camSetup(id), "name");
   qInfo().noquote() << (edited.isEmpty() ? QStringLiteral("CAM setup added: %1") : QStringLiteral("CAM setup edited: %1"))
                            .arg(name);
+  // A setup kept with a problem says so where Generate's failures show,
+  // not only in its red Browser row's tooltip. After the panel's "Done.".
+  const QString problem = str(m_snapshot.camSetup(id).value(QStringLiteral("work")).toObject(), "error");
+  if (!problem.isEmpty()) {
+    qInfo().noquote() << QStringLiteral("CAM setup problem: %1: %2").arg(name, problem);
+    const QString message = tr("%1 cannot be machined yet: %2").arg(name, modelMessage(userText(problem)));
+    QTimer::singleShot(0, this, [this, message] { showWarning(message); });
+  }
   return true;
 }
 
@@ -2170,6 +2186,7 @@ void MainWindow::showCamWorkZeros() {
 
 void MainWindow::previewCamSetupWorkZero(const QJsonObject& fields) {
   m_camPanelWorkZero.reset();
+  m_camPanelSetupProblem.clear();
   if (!fields.isEmpty()) {
     QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_setup_work")},
                       {QStringLiteral("changes"), fields}};
@@ -2179,6 +2196,7 @@ void MainWindow::previewCamSetupWorkZero(const QJsonObject& fields) {
     try {
       const QJsonObject work = query(asked).toObject().value(QStringLiteral("work")).toObject();
       m_camPanelWorkZero = cam::workZeroOf(work, m_camPanelSetup);
+      m_camPanelSetupProblem = work.value(QStringLiteral("error")).toString();
     } catch (const std::exception& e) {
       qWarning().noquote() << QStringLiteral("CAM setup work zero not read: %1").arg(QString::fromUtf8(e.what()));
     }

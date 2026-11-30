@@ -30938,6 +30938,15 @@ every program starts with the same notice as comments.
   follow the panel's inputs (the `cam_setup_work` query), also for a
   setup whose eye is off, and go when it closes; log `CAM work zeros:
   Setup 1 (lathe) at (0, 0, 10)` (`none`) when they change.
+- **A setup's problem** (its work's `error`: a bar shorter or thinner
+  than the part, no spindle axis, no bodies to turn) is said where the
+  user looks, not only in the red Browser row's tooltip: while New Setup
+  or Edit Setup is open, as the panel's warning under its inputs ("This
+  setup cannot be machined yet: …", `CommandDef::acceptWarning`, OK still
+  enabled: the setup can be kept and fixed later; log `Preview New Setup:
+  warning: …`), and after OK in the message band where Generate's
+  failures show ("Setup 1 cannot be machined yet: …", after the panel's
+  "Done."; log `CAM setup problem: Setup 1: …`).
 - **Logs** (UI tests): `CAM setup panel: machine router`, `CAM operation
   panel contour: setup Setup 1, tool 1`, `CAM setup added: Setup 1`
   (`edited`), `CAM operation added: Contour 1 to Setup 1` (`edited: …

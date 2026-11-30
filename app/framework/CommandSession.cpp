@@ -3186,7 +3186,13 @@ void CommandSession::runPreview(bool timed) {
     m_shownKey = compactJson(built.def);
     m_previewOk = true;
     m_failed = false;
-    showPanelMessage(QString(), NoticeLevel::Hint);
+    {
+      const QString warning = m_def.acceptWarning ? m_def.acceptWarning() : QString();
+      showPanelMessage(warning, warning.isEmpty() ? NoticeLevel::Hint : NoticeLevel::Warning);
+      if (!warning.isEmpty()) {
+        qDebug().noquote() << QStringLiteral("Preview %1: warning: %2").arg(m_def.name, warning);
+      }
+    }
     m_presenter->setOkEnabled(true);
     // A model command's rows follow its inputs (mitcad#1059: what the
     // Material tool's bodies are made of now). Not an application panel's

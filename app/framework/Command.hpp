@@ -1561,6 +1561,10 @@ struct CommandDef {
   // shows it as its error, OK disabled), empty when the preview is shown.
   // Not with asynchronous commands (no preview there).
   std::function<QString(const QJsonObject& def)> acceptPreview;
+  // After a shown `acceptPreview`, a warning the panel shows with OK
+  // still enabled (New Setup: why the setup cannot be machined as it
+  // stands, such as a bar shorter than the part); empty: none.
+  std::function<QString()> acceptWarning;
   // An application panel whose `build` and inputs read nothing of the
   // model (Send to Slicer, mitcad#1121): its OK is ready also while a job
   // computes the model (the panel's bed plan in the background), and OK
