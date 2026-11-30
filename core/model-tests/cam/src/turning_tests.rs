@@ -845,3 +845,117 @@ fn a_controller_of_another_build_opens_and_only_the_post_refuses() {
         "MitCad does not write lathe G-code for that controller."
     );
 }
+
+/// The setup's operations' ids, in its order.
+fn operation_ids(doc: &Document<MockKernel>) -> Vec<u64> {
+    query(doc, json!({"query": "cam_setups"}))["setups"][0]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["id"].as_u64().unwrap())
+        .collect()
+}
+
+/// Some of a setup's operations posted (Post Process… on their Browser
+/// rows): each with the moves it has in the whole program, the program
+/// named for them and for the operations before them that must run first;
+/// a finish without its roughing's cycle written as moves.
+#[test]
+fn some_operations_of_a_lathe_setup_are_posted() {
+    let mut doc = turned();
+    let ids = operation_ids(&doc);
+    let (rough, finish, thread) = (ids[1], ids[2], ids[3]);
+    let full = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let full = full["text"].as_str().unwrap();
+
+    // The finish alone, on the Fanuc dialect with cycles: no G70, whose
+    // G71 is not in the program, but its moves.
+    let post = query(
+        &doc,
+        json!({"query": "cam_post", "setup": 1, "operations": [finish]}),
+    );
+    let text = post["text"].as_str().unwrap();
+    assert!(
+        text.contains("O2001 (SETUP 1: TURN FINISHING 1 ONLY [AFTER 2 EARLIER OPERATIONS])\n"),
+        "{text}"
+    );
+    assert!(text.contains("(TURN FINISHING 1)\n"), "{text}");
+    for left_out in [
+        "(TURN FACING 1)",
+        "(TURN ROUGHING 1)",
+        "(THREADING 1)",
+        "G70",
+        "G71",
+        "T0303",
+    ] {
+        assert!(!text.contains(left_out), "{left_out} in {text}");
+    }
+    assert!(text.contains("T0101\n"), "{text}");
+    // The G71's profile, its finish, as moves.
+    let profile = "X40.\nG1 Z-0.4 F0.1\nZ-10.4\nX47.2\n";
+    assert!(text.contains(profile), "{text}");
+    assert!(
+        full.contains("N1000 G0 X40.\nG1 Z-0.4 F0.1\nZ-10.4\nN1010 X47.2\n"),
+        "{full}"
+    );
+    assert!(text.ends_with("M5\nM30\n%\n"), "{text}");
+
+    // On LinuxCNC: the roughing and the thread, with the moves they have
+    // in the whole program.
+    let mut machine = lathe();
+    machine["machine"]["controller"] = json!("linuxcnc_turning");
+    command(
+        &mut doc,
+        json!({"cmd": "cam_machine_put", "machine": machine}),
+    );
+    let whole = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let whole = whole["text"].as_str().unwrap();
+    let post = query(
+        &doc,
+        json!({"query": "cam_post", "setup": 1, "operations": [thread, rough]}),
+    );
+    let text = post["text"].as_str().unwrap();
+    assert!(
+        text.contains(
+            "(SETUP 1: TURN ROUGHING 1, THREADING 1 ONLY [AFTER 2 EARLIER OPERATIONS])\n"
+        ),
+        "{text}"
+    );
+    let section = |text: &str, name: &str| -> String {
+        let from = text
+            .find(&format!("({name})\n"))
+            .unwrap_or_else(|| panic!("{name} in {text}"));
+        let rest = &text[from..];
+        let to = rest[1..].find("\n(").map_or(rest.len(), |i| i + 1);
+        // From its first feed move to the change position: the tool
+        // change before it and the program's end after it differ.
+        let cut = &rest[..to];
+        let cut = &cut[cut.find("G1 ").or_else(|| cut.find("G33 ")).unwrap()..];
+        cut[..cut.find("X144. Z51.").unwrap_or(cut.len())]
+            .trim_end_matches("G0 ")
+            .trim_end()
+            .to_owned()
+    };
+    for name in ["TURN ROUGHING 1", "THREADING 1"] {
+        assert_eq!(section(text, name), section(whole, name), "{name}");
+    }
+    assert!(!text.contains("(TURN FINISHING 1)"), "{text}");
+
+    // Every operation named is the whole program; none, or one of no
+    // operation of the setup, is refused in words.
+    let all = query(
+        &doc,
+        json!({"query": "cam_post", "setup": 1, "operations": ids}),
+    );
+    assert_eq!(all["text"].as_str().unwrap(), whole);
+    for (operations, message) in [
+        (json!([]), "Choose the operations to post."),
+        (json!([999]), "Setup 1 has no operation 999"),
+    ] {
+        let refused = doc
+            .query(&json!({"query": "cam_post", "setup": 1, "operations": operations}).to_string())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains(message), "{refused}");
+    }
+}

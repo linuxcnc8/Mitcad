@@ -1222,16 +1222,18 @@ impl<K: Kernel> Document<K> {
         for block in setup.lathe.iter().flat_map(|l| &l.manual_code) {
             let at = match block.after {
                 None => 0,
-                Some(after) => written_after
-                    .iter()
-                    .find(|(id, _)| *id == after)
-                    .map(|&(_, at)| at)
-                    .ok_or_else(|| {
-                        format!(
+                Some(after) => match written_after.iter().find(|(id, _)| *id == after) {
+                    Some(&(_, at)) => at,
+                    // Some of the operations written: a block after one
+                    // left out goes with it.
+                    None if setup.operations.iter().any(|o| o.id == after) => continue,
+                    None => {
+                        return Err(format!(
                             "The manual G-code {} follows an operation the setup does not have.",
                             block.name
-                        )
-                    })?,
+                        ));
+                    }
+                },
             };
             program.manual.push(turn::ManualBlock {
                 name: block.name.clone(),
@@ -1492,16 +1494,27 @@ impl<K: Kernel> Document<K> {
         index: usize,
         dialect: Option<&str>,
         units: Option<engine::Units>,
+        only: Option<&[u32]>,
     ) -> Result<Value, ModelError> {
         let setup = &self.state.cam.setups[index];
-        let run = self.compute_turning(index, None)?;
+        // The hand-over joins the main spindle's operations to the
+        // sub-spindle's (mitcad#2319): such a setup is written whole.
+        if only.is_some() && setup.lathe.as_ref().is_some_and(|l| l.hand_over.is_some()) {
+            return Err(invalid(
+                "A setup that hands the part over to the sub-spindle is posted whole: post the setup.",
+            ));
+        }
+        let run = self.compute_turning(index, only)?;
         let id = dialect
             .map(str::to_owned)
             .or_else(|| setup.dialect.clone())
             .unwrap_or_else(|| run.machine.machine.controller.clone());
         let post = engine::turning_dialect(&id)
             .ok_or_else(|| invalid("MitCad does not write lathe G-code for that controller."))?;
-        let program = Self::turn_program(setup, &run).map_err(invalid)?;
+        let mut program = Self::turn_program(setup, &run).map_err(invalid)?;
+        if let Some(ids) = only {
+            program.name = Self::cam_post_only_name(setup, ids);
+        }
         let mut settings = setup.post.clone();
         if let Some(units) = units {
             settings.units = units;

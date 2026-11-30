@@ -3845,6 +3845,22 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("cnc-generate"), tr("Generate"), [this, node] {
       m_host.runCamAction(QStringLiteral("generate"), node.camSetup.toInt());
     });
+    // The operations selected with it in its setup, else it alone, in a
+    // program of their own.
+    menu.add(QStringLiteral("cnc-post"), tr("Post Process…"), [this, node] {
+      QList<int> operations;
+      bool withIt = false;
+      for (const BrowserNode& selected : m_browser->selectedNodes()) {
+        if (selected.type == BrowserNode::Type::CamOperation && selected.camSetup == node.camSetup) {
+          operations.append(selected.uid.toInt());
+          withIt = withIt || selected.uid == node.uid;
+        }
+      }
+      if (!withIt) {
+        operations = {node.uid.toInt()};
+      }
+      m_host.postCamOperations(node.camSetup.toInt(), operations);
+    });
     menu.add(QStringLiteral("suppress"), suppressed ? tr("Unsuppress") : tr("Suppress"), [this, node, suppressed] {
       if (canChange() &&
           m_host.runModelCommand(cmd("cam_operation_edit",
