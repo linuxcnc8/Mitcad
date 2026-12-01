@@ -971,6 +971,37 @@ impl Default for WcsOrigin {
     }
 }
 
+/// Which two of a mill's work axes are given (picked, or the design's
+/// own); the third follows from them, right-handed (as Fusion's setup
+/// orientation: "Z axis/plane & X axis", "Z axis/plane & Y axis",
+/// "X & Y axes").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WcsOrientation {
+    /// Z and X given, Y follows (as before the orientation existed).
+    #[default]
+    ZAndX,
+    /// Z and Y given, X follows.
+    ZAndY,
+    /// X and Y given, Z follows.
+    XAndY,
+}
+
+impl WcsOrientation {
+    pub fn is_default(&self) -> bool {
+        *self == WcsOrientation::ZAndX
+    }
+
+    /// The axis that follows from the other two (0 X, 1 Y, 2 Z).
+    pub fn follows(self) -> usize {
+        match self {
+            WcsOrientation::ZAndX => 1,
+            WcsOrientation::ZAndY => 0,
+            WcsOrientation::XAndY => 2,
+        }
+    }
+}
+
 /// The work coordinate system: its origin and axes. Z is the tool axis,
 /// pointing up out of the material.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -991,6 +1022,38 @@ pub struct Wcs {
     /// The occurrence `x` was picked in.
     #[serde(default, skip_serializing_if = "OccurrencePath::is_empty")]
     pub x_occurrence: OccurrencePath,
+    /// Which two axes are given; the third follows (a mill's only).
+    #[serde(default, skip_serializing_if = "WcsOrientation::is_default")]
+    pub orientation: WcsOrientation,
+    /// Y along an axis (a straight edge), with the orientation `z_and_y`
+    /// or `x_and_y`; the design's Y (turned into the plane across Z) when
+    /// left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<GeomRef>,
+    /// The occurrence `y` was picked in.
+    #[serde(default, skip_serializing_if = "OccurrencePath::is_empty")]
+    pub y_occurrence: OccurrencePath,
+    /// Each given axis turned the other way (a mill's only). The axis that
+    /// follows turns with it, so the axes stay right-handed: a half turn
+    /// about the other given axis.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flip_x: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flip_y: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flip_z: bool,
+}
+
+impl Wcs {
+    /// Whether anything but the Z and X picks of before is set: the
+    /// orientation, the Y pick or a flip (a mill's only).
+    pub fn mill_axes_set(&self) -> bool {
+        !self.orientation.is_default()
+            || self.y.is_some()
+            || self.flip_x
+            || self.flip_y
+            || self.flip_z
+    }
 }
 
 fn one_u8() -> u8 {
@@ -1007,6 +1070,10 @@ fn yes() -> bool {
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A setup: one clamping of the stock and what is cut in it.

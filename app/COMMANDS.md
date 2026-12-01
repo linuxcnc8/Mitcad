@@ -31436,10 +31436,16 @@ every program starts with the same notice as comments.
   construction point, or a circular edge's center; on a lathe instead
   Front of the part, Front of the stock, Back of the part, or A point or
   face picked, which also takes a flat face or a plane across the
-  spindle axis, with Origin Z, the Z of that place), Z Axis (a planar or
-  cylindrical face, a plane, an axis or an edge), on a lathe Reverse Z
-  (the part turned from its other end, mitcad#2763), X Axis (an edge or an
-  axis), Work Offset (G54 to G59), Safe Height, Machine (the design's
+  spindle axis, with Origin Z, the Z of that place), on a mill
+  Orientation under the heading Work Axes (Z axis and X axis, Z axis and
+  Y axis, X axis and Y axis: the model's `wcs.orientation`; each shows
+  the picks and flips of the two axes it gives, the axis that follows
+  neither, and only those are sent), Z Axis (a planar or
+  cylindrical face, a plane, an axis or an edge), on a mill Flip Z, on a
+  lathe Reverse Z (the part turned from its other end, mitcad#2763), X
+  Axis (an edge or an axis), on a mill Flip X, Y Axis (an edge or an axis)
+  and Flip Y (`flip_x`, `flip_y`, `flip_z`, the labels of the Coordinate
+  System panel's flips), Work Offset (G54 to G59), Safe Height, Machine (the design's
   copy of the default machine for new setups, else its first; None; an
   edit its setup's own, logged `CAM setup panel: editing on machine
   router`), Set the work zero's machine position (for milling,

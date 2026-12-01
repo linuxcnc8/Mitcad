@@ -33,7 +33,8 @@ use crate::cam::outline::{self, Chain, Seg, WorkFrame};
 use crate::cam::{
     CamBody, CamInput, CamMachine, CamOperation, CamOperationInput, CamSetup, CamSetupInput,
     CamState, CamToolInput, CamValue, Entry, MAX_OPERATIONS, MAX_SETUPS, MachineOrigin,
-    OperationKind, SetupRef, Stock, StockPoint, ValueKind, WcsOrigin, check_operation, check_setup,
+    OperationKind, SetupRef, Stock, StockPoint, ValueKind, Wcs, WcsOrientation, WcsOrigin,
+    check_operation, check_setup,
 };
 // Rest machining from earlier operations' cut (mitcad#2821).
 use crate::cam::RestSource;
@@ -54,7 +55,7 @@ use mitcad_cam::stock::{self as sim, HeightMap, MAX_NODES, MIN_STEP, NODES_ACROS
 use crate::exchange::MeshTolerance;
 use mitcad_cam::TriMesh;
 use mitcad_cam::ops::{RasterOp, Roughing3dOp, Surface, WaterlineOp};
-use mitcad_vec3::{cross, norm, scale, sub};
+use mitcad_vec3::{cross, scale, sub};
 
 mod depths;
 use depths::{BottomSource, ResolvedBottom};
@@ -498,6 +499,34 @@ const MAX_ENGAGEMENT: &str =
 pub const CAM_SURFACE_DEVIATION: f64 = 0.005;
 
 /// A lathe's own work zero asked of a mill's setup.
+/// Why a flip of the axis that follows is refused.
+fn flip_follows(orientation: WcsOrientation) -> String {
+    match orientation {
+        WcsOrientation::ZAndX => "Y follows from Z and X: flip Z or X instead.",
+        WcsOrientation::ZAndY => "X follows from Z and Y: flip Z or Y instead.",
+        WcsOrientation::XAndY => "Z follows from X and Y: flip X or Y instead.",
+    }
+    .to_owned()
+}
+
+/// Why a pick of the axis that follows is refused.
+fn pick_follows(orientation: WcsOrientation) -> &'static str {
+    match orientation {
+        WcsOrientation::ZAndX => {
+            "Y follows from Z and X: clear the Y pick, or choose Z and Y or X and Y."
+        }
+        WcsOrientation::ZAndY => {
+            "X follows from Z and Y: clear the X pick, or choose Z and X or X and Y."
+        }
+        WcsOrientation::XAndY => {
+            "Z follows from X and Y: clear the Z pick, or choose Z and X or Z and Y."
+        }
+    }
+}
+
+const LATHE_AXES: &str = "A lathe's axes are its own: the orientation, a Y pick and the flips are a \
+     mill's; Reverse Z turns a lathe's part round.";
+
 const LATHE_ZERO_ON_MILL: &str = "The front or back of the part and the front of the stock are \
                                   work zeros of a lathe: pick a stock point or a point.";
 
@@ -744,39 +773,100 @@ impl<K: Kernel> Document<K> {
         found
     }
 
+    /// A setup's work axes X, Y and Z (unit, right-handed) from its
+    /// orientation, picks and flips: the two given axes, each picked or the
+    /// design's own (a picked face's own X for X), and the third from them;
+    /// a flip turns its axis and the one that follows the other way.
+    fn cam_work_axes(&self, wcs: &Wcs) -> Result<[[f64; 3]; 3], String> {
+        const NO_Z: &str = "The work Z cannot be found: pick a planar face, a plane or an axis.";
+        const NO_X: &str = "The work X cannot be found: pick a straight edge or an axis.";
+        const NO_Y: &str = "The work Y cannot be found: pick a straight edge or an axis.";
+        let unit = |v: [f64; 3], why: &str| {
+            mitcad_vec3::unit_above(v, 1e-12).ok_or_else(|| why.to_owned())
+        };
+        let edge = |pick: &Option<GeomRef>, occurrence: &OccurrencePath, why: &str| {
+            pick.as_ref()
+                .map(|r| {
+                    self.cam_direction(r, occurrence, false)
+                        .ok_or_else(|| why.to_owned())
+                        .and_then(|(d, _)| unit(d, why))
+                })
+                .transpose()
+        };
+        // Z and the picked plane's own X, else the design's.
+        let z_given = || -> Result<([f64; 3], Option<[f64; 3]>), String> {
+            match &wcs.z {
+                None => Ok(([0.0, 0.0, 1.0], None)),
+                Some(reference) => {
+                    let (z, plane_x) = self
+                        .cam_direction(reference, &wcs.z_occurrence, true)
+                        .ok_or_else(|| NO_Z.to_owned())?;
+                    Ok((unit(z, NO_Z)?, plane_x))
+                }
+            }
+        };
+        // `b` turned square to the unit `a`, refused along it.
+        let square = |a: [f64; 3], b: [f64; 3], why: &str| {
+            unit(sub(b, scale(a, mitcad_vec3::dot(a, b))), why)
+        };
+        const ALONG: &str = "The work axes picked lie along each other: pick axes at right angles.";
+        let picked_x = edge(&wcs.x, &wcs.x_occurrence, NO_X)?;
+        let picked_y = edge(&wcs.y, &wcs.y_occurrence, NO_Y)?;
+        let [mut x, mut y, mut z] = match wcs.orientation {
+            WcsOrientation::ZAndX => {
+                let (z, plane_x) = z_given()?;
+                // As before the orientation: the X picked, else the
+                // plane's own, else the design's, turned across Z.
+                let hint = picked_x.or(plane_x).or(Some([1.0, 0.0, 0.0]));
+                let x = DatumPlane::from_normal([0.0; 3], z, hint).x_axis;
+                [x, cross(z, x), z]
+            }
+            WcsOrientation::ZAndY => {
+                let (z, plane_x) = z_given()?;
+                let y = match picked_y {
+                    Some(y) => square(z, y, ALONG)?,
+                    None => {
+                        DatumPlane::from_normal([0.0; 3], z, plane_x.or(Some([1.0, 0.0, 0.0])))
+                            .y_axis
+                    }
+                };
+                [cross(y, z), y, z]
+            }
+            WcsOrientation::XAndY => {
+                let x = picked_x.unwrap_or([1.0, 0.0, 0.0]);
+                let y = square(x, picked_y.unwrap_or([0.0, 1.0, 0.0]), ALONG)?;
+                [x, y, cross(x, y)]
+            }
+        };
+        // A flip: its axis and the one that follows turn the other way.
+        let follows = wcs.orientation.follows();
+        for (k, flip) in [wcs.flip_x, wcs.flip_y, wcs.flip_z].into_iter().enumerate() {
+            if !flip {
+                continue;
+            }
+            if k == follows {
+                return Err(flip_follows(wcs.orientation));
+            }
+            for axis in [k, follows] {
+                let v = match axis {
+                    0 => &mut x,
+                    1 => &mut y,
+                    _ => &mut z,
+                };
+                *v = scale(*v, -1.0);
+            }
+        }
+        Ok([x, y, z])
+    }
+
     /// A setup's work coordinates and stock at the marker.
     fn cam_setup_frame(&self, setup: &CamSetup) -> Result<SetupFrame, String> {
         let params = self.parameters();
-        let (z, plane_x) = match &setup.wcs.z {
-            None => ([0.0, 0.0, 1.0], None),
-            Some(reference) => self
-                .cam_direction(reference, &setup.wcs.z_occurrence, true)
-                .ok_or_else(|| {
-                    "The work Z cannot be found: pick a planar face, a plane or an axis.".to_owned()
-                })?,
-        };
-        let length = norm(z);
-        if length < 1e-12 {
-            return Err(
-                "The work Z cannot be found: pick a planar face, a plane or an axis.".to_owned(),
-            );
-        }
-        let z = scale(z, 1.0 / length);
-        let hint = match &setup.wcs.x {
-            Some(reference) => Some(
-                self.cam_direction(reference, &setup.wcs.x_occurrence, false)
-                    .ok_or_else(|| {
-                        "The work X cannot be found: pick a straight edge or an axis.".to_owned()
-                    })?
-                    .0,
-            ),
-            None => plane_x.or(Some([1.0, 0.0, 0.0])),
-        };
-        let plane = DatumPlane::from_normal([0.0; 3], z, hint);
+        let [x, y, z] = self.cam_work_axes(&setup.wcs)?;
         let axes = WorkFrame {
             origin: [0.0; 3],
-            x: plane.x_axis,
-            y: plane.y_axis,
+            x,
+            y,
             z,
         };
         let parts = self.cam_box(&self.cam_setup_bodies(setup)?, &axes);
@@ -1871,6 +1961,26 @@ impl<K: Kernel> Document<K> {
                 ));
             }
         }
+        if let Some(y) = &setup.wcs.y {
+            self.cam_placement(self.cam_ref_owner(y), &setup.wcs.y_occurrence)
+                .map_err(invalid)?;
+            if self.resolve_axis(y).is_err() {
+                return Err(invalid(
+                    "The work Y cannot be found: pick a straight edge or an axis.",
+                ));
+            }
+        }
+        // The axis that follows is neither picked nor flipped.
+        let wcs = &setup.wcs;
+        let picked = [wcs.x.is_some(), wcs.y.is_some(), wcs.z.is_some()];
+        let flipped = [wcs.flip_x, wcs.flip_y, wcs.flip_z];
+        let follows = wcs.orientation.follows();
+        if picked[follows] {
+            return Err(invalid(pick_follows(wcs.orientation)));
+        }
+        if flipped[follows] {
+            return Err(invalid(flip_follows(wcs.orientation)));
+        }
         // A lathe's own work zeros, and a flat face across the spindle
         // axis as the point (its Z), only on a lathe.
         let on_lathe = setup
@@ -1880,6 +1990,9 @@ impl<K: Kernel> Document<K> {
             .is_some_and(|m| m.machine.lathe.is_some());
         if setup.wcs.origin.lathe_only() && !on_lathe {
             return Err(invalid(LATHE_ZERO_ON_MILL));
+        }
+        if on_lathe && setup.wcs.mill_axes_set() {
+            return Err(invalid(LATHE_AXES));
         }
         // Whether a face or plane is across the axis is told by the
         // setup's work: the axis needs the bodies.
