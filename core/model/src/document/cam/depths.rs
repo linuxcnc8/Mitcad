@@ -17,7 +17,7 @@ use crate::features::geom_ref::GeomRef;
 use crate::kernel::Kernel;
 
 const DEPTH_TOLERANCE: f64 = 1e-6;
-const CONTOUR_BOTTOM: &str = "Auto Bottom needs level floor faces or an outside contour on a top face. Set Bottom explicitly for this selection.";
+const CONTOUR_BOTTOM: &str = "Auto Bottom needs level floor faces, edges beside an opening, or an outside contour on a top face. Set Bottom explicitly for this selection.";
 const DRILL_BOTTOM: &str = "Auto Bottom needs complete blind hole walls with a clear bottom. Set Bottom explicitly for this selection.";
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -87,6 +87,17 @@ impl<K: Kernel> Document<K> {
                 BottomSource::StockCutout,
             ));
         }
+        // Edges picked: the depth of the
+        // opening beside them, as the walls under them go down.
+        if side != Side::On
+            && !op.inputs.is_empty()
+            && op
+                .inputs
+                .iter()
+                .all(|input| matches!(input, CamInput::Edges { .. }))
+        {
+            return self.cam_edges_bottom(op, sf, top);
+        }
         let z = shared_bottom(outlines.iter().map(|(_, z)| *z)).ok_or_else(unresolved)?;
         for input in &op.inputs {
             let CamInput::Face { body, face, .. } = input else {
@@ -141,6 +152,104 @@ impl<K: Kernel> Document<K> {
             return Err(unresolved());
         }
         Ok(ResolvedBottom::new(z, BottomSource::PickedFloor))
+    }
+
+    /// The Bottom of a contour on picked edges: beside each edge, just
+    /// under it, one side is open (the slot, the hole, the waste round
+    /// the part) and one is the part. Straight down from the open side the
+    /// tool meets the floor (a pocket's: its height) or nothing (a cut
+    /// through the part: the stock's bottom). An edge with the part on
+    /// both sides lies on a floor itself: its own height (Fusion's "the
+    /// lower edge sets the depth"). Every edge must give the same Bottom.
+    fn cam_edges_bottom(
+        &self,
+        op: &CamOperation,
+        sf: &SetupFrame,
+        top: f64,
+    ) -> Result<ResolvedBottom, String> {
+        const EDGES_BOTTOM: &str = "Auto Bottom finds no single depth under the picked edges. Set Bottom explicitly for this selection.";
+        let unresolved = || EDGES_BOTTOM.to_owned();
+        // A step beside and above the edge: well inside the tolerances of
+        // the outlines, well below any feature worth machining.
+        const STEP: f64 = 0.05;
+        let mut bottoms: Vec<(f64, BottomSource)> = Vec::new();
+        for input in &op.inputs {
+            let CamInput::Edges { body, edges, .. } = input else {
+                return Err(unresolved());
+            };
+            let shape = self.body_shape(*body).ok_or_else(unresolved)?;
+            let placement = self.cam_input_placement(input)?;
+            if !placement.is_orthogonal() {
+                return Err(unresolved());
+            }
+            // A work point in the body's own coordinates (the placement is
+            // a rigid motion or a mirror: its inverse is its transpose).
+            let local = |w: [f64; 3]| {
+                let d = mitcad_vec3::sub(sf.frame.to_model(w), placement.translation);
+                let m = &placement.linear;
+                std::array::from_fn(|c| (0..3).map(|r| m[r][c] * d[r]).sum::<f64>())
+            };
+            let middles = self
+                .kernel()
+                .edge_middles(shape)
+                .map_err(|_| unresolved())?;
+            for edge in edges {
+                let name = edge.to_string();
+                let middle = middles
+                    .iter()
+                    .find(|m| m.name == name)
+                    .ok_or_else(unresolved)?;
+                let at = sf.frame.to_work(placement.apply_point(middle.point));
+                let tangent = sf.frame.direction(placement.apply_vector(middle.tangent));
+                let across = [-tangent[1], tangent[0]];
+                let length = across[0].hypot(across[1]);
+                if length < 1e-9 {
+                    return Err(unresolved());
+                }
+                // What lies under each side: the part (None) or an opening
+                // with its floor (Some(Some(z))) or none (Some(None)).
+                let mut open = Vec::new();
+                for sign in [1.0, -1.0] {
+                    let x = at[0] + sign * STEP * across[0] / length;
+                    let y = at[1] + sign * STEP * across[1] / length;
+                    let from = local([x, y, at[2] + STEP]);
+                    let to_z = sf.stock_min[2] - 1.0;
+                    let to = local([x, y, to_z]);
+                    let crossings = self
+                        .kernel()
+                        .segment_crossings(shape, from, to)
+                        .map_err(|_| unresolved())?;
+                    let z_at = |t: f64| at[2] + STEP + t * (to_z - at[2] - STEP);
+                    match crossings.first() {
+                        // Inside the part from the start, or into it at
+                        // the edge's own height: the part's side.
+                        Some((_, false)) => {}
+                        Some((t, true)) if z_at(*t) >= at[2] - STEP => {}
+                        Some((t, true)) => open.push(Some(z_at(*t))),
+                        None => open.push(None),
+                    }
+                }
+                bottoms.push(match open.as_slice() {
+                    [] => (at[2], BottomSource::PickedFloor),
+                    [Some(floor)] => (*floor, BottomSource::PickedFloor),
+                    [None] => (sf.stock_min[2], BottomSource::StockCutout),
+                    _ => return Err(unresolved()),
+                });
+            }
+        }
+        let z = shared_bottom(bottoms.iter().map(|(z, _)| *z)).ok_or_else(unresolved)?;
+        if z >= top - DEPTH_TOLERANCE || z < sf.stock_min[2] - DEPTH_TOLERANCE {
+            return Err(unresolved());
+        }
+        let source = if bottoms
+            .iter()
+            .all(|(_, s)| matches!(s, BottomSource::StockCutout))
+        {
+            BottomSource::StockCutout
+        } else {
+            BottomSource::PickedFloor
+        };
+        Ok(ResolvedBottom::new(z, source))
     }
 
     /// The `cam_auto_bottom` query (mitcad#2792): the Bottom of a milling

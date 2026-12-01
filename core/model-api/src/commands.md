@@ -20391,7 +20391,16 @@ step that recomputes nothing (none when nothing changes).
   `depths.bottom` always takes precedence. For a new operation, an empty
   bottom uses a common selected floor for Contour or a common identifiable
   blind-hole depth for Drill. An Outside Contour of the stock outline or
-  a body's exterior top outline cuts to stock bottom. If the picks do
+  a body's exterior top outline cuts to stock bottom. A Contour (outside
+  or inside) on picked edges only takes the depth of the opening beside
+  them: just under each edge one side is open (a slot, a hole, the waste
+  round the part) and one is the part; straight down from the open side
+  the tool meets a floor (its height, `picked_floor`) or nothing (a cut
+  through the part: the stock bottom, `stock_cutout`); an edge with the
+  part on both sides lies on a floor itself (its own height: the lower
+  edge of a wall sets the depth, as in Fusion). Every picked edge must give
+  the same depth ("Auto Bottom finds no single depth under the picked
+  edges. Set Bottom explicitly for this selection."). If the picks do
   not establish a single safe depth, set an explicit bottom. A saved operation without
   `auto_bottom_from_selection: true` keeps the legacy stock-bottom
   behavior. Set that field in `cam_operation_edit` to opt in. Leaving the
