@@ -1495,13 +1495,9 @@ impl<K: Kernel> Document<K> {
                 // left (the engine's rule), as the part lies beside it.
                 let mut contours: Vec<Contour> = Vec::new();
                 for (c, z) in source {
-                    contours.push(if c.closed || *side == Side::On {
-                        c.clone()
-                    } else if self.cam_part_on_left(setup, sf, c, *z)? {
-                        c.clone()
-                    } else {
-                        c.reversed()
-                    });
+                    let keep =
+                        c.closed || *side == Side::On || self.cam_part_on_left(setup, sf, c, *z)?;
+                    contours.push(if keep { c.clone() } else { c.reversed() });
                 }
                 let bottom =
                     resolve_bottom(&|| self.cam_contour_bottom(op, sf, source, *side, top))?;
