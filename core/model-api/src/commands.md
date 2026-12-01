@@ -20312,13 +20312,29 @@ step that recomputes nothing (none when nothing changes).
   point or a circular edge's center."); `z` a
   planar face, plane or axis reference (Z along its outward normal or
   axis; the design's Z when left out); `x` an axis reference (X along
-  it). References are those of features ([References to geometry](#references-to-geometry)).
+  it). On a mill (as Fusion's setup orientation) `orientation` says which
+  two axes are given, the third following right-handed: `z_and_x` (the
+  default: `z` and `x`, Y follows), `z_and_y` (`z` and `y`, an axis
+  reference along Y, turned across Z; X follows) or `x_and_y` (`x` and
+  `y`, Y turned square to X; Z follows); a given axis left out is the
+  design's own (a picked plane's own X for X). `flip_x`, `flip_y` and
+  `flip_z` turn a given axis the other way, and the axis that follows with
+  it (a half turn about the other given axis), so the axes stay
+  right-handed; the stock corners follow the work axes. Refused: a pick or
+  flip of the axis that follows ("Y follows from Z and X: clear the Y
+  pick, or choose Z and Y or X and Y.", "Y follows from Z and X: flip Z or
+  X instead."), picks along each other ("The work axes picked lie along
+  each other: pick axes at right angles.", as the setup's `work` error),
+  and any of them on a lathe ("A lathe's axes are its own: the
+  orientation, a Y pick and the flips are a mill's; Reverse Z turns a
+  lathe's part round."). Left out, a setup's axes and JSON are as before.
+  References are those of features ([References to geometry](#references-to-geometry)).
 - **Occurrences:** CAM reads a reference in its component's coordinates
   and places it where the occurrence it was picked in places that
   component: an input's `occurrence`, a body's `{"body", "occurrence"}`
   in `bodies` (a body alone is its id, `"F2.b0"`), the stock body's and
-  the work zero point's `occurrence`, and the axes' `z_occurrence` and
-  `x_occurrence` in `wcs`. An occurrence is a path from the design's
+  the work zero point's `occurrence`, and the axes' `z_occurrence`,
+  `x_occurrence` and `y_occurrence` in `wcs`. An occurrence is a path from the design's
   root (`"O1/O4"`, as joints and sections keep theirs); left out for the
   root's own geometry and for a component placed once (its only
   placement). A component placed more than once needs it: the same face

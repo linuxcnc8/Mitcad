@@ -3026,8 +3026,16 @@ file, and every program starts with the same notice as comments.
    machines (none: every body). The **Stock** is a box around them with
    margins on the sides, above and below, or a body of the design. The
    **Work Zero** is a corner or the middle of the stock's top or bottom,
-   or a point you pick; **Z Axis** (a planar face, a plane or an axis)
-   and **X Axis** (a straight edge or an axis) turn the work coordinates.
+   or a point you pick. Under **Work Axes** (on a mill), **Orientation**
+   says which two axes you give: **Z axis and X axis** (the usual),
+   **Z axis and Y axis** or **X axis and Y axis**; the third follows from
+   them. Pick each given axis, or leave it empty for the design's own:
+   **Z Axis** (a planar face, a plane or an axis), **X Axis** and
+   **Y Axis** (a straight edge or an axis). **Flip Z**, **Flip X** and
+   **Flip Y** turn a given axis the other way; the axis that follows
+   turns with it, so the axes stay right-handed (Flip Z turns the part
+   upside down, Flip X turns it half round Z). The stock corners of the
+   work zero follow the axes.
    Choose the **Work Offset** (G54 to G59), the **Safe Height**, the
    **Machine**, the **Controller** (the machine's by default) and the
    **Program Units** (millimeters or inches). For a mill, turn on

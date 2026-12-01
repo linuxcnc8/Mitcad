@@ -878,16 +878,29 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
     wcs.insert(QStringLiteral("origin"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("stock")},
                                                      {QStringLiteral("corner"), origin}});
   }
-  // The axes' picks with their occurrences (`z_occurrence`, `x_occurrence`).
-  if (!state.items(QStringLiteral("z")).isEmpty()) {
-    const SelectionItem& z = state.items(QStringLiteral("z")).first();
-    wcs.insert(QStringLiteral("z"), z.reference());
-    wcs = withOccurrence(wcs, z.occurrence, "z_occurrence");
+  // The axes' picks with their occurrences (`z_occurrence`, ...): on a
+  // mill the two its orientation gives, with their flips; on a lathe Z
+  // and X.
+  const QString orientation = lathe ? QStringLiteral("z_and_x") : state.choice(QStringLiteral("orientation"));
+  const QString follows = orientation == QStringLiteral("z_and_y")   ? QStringLiteral("x")
+                          : orientation == QStringLiteral("x_and_y") ? QStringLiteral("z")
+                                                                     : QStringLiteral("y");
+  if (orientation != QStringLiteral("z_and_x")) {
+    wcs.insert(QStringLiteral("orientation"), orientation);
   }
-  if (!state.items(QStringLiteral("x")).isEmpty()) {
-    const SelectionItem& x = state.items(QStringLiteral("x")).first();
-    wcs.insert(QStringLiteral("x"), x.reference());
-    wcs = withOccurrence(wcs, x.occurrence, "x_occurrence");
+  for (const char* key : {"z", "x", "y"}) {
+    const QString axis = QString::fromLatin1(key);
+    if (axis == follows) {
+      continue;
+    }
+    if (!state.items(axis).isEmpty()) {
+      const SelectionItem& item = state.items(axis).first();
+      wcs.insert(axis, item.reference());
+      wcs = withOccurrence(wcs, item.occurrence, (std::string(key) + "_occurrence").c_str());
+    }
+    if (!lathe && state.checked(QStringLiteral("flip_") + axis)) {
+      wcs.insert(QStringLiteral("flip_") + axis, true);
+    }
   }
   setup.insert(QStringLiteral("wcs"), wcs);
   setup.insert(QStringLiteral("work_offset"), std::clamp(state.choice(QStringLiteral("work_offset")).toInt(), 1, 6));
@@ -2173,6 +2186,28 @@ CommandDef MainWindow::camSetupCommand() {
       {QStringLiteral("part_back"), QStringLiteral("Back of the part")},
       {QStringLiteral("point"), QStringLiteral("A point or face picked")},
   };
+  // A mill's work axes (as Fusion's setup orientation): which two are
+  // given, picked or the design's own; the third follows from them.
+  const Choices orientations = {
+      {QStringLiteral("z_and_x"), QStringLiteral("Z axis and X axis")},
+      {QStringLiteral("z_and_y"), QStringLiteral("Z axis and Y axis")},
+      {QStringLiteral("x_and_y"), QStringLiteral("X axis and Y axis")},
+  };
+  const auto givesAxis = [](char axis) {
+    return [axis](const CommandState& state) {
+      if (onLatheMachine(state)) {
+        return axis != 'y';
+      }
+      const QString orientation = state.choice(QStringLiteral("orientation"));
+      const char follows = orientation == QStringLiteral("z_and_y")   ? 'x'
+                           : orientation == QStringLiteral("x_and_y") ? 'z'
+                                                                      : 'y';
+      return axis != follows;
+    };
+  };
+  const auto flipsAxis = [givesAxis](char axis) {
+    return [given = givesAxis(axis)](const CommandState& state) { return !onLatheMachine(state) && given(state); };
+  };
   const Choices origins = {
       {QStringLiteral("top_front_left"), QStringLiteral("Stock top, front left corner")},
       {QStringLiteral("top_front_right"), QStringLiteral("Stock top, front right corner")},
@@ -2251,20 +2286,38 @@ CommandDef MainWindow::camSetupCommand() {
       valueInput(QStringLiteral("origin_z"), tr("Origin Z"), ValueKind::Length, QStringLiteral("0 mm"))
           .withTooltip(tr("The Z the work zero's place has: 0 makes it Z 0; -50 puts Z 0 50 mm in front of it"))
           .withVisible(onLathe),
+      choiceInput(QStringLiteral("orientation"), tr("Orientation"), orientations, QStringLiteral("z_and_x"))
+          .withHeading(tr("Work Axes"))
+          .withTooltip(tr("Which two axes you give, picked or the design's own; the third follows from them"))
+          .withVisible(onMill),
       selectionInput(QStringLiteral("z"), tr("Z Axis"),
                      SelectKind::Face | SelectKind::Plane | SelectKind::Axis | SelectKind::Edge, 0, 1)
           .withAccepts([](const SelectionItem& item) {
             return item.kind != SelectKind::Face || item.geometry == QStringLiteral("plane") ||
                    item.geometry == QStringLiteral("cylinder");
           })
-          .withTooltip(tr("A planar face, a plane or an axis the tool points along; none: the design's Z")),
+          .withTooltip(tr("A planar face, a plane or an axis the tool points along; none: the design's Z"))
+          .withVisible(givesAxis('z')),
+      checkInput(QStringLiteral("flip_z"), tr("Flip Z"))
+          .withTooltip(tr("Z the other way; the axis that follows turns with it, so the axes stay right-handed"))
+          .withVisible(flipsAxis('z')),
       // A lathe's Z the other way along the spindle axis (mitcad#2763): a
       // second operation from the part's other end.
       checkInput(QStringLiteral("reverse_z"), tr("Reverse Z"))
           .withTooltip(tr("Turns the part from its other end, as after turning it round in the chuck"))
           .withVisible(onLathe),
       selectionInput(QStringLiteral("x"), tr("X Axis"), SelectKind::Edge | SelectKind::Axis, 0, 1)
-          .withTooltip(tr("A straight edge or an axis along X; none: the plane's own")),
+          .withTooltip(tr("A straight edge or an axis along X; none: the plane's own"))
+          .withVisible(givesAxis('x')),
+      checkInput(QStringLiteral("flip_x"), tr("Flip X"))
+          .withTooltip(tr("X the other way; the axis that follows turns with it, so the axes stay right-handed"))
+          .withVisible(flipsAxis('x')),
+      selectionInput(QStringLiteral("y"), tr("Y Axis"), SelectKind::Edge | SelectKind::Axis, 0, 1)
+          .withTooltip(tr("A straight edge or an axis along Y; none: the design's Y"))
+          .withVisible(givesAxis('y')),
+      checkInput(QStringLiteral("flip_y"), tr("Flip Y"))
+          .withTooltip(tr("Y the other way; the axis that follows turns with it, so the axes stay right-handed"))
+          .withVisible(flipsAxis('y')),
       choiceInput(QStringLiteral("work_offset"), tr("Work Offset"), offsets, QStringLiteral("1"))
           .withTooltip(tr("The controller's work coordinate system the program uses")),
       valueInput(QStringLiteral("safe_height"), tr("Safe Height"), ValueKind::Length, QStringLiteral("15 mm"))
@@ -2416,7 +2469,13 @@ CommandDef MainWindow::camSetupCommand() {
       const QString corner = str(origin, "corner");
       state.setChoice(QStringLiteral("origin"), corner.isEmpty() ? QStringLiteral("top_front_left") : corner);
     }
-    for (const char* axis : {"z", "x"}) {
+    const QString orientation = str(wcs, "orientation");
+    state.setChoice(QStringLiteral("orientation"), orientation.isEmpty() ? QStringLiteral("z_and_x") : orientation);
+    for (const char* axis : {"z", "x", "y"}) {
+      state.setChecked(QStringLiteral("flip_") + QString::fromLatin1(axis),
+                       wcs.value(QStringLiteral("flip_") + QString::fromLatin1(axis)).toBool());
+    }
+    for (const char* axis : {"z", "x", "y"}) {
       const QString occurrenceKey = QString::fromLatin1(axis) + QStringLiteral("_occurrence");
       const SelectionItem item = camItemOf(wcs.value(QLatin1String(axis)),
                                            wcs.value(occurrenceKey).toString(), context);

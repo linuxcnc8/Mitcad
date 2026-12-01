@@ -113,3 +113,6 @@ mod generate_failures_2841_tests;
 // Save as My Post for MillenniumOS and Estlcam: the tool table, probing,
 // one work zero and the notices by the units (mitcad#2880).
 mod my_post_2880_tests;
+// A mill setup's work axes: the orientation (Z and X, Z and Y, X and Y),
+// a Y pick and a flip of each given axis (as Fusion's setup).
+mod mill_axes_tests;
