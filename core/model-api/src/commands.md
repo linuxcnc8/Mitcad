@@ -29475,7 +29475,7 @@ simulation's target) changes.
 - **On the sub-spindle** the part's back is spun the same way.
 
 In the application: Turn Roughing's and Turn Finishing's **Limits**
-(**Limit from Z**, **Limit to Z**), the setup's **Spun target** under
+(**Limit Z+**, **Limit Z-**), the setup's **Spun target** under
 **Lathe** (app/COMMANDS.md; the user guide's lathe steps). Code:
 `core/cam/src/turning/ops.rs` (`TurnLimits`, `window`, `side_contour`,
 `finish_contour`, `rough_within`, `finish_within`,

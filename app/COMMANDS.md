@@ -33034,8 +33034,10 @@ an axis; the design's Z through the bodies when none).
   leaves less), *Face* (grooving: the groove's bottom; threading: the
   threaded face; a cylindrical face, optional), *Tool* (the lathe's
   turret, by default the kind the operation needs on its side), under
-  **Limits** (roughing and finishing, mitcad#2629) *Limit from Z* (empty:
-  "The face") and *Limit to Z* (empty: "The part's end"), sent as
+  **Limits** (roughing and finishing, mitcad#2629) *Limit Z+* (towards the
+  face; empty: "The face") and *Limit Z-* (towards the chuck; empty:
+  "The part's end"; named by their side of the axis, GitHub
+  mitcad/Mitcad#834), sent as
   `turning.limit_from` and `limit_to`, and *Limit X* (a diameter; empty:
   "No limit"; roughing and finishing do not cut past it into the part and
   run along it where the part goes past it, facing stops at it short of
