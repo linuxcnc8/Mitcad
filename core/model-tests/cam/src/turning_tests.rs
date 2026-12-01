@@ -1142,8 +1142,8 @@ fn a_lathe_goes_to_its_tool_change_position_by_g30() {
 
 /// A LinuxCNC lathe whose T word is remapped (mitcad#2804): with either
 /// order as the lathe's controller, saved and opened again, Post Process
-/// writes LinuxCNC's program with each tool change as the two-digit T word
-/// and no G43 (the document's tools take their station's offset number:
+/// writes LinuxCNC's program with each tool change as the two-digit T word alone
+/// with no M6 and no G43 (the document's tools take their station's offset number:
 /// `T0303`), the tools listed by the same word, threads as G33; with the
 /// tool change position by G30, `G30` alone before each change.
 #[test]
@@ -1162,7 +1162,7 @@ fn a_lathe_on_linuxcnc_with_a_remapped_t_word() {
         for n in 1..=4 {
             text = text
                 .replace(&format!("(T{n} "), &format!("(T{n:02}{n:02} "))
-                .replace(&format!("T{n} M6 G43\n"), &format!("T{n:02}{n:02} M6\n"));
+                .replace(&format!("T{n} M6 G43\n"), &format!("T{n:02}{n:02}\n"));
         }
         text
     };
@@ -1195,8 +1195,8 @@ fn a_lathe_on_linuxcnc_with_a_remapped_t_word() {
         let text = post["text"].as_str().unwrap();
         assert_eq!(text, remapped(&plain), "{id}");
         assert!(text.contains("(T0303 THREAD)\n"), "{text}");
-        assert!(text.contains("T0101 M6\nG96 D3000 S200 M3\n"), "{text}");
-        assert!(text.contains("T0303 M6\nG97 S796 M3\n"), "{text}");
+        assert!(text.contains("T0101\nG96 D3000 S200 M3\n"), "{text}");
+        assert!(text.contains("T0303\nG97 S796 M3\n"), "{text}");
         assert!(!text.contains("G43"), "{text}");
         assert!(text.contains("G33 Z") && text.contains(" K1.5\n"), "{text}");
         assert!(text.ends_with("M2\n%\n"), "{text}");
@@ -1209,8 +1209,8 @@ fn a_lathe_on_linuxcnc_with_a_remapped_t_word() {
         );
         let post = query(&doc, json!({"query": "cam_post", "setup": 1}));
         let text = post["text"].as_str().unwrap();
-        assert!(text.contains("\nG30\nT0101 M6\n"), "{text}");
-        assert!(text.contains("\nG30\nT0303 M6\n"), "{text}");
+        assert!(text.contains("\nG30\nT0101\n"), "{text}");
+        assert!(text.contains("\nG30\nT0303\n"), "{text}");
         assert!(text.ends_with("G30\nM5\nG97\nM2\n%\n"), "{text}");
         assert!(!text.contains("U0."), "{text}");
     }

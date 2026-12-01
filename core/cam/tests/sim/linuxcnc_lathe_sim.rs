@@ -51,8 +51,8 @@
 //! the offset number) per offset number, all different. Each tool change
 //! must load the station's tool with the station's geometry and the
 //! offset number's wear added once (the threading tool's station and
-//! offset number differ); the block's M6 after the remap's own change
-//! changes nothing. The same run in the order of LinuxCNC's own
+//! offset number differ); the T word is the whole change, with no M6
+//! after it. The same run in the order of LinuxCNC's own
 //! `lathe-fanucy` sample configuration, on that sample's own files where
 //! the interpreter's installation has them ("lathe-fanucy sample:
 //! skipped" otherwise); and a program of one order run on the other
