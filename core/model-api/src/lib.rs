@@ -1724,6 +1724,9 @@ named_enum! {
             #[serde(default)]
             component: Option<String>,
         },
+        // The loop of edges round the level face beside an edge, for a
+        // contour's Select Chain (`cam.rs`).
+        "cam_edge_chain" => CamEdgeChain(cam::EdgeChainQuery),
     }
 }
 
@@ -2670,6 +2673,8 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::PurchasedItems { component } => {
                 purchased_items::items_json(self, component.as_deref())?
             }
+            // A contour's Select Chain.
+            Query::CamEdgeChain(query) => cam::edge_chain(self, query)?,
         };
         // A result with `warnings` lists them as `notices` too (mitcad#1040).
         notice::add_notices(&mut result);

@@ -3061,7 +3061,10 @@ file, and every program starts with the same notice as comments.
    Clearing** (the areas of planar faces and sketch profiles, with their
    islands), **Rest Machining** (what earlier cutting left, below) and **Drill**
    (points, vertices, round edges or holes' faces). Pick in the view or
-   select before the command. A sketch text is not an outline: Contour
+   select before the command. To pick a whole outline from one of its
+   edges (a slot, a hole, the part's outside), right-click the edge and
+   choose **Select Chain**: every edge round the flat face beside it that
+   is level with the setup is added. A sketch text is not an outline: Contour
    does not take it and says so. Use **Explode Text** in the text's
    context menu in its sketch first, then pick the curves it makes.
    Choose the **Tool** of the setup's machine: it offers the cutters the

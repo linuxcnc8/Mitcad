@@ -272,6 +272,26 @@ pub(super) fn auto_bottom<K: Kernel>(
     Ok(doc.cam_auto_bottom_json(&query.setup, query.edited, *query.operation)?)
 }
 
+/// The `cam_edge_chain` query: the loop of edges round the face beside
+/// an edge that is level with a setup's work plane (Select Chain).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EdgeChainQuery {
+    setup: SetupRef,
+    body: mitcad_model::ids::BodyUid,
+    edge: mitcad_model::EdgeName,
+    #[serde(default)]
+    occurrence: mitcad_model::features::OccurrencePath,
+}
+
+/// The `cam_edge_chain` query.
+pub(super) fn edge_chain<K: Kernel>(
+    doc: &Document<K>,
+    query: EdgeChainQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_edge_chain_json(&query.setup, query.body, &query.edge, &query.occurrence)?)
+}
+
 /// The `cam_library` query.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

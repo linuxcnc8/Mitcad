@@ -3522,6 +3522,11 @@ private:
   // the design (setups, machines with their tools, dialects) and the setup
   // a new operation goes into (the last one added or edited).
   void registerCamCommands();
+  // Select Chain: whether the right-clicked item is an edge a CAM
+  // operation's active selection input takes, and adding the loop of
+  // edges round the level face beside it (`cam_edge_chain`) to that input.
+  bool camChainOffered(const SelectionItem& item) const;
+  void selectCamEdgeChain(const SelectionItem& item);
   CommandDef camSetupCommand();
   CommandDef camOperationCommand(const QString& type);
   bool acceptCamSetup(const CommandState& state);

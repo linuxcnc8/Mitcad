@@ -862,6 +862,10 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
         "purchased_items",
         "Lists the purchased items of the design, or of a component inserted with options, with the quantity and length their parameters give or why they give none.",
     ),
+    (
+        "cam_edge_chain",
+        "Gives the loop of edges round the face beside an edge that is level with a CAM setup's work plane: the whole outline one pick of the edge stands for.",
+    ),
 ];
 
 /// A query's purpose, when the catalog has one.

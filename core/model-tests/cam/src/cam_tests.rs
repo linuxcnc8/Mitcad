@@ -34,6 +34,9 @@ mod tool_library_2839_tests;
 // with their tangential extension.
 #[path = "open_contour_tests.rs"]
 mod open_contour_tests;
+// Select Chain: the loop of edges round the level face beside an edge.
+#[path = "edge_chain_tests.rs"]
+mod edge_chain_tests;
 
 /// The region of a sketch's first rectangle.
 const R: &str = "r{c1[c4,c2],c2[c1,c3],c3[c2,c4],c4[c3,c1]}";
