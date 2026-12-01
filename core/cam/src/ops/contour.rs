@@ -20,19 +20,25 @@ use crate::toolpath::{PathBuilder, Toolpath};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
-    /// Outside the closed outlines: cutting a part out.
+    /// Outside the closed outlines: cutting a part out; beside an open
+    /// one, away from the part.
     Outside,
-    /// Inside a closed outline: a hole or an opening.
+    /// Inside a closed outline: a hole or an opening; beside an open one,
+    /// the part's side.
     Inside,
     /// The tool center on the line (engraving, open outlines).
     On,
 }
 
+// An open outline cut outside or inside runs with the part on its left
+// (as a closed outline run counter-clockwise has it inside): outside is
+// its right, the side away from the part; inside its left.
+
 /// A contour operation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContourOp {
-    /// The outlines; open ones only with [`Side::On`]. Closed outlines cut
-    /// outside one another must not overlap.
+    /// The outlines. Closed outlines cut outside one another must not
+    /// overlap. An open one cut outside or inside has the part on its left.
     pub contours: Vec<Contour>,
     pub side: Side,
     #[serde(default)]
@@ -55,6 +61,11 @@ pub struct ContourOp {
     /// Closed outlines cut outside or inside only.
     #[serde(default)]
     pub lead: Option<Lead>,
+    /// How far an open outline cut outside or inside runs on past each
+    /// end, straight along it (mm; Fusion's tangential extension), so
+    /// that the tool starts and ends clear of the part.
+    #[serde(default)]
+    pub extension: f64,
 }
 
 /// Where the tabs go along each outline.
@@ -135,11 +146,11 @@ pub fn contour_loops(op: &ContourOp, tool: &Tool) -> Result<Vec<Contour>, CamErr
     }
     for c in &op.contours {
         c.validate().map_err(CamError::new)?;
-        if !c.closed && op.side != Side::On {
-            return Err(CamError::new(
-                "An open outline can only be cut with the tool on the line.",
-            ));
-        }
+    }
+    if !(op.extension.is_finite() && op.extension >= 0.0) {
+        return Err(CamError::new(
+            "The tangential extension must be zero or more.",
+        ));
     }
     if !(op.stock_to_leave.is_finite() && op.stock_to_leave > -tool.radius()) {
         return Err(CamError::new(
@@ -147,10 +158,35 @@ pub fn contour_loops(op: &ContourOp, tool: &Tool) -> Result<Vec<Contour>, CamErr
         ));
     }
     let d = tool.radius() + op.stock_to_leave;
+    // The open outlines beside the line: each run on past its ends, then
+    // offset to its right (outside, away from the part) or its left, the
+    // way that keeps the part on the tool's right (climb).
+    let mut open_loops = Vec::new();
+    if op.side != Side::On {
+        for c in op.contours.iter().filter(|c| !c.closed) {
+            let extended = extended(c, op.extension);
+            let offset = if op.side == Side::Outside { -d } else { d };
+            let found: Vec<Contour> = extended
+                .to_pline()
+                .parallel_offset(offset)
+                .iter()
+                .filter(|p| p.vertex_count() > 1 && p.path_length() > 1e-3)
+                .map(|p| pline_contour(p, op.side == Side::Outside))
+                .collect();
+            if found.is_empty() {
+                return Err(CamError::new(
+                    "The tool does not fit beside an open outline.",
+                ));
+            }
+            open_loops.extend(found);
+        }
+    }
+    let closed = || op.contours.iter().filter(|c| c.closed);
     let mut loops: Vec<Contour> = match op.side {
         Side::On => op.contours.clone(),
+        Side::Outside if closed().next().is_none() => Vec::new(),
         Side::Outside => {
-            let shape = Shape::from_plines(op.contours.iter().map(|c| c.oriented(true).to_pline()));
+            let shape = Shape::from_plines(closed().map(|c| c.oriented(true).to_pline()));
             // The material grows by `d`: the loops run round it the way
             // that leaves it on their right (climb).
             shape_loops(
@@ -160,7 +196,7 @@ pub fn contour_loops(op: &ContourOp, tool: &Tool) -> Result<Vec<Contour>, CamErr
         }
         Side::Inside => {
             let mut all = Vec::new();
-            for c in &op.contours {
+            for c in closed() {
                 let shape = Shape::from_plines([c.oriented(true).to_pline()]);
                 let found = shape_loops(
                     &shape.parallel_offset(d, &ShapeOffsetOptions::default()),
@@ -174,6 +210,7 @@ pub fn contour_loops(op: &ContourOp, tool: &Tool) -> Result<Vec<Contour>, CamErr
             all
         }
     };
+    loops.extend(open_loops);
     if op.direction == Direction::Conventional {
         loops = loops.iter().map(Contour::reversed).collect();
     }
@@ -191,6 +228,32 @@ pub(crate) fn shape_loops(shape: &Shape<f64>, reverse: bool) -> Vec<Contour> {
         .filter(|p| p.polyline.vertex_count() > 1 && p.polyline.path_length() > 1e-3)
         .map(|p| pline_contour(&p.polyline, reverse))
         .collect()
+}
+
+/// An open outline run on by `by` past each end, straight along its ends'
+/// directions.
+fn extended(c: &Contour, by: f64) -> Contour {
+    if by <= 0.0 || c.closed || c.vertices.len() < 2 {
+        return c.clone();
+    }
+    let p = Path::of(c);
+    let (Some(a), Some(b)) = (p.start(), p.end()) else {
+        return c.clone();
+    };
+    let (ta, tb) = (p.tangent_at(0.0), p.tangent_at(p.length()));
+    let mut vertices = c.vertices.clone();
+    vertices.insert(
+        0,
+        crate::geom::Vertex::line(a[0] - by * ta[0], a[1] - by * ta[1]),
+    );
+    if let Some(last) = vertices.last_mut() {
+        last.bulge = 0.0;
+    }
+    vertices.push(crate::geom::Vertex::line(
+        b[0] + by * tb[0],
+        b[1] + by * tb[1],
+    ));
+    Contour::open(vertices)
 }
 
 fn pline_contour(p: &Polyline<f64>, reverse: bool) -> Contour {
@@ -225,7 +288,9 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
     let d = tool.radius() + op.stock_to_leave;
     let feed = op.cutting.feed;
     let plunge = op.cutting.plunge_feed;
-    let fits = |c: [f64; 2], radius: f64| clear_of_outlines(op, d, c, radius);
+    // Beside an open outline the part's extent is not known: no helix.
+    let open_beside = op.side != Side::On && op.contours.iter().any(|c| !c.closed);
+    let fits = |c: [f64; 2], radius: f64| !open_beside && clear_of_outlines(op, d, c, radius);
     let space = EntrySpace {
         helix_fits: &fits,
         min_ramp: tool.radius(),
@@ -247,8 +312,12 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
         let c = remaining.remove(i);
         let c = if c.closed {
             c.started_near(at)
-        } else {
+        } else if op.side == Side::On {
             nearer_end_first(c, at)
+        } else {
+            // Beside an open outline its direction is the cut's (climb or
+            // conventional): from its start.
+            c
         };
         let (c, lead) = match op.lead {
             Some(l) if c.closed && op.side != Side::On => {
@@ -326,10 +395,14 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
             if let Some((_, lead_out)) = &lead {
                 lead_out.cut(&mut b, z, z, feed);
             }
-            if !c.closed {
-                // An open outline is cut back and forth (its tabs lie
-                // the same both ways).
+            if !c.closed && op.side == Side::On {
+                // An open outline on the line is cut back and forth (its
+                // tabs lie the same both ways).
                 cut = cut.reversed();
+            } else if !c.closed && k + 1 < levels.len() {
+                // Beside it always the same way (climb or conventional):
+                // up, and back to its start over the part.
+                b.retract_to(start, op.heights.retract);
             }
             top = z;
         }
@@ -489,6 +562,7 @@ mod tests {
             entry: Entry::Plunge,
             tabs: None,
             lead: None,
+            extension: 0.0,
         }
     }
 
@@ -834,7 +908,8 @@ mod tests {
             .map(|m| m.to())
             .collect();
         assert_eq!(ends, vec![[30.0, 0.0, -3.0], [0.0, 0.0, -6.0]]);
-        assert!(contour(&op(vec![line], Side::Outside), &tool).is_err());
+        // Beside it (away from the part) it is cut too: open_beside_tests.
+        assert!(contour(&op(vec![line], Side::Outside), &tool).is_ok());
     }
 
     #[test]
@@ -856,3 +931,114 @@ mod tests {
 
 #[cfg(test)]
 mod v_bit_tests;
+
+/// Open outlines cut beside the line: away from the part (outside) or on
+/// its side (inside), run on past their ends, always the same way.
+#[cfg(test)]
+mod open_beside_tests {
+    use super::*;
+    use crate::geom::Vertex;
+    use crate::toolpath::Move;
+
+    /// The line (0, 0) to (40, 0) with the part on its left (y > 0).
+    fn edge() -> Contour {
+        Contour::open(vec![Vertex::line(0.0, 0.0), Vertex::line(40.0, 0.0)])
+    }
+
+    fn op(side: Side, extension: f64) -> ContourOp {
+        ContourOp {
+            contours: vec![edge()],
+            side,
+            direction: Direction::Climb,
+            depths: Depths {
+                top: 0.0,
+                bottom: -6.0,
+                step_down: 3.0,
+            },
+            heights: Heights {
+                clearance: 10.0,
+                retract: 2.0,
+            },
+            stock_to_leave: 0.0,
+            cutting: Cutting {
+                spindle_rpm: 18000.0,
+                feed: 1000.0,
+                plunge_feed: 300.0,
+            },
+            entry: Entry::Plunge,
+            tabs: None,
+            lead: None,
+            extension,
+        }
+    }
+
+    fn ends(c: &Contour) -> ([f64; 2], [f64; 2]) {
+        let p = Path::of(c);
+        (p.start().unwrap(), p.end().unwrap())
+    }
+
+    fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+        (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6
+    }
+
+    #[test]
+    fn outside_is_away_from_the_part_and_climbs() {
+        let loops = contour_loops(&op(Side::Outside, 0.0), &Tool::flat_end_mill(1, 6.0)).unwrap();
+        assert_eq!(loops.len(), 1);
+        // 3 mm below the line, run right to left: the part on the right.
+        let (a, b) = ends(&loops[0]);
+        assert!(near(a, [40.0, -3.0]) && near(b, [0.0, -3.0]), "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn inside_is_the_parts_side() {
+        let loops = contour_loops(&op(Side::Inside, 0.0), &Tool::flat_end_mill(1, 6.0)).unwrap();
+        let (a, b) = ends(&loops[0]);
+        assert!(near(a, [0.0, 3.0]) && near(b, [40.0, 3.0]), "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn the_extension_runs_on_past_both_ends() {
+        let loops = contour_loops(&op(Side::Outside, 5.0), &Tool::flat_end_mill(1, 6.0)).unwrap();
+        let (a, b) = ends(&loops[0]);
+        assert!(
+            near(a, [45.0, -3.0]) && near(b, [-5.0, -3.0]),
+            "{a:?} {b:?}"
+        );
+        let mut conventional = op(Side::Outside, 5.0);
+        conventional.direction = Direction::Conventional;
+        let loops = contour_loops(&conventional, &Tool::flat_end_mill(1, 6.0)).unwrap();
+        let (a, b) = ends(&loops[0]);
+        assert!(
+            near(a, [-5.0, -3.0]) && near(b, [45.0, -3.0]),
+            "{a:?} {b:?}"
+        );
+        let mut negative = op(Side::Outside, -1.0);
+        negative.extension = -1.0;
+        assert!(contour_loops(&negative, &Tool::flat_end_mill(1, 6.0)).is_err());
+    }
+
+    #[test]
+    fn every_level_runs_the_same_way() {
+        let path = contour(&op(Side::Outside, 0.0), &Tool::flat_end_mill(1, 6.0)).unwrap();
+        // The cutting lines at each level run from x 40 to x 0.
+        let mut at = [0.0, 0.0, 100.0];
+        let mut cuts = Vec::new();
+        for m in &path.moves {
+            if let Move::Line { to, .. } = m
+                && (to[2] - at[2]).abs() < 1e-9
+                && to[2] < 0.0
+            {
+                cuts.push((at, *to));
+            }
+            at = m.to();
+        }
+        assert_eq!(cuts.len(), 2, "{cuts:?}");
+        for (from, to) in cuts {
+            assert!(from[0] > to[0], "{from:?} -> {to:?}");
+            assert!((from[1] + 3.0).abs() < 1e-6 && (to[1] + 3.0).abs() < 1e-6);
+        }
+        // Never down into the part's side.
+        assert!(path.moves.iter().all(|m| m.to()[1] < 1e-6));
+    }
+}

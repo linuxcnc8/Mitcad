@@ -1236,6 +1236,17 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   } else if (edit) {
     op.insert(QStringLiteral("lead"), QJsonValue(QJsonValue::Null));
   }
+  // The run on past the ends of an open outline cut beside it (Fusion's
+  // tangential extension); empty: none.
+  if (contour) {
+    const QJsonValue extension =
+        value("tangential_extension", ValueKind::Length, MainWindow::tr("Tangential Extension"));
+    if (!extension.isNull()) {
+      op.insert(QStringLiteral("tangential_extension"), extension);
+    } else if (edit) {
+      op.insert(QStringLiteral("tangential_extension"), QJsonValue(QJsonValue::Null));
+    }
+  }
   // Where a live tool cuts on a lathe with a C axis (mitcad#2067): the
   // face, or the diameter (its top, bottom and heights diameters there).
   if (cutsLive(type) && setupMills(state)) {
@@ -3125,6 +3136,14 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withTooltip(tr("Arcs into and out of the wall")));
     def.inputs.append(valueInput(QStringLiteral("lead_radius"), tr("Lead Radius"), ValueKind::Length, QStringLiteral("2 mm"))
                           .withVisible(checked("lead")));
+    def.inputs.append(valueInput(QStringLiteral("tangential_extension"), tr("Tangential Extension"), ValueKind::Length,
+                                 QString())
+                          .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("None"); })
+                          .withTooltip(tr("How far the tool runs on past each end of an open outline cut beside it, "
+                                          "straight along it, so that it starts and ends clear of the part"))
+                          .withVisible([](const CommandState& state) {
+                            return state.choice(QStringLiteral("side")) != QStringLiteral("on");
+                          }));
     def.inputs.append(checkInput(QStringLiteral("tabs"), tr("Holding tabs"))
                           .withHeading(tr("Tabs"))
                           .withTooltip(tr("Leaves bridges that hold the part in the stock")));
@@ -3263,6 +3282,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     if (!lead.isEmpty()) {
       loadCamValue(state, QStringLiteral("lead_radius"), lead.value(QStringLiteral("radius")), ValueKind::Length, context);
     }
+    loadCamValue(state, QStringLiteral("tangential_extension"), op.value(QStringLiteral("tangential_extension")),
+                 ValueKind::Length, context);
   };
   def.build = [type](const CommandState& state, const CommandContext&) -> Built {
     if (setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).isEmpty()) {

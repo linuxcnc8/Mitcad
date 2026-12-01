@@ -221,6 +221,7 @@ fn plate() -> Program {
             entry: Entry::Plunge,
             tabs: None,
             lead: None,
+            extension: 0.0,
         },
         &t1,
     )
@@ -409,6 +410,7 @@ fn plate_of_many_ways() -> Program {
                 radius: 4.0,
                 length: 2.0,
             }),
+            extension: 0.0,
         },
         &t1,
     )

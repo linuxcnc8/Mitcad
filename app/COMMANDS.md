@@ -31494,7 +31494,9 @@ every program starts with the same notice as comments.
   not more than 0° or not less than 180° is refused at the field),
   Stock to Leave, Direction, Spindle, Coolant, Entry (Plunge,
   Ramp with its angle, Helix with its radius and angle), Lead in and out
-  with its radius and Holding tabs with their count, width and height
+  with its radius, Tangential Extension (the model's
+  `tangential_extension`, empty None, shown while Side is not On the
+  Line) and Holding tabs with their count, width and height
   (Contour), Peck drilling and Canned cycle (Drill). The 3-axis
   operations (3D Roughing, Raster Finishing, Waterline Finishing; the
   model's `roughing_3d`, `raster_finish`, `waterline_finish`) pick

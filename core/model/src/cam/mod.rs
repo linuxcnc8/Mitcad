@@ -1847,6 +1847,10 @@ pub struct CamOperation {
     pub tabs: Option<Tabs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<Lead>,
+    /// A Contour's run on past each end of an open outline cut beside it
+    /// (Fusion's tangential extension), straight along it; none: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tangential_extension: Option<CamValue>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -1967,6 +1971,9 @@ impl CamOperation {
         if let Some(lead) = &self.lead {
             out.push((&lead.radius, Length));
         }
+        if let Some(extension) = &self.tangential_extension {
+            out.push((extension, Length));
+        }
         // The 3-axis operations' angles.
         match &self.kind {
             OperationKind::RasterFinish { angle, slope } => {
@@ -2071,6 +2078,9 @@ impl CamOperation {
         }
         if let Some(lead) = &mut self.lead {
             out.push((&mut lead.radius, Length));
+        }
+        if let Some(extension) = &mut self.tangential_extension {
+            out.push((extension, Length));
         }
         match &mut self.kind {
             OperationKind::RasterFinish { angle, slope } => {
@@ -2574,6 +2584,9 @@ pub fn check_operation(op: &CamOperation) -> Result<(), String> {
     {
         return Err("An outline has 1 to 64 holding tabs.".to_owned());
     }
+    if op.tangential_extension.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
+        return Err("Only a Contour runs on past the ends of an open outline.".to_owned());
+    }
     // A turning operation reads the setup's bodies; grooving and
     // threading may read the face they cut (mitcad#1869).
     if op.kind.is_turning() {
@@ -2829,6 +2842,8 @@ pub struct CamOperationInput {
     pub tabs: Option<Option<Tabs>>,
     #[serde(default, deserialize_with = "double")]
     pub lead: Option<Option<Lead>>,
+    #[serde(default, deserialize_with = "double")]
+    pub tangential_extension: Option<Option<CamValue>>,
     #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
@@ -2896,6 +2911,9 @@ impl CamOperationInput {
         }
         if let Some(lead) = self.lead {
             op.lead = lead;
+        }
+        if let Some(extension) = self.tangential_extension {
+            op.tangential_extension = extension;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;
