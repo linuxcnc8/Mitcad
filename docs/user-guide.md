@@ -3363,12 +3363,12 @@ one, the design's Z through the middle of the bodies).
    is left. Change, suppress or move the roughing and the finish is out
    of date until you generate again.
 7. **Limits** on **Turn Roughing** and **Turn Finishing** turn one
-   stretch of the profile: **Limit from Z** where it starts towards the
-   face, **Limit to Z** where it ends towards the chuck, in the work's Z
+   stretch of the profile: **Limit Z+** at its end towards the face,
+   **Limit Z-** at its end towards the chuck, in the work's Z
    (empty: from the face, to the part's end). The stock beyond the limits
    is left as it is, and the tool's nose never goes past them. At **Limit
-   to Z** the tool stops as at a shoulder and goes straight out. At
-   **Limit from Z** it goes down into the stock: as steeply as **Plunge**
+   Z-** the tool stops as at a shoulder and goes straight out. At
+   **Limit Z+** it goes down into the stock: as steeply as **Plunge**
    allows, or with **Don't plunge** as steeply as the insert's back angle
    less 2 degrees; what lies under that line is left. A tool without its
    insert and holder is not sent straight down there with **Don't
@@ -3427,7 +3427,7 @@ one, the design's Z through the middle of the bodies).
    the operation follows the profile on its side, with the setup's stock
    and its own limits, stock to leave and plunge. A profile that starts
    behind the part's face leaves the stock in front of its start: its
-   start is the operation's **Limit from Z** (or the limit you give, if
+   start is the operation's **Limit Z+** (or the limit you give, if
    that is nearer the chuck), and the tool comes in there as at any
    limit. A finish counts only the roughings that follow the same
    geometry. Changing a profile puts the operations that follow it out
