@@ -31764,13 +31764,14 @@ lathe's `controller`, a setup's `dialect` and `cam_post`'s `dialect`
 
 | Id | Label | Station 3, offset number 13 |
 |---|---|---|
-| `linuxcnc_turning_t_station_offset` | LinuxCNC (turning, T remap: station, offset) | `T0313 M6` |
-| `linuxcnc_turning_t_offset_station` | LinuxCNC (turning, T remap: offset, station) | `T1303 M6` (the order of LinuxCNC's `lathe-fanucy` sample) |
+| `linuxcnc_turning_t_station_offset` | LinuxCNC (turning, T remap: station, offset) | `T0313` |
+| `linuxcnc_turning_t_offset_station` | LinuxCNC (turning, T remap: offset, station) | `T1303` (the order of LinuxCNC's `lathe-fanucy` sample) |
 
 - **`cam_post`:** the `linuxcnc_turning` program line for line (`.ngc`,
   motion, G33 threads with K, `G30` alone before each change with
   `change_g30`, the spindle started again after each change, coolant),
-  but each tool change is the T word with two digits each and `M6`, no
+  but each tool change is the T word alone with two digits each, no `M6`
+  (the T word is the whole change, as on a Fanuc lathe) and no
   G43 whatever `post.tool_length_offset` says (the remap applies the
   offsets), and the program's list of tools names each tool by the same
   word (`(T0313 THREADING TOOL)`). A tool without an offset number of its

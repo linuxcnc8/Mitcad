@@ -1369,8 +1369,8 @@ its geometry and wear offsets, as lathe controls do, has two controllers
 of its own (mitcad#2804, GitHub mitcad/Mitcad#869), chosen in Edit
 Machine and never set for you: **LinuxCNC (turning, T remap: station,
 offset)** (`linuxcnc_turning_t_station_offset`) writes station 3 on
-offset number 13 as `T0313 M6`, and **LinuxCNC (turning, T remap:
-offset, station)** (`linuxcnc_turning_t_offset_station`) as `T1303 M6`,
+offset number 13 as `T0313`, and **LinuxCNC (turning, T remap:
+offset, station)** (`linuxcnc_turning_t_offset_station`) as `T1303`,
 the order LinuxCNC's own `lathe-fanucy` sample configuration reads (its
 wear row from the T number divided by 100, the tool from what is left
 over). Both write two digits each; a station or offset number outside 1
@@ -1383,8 +1383,9 @@ gives it one, written by every turning dialect: `T0313` on Fanuc,
 after each change); the tool list names the tools by the same word; no
 G43 follows, whatever the tool length offset setting says, because the
 remap applies the offsets and a G43 after it would put back the geometry
-alone. The block's own M6 after the remap's change changes to the same
-tool and leaves the offsets. Without the remap, a stock LinuxCNC lathe
+alone. No M6 follows either: as on a Fanuc lathe the T word is the whole
+change, and an M6 after the remap's change would be a second change, which
+such a lathe's tool change may refuse. Without the remap, a stock LinuxCNC lathe
 keeps **LinuxCNC (turning)**: a bare T word there is a tool number, and
 `T0313` would ask for tool 313.
 

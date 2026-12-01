@@ -33725,7 +33725,7 @@ an axis; the design's Z through the bodies when none).
   dialect (`fanuc_turning`, `.nc`; or `linuxcnc_turning`, `.ngc`, every
   operation longhand, mitcad#2425; or `linuxcnc_turning_t_station_offset`
   / `linuxcnc_turning_t_offset_station`, the same with each tool change
-  as the remapped T word `T0313 M6` / `T1303 M6` and no G43, mitcad#2804).
+  as the remapped T word alone, `T0313` / `T1303`, no M6 and no G43, mitcad#2804).
 - **Messages** say what is wrong in words: "Add a setup on a lathe first:
   New Setup with a lathe as its machine.", "Give the thread's pitch.",
   "The lathe has no tools yet: add them with Machines and Tools…."; the
