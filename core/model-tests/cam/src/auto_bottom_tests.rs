@@ -464,3 +464,49 @@ fn the_panel_query_shows_a_saved_operations_stock_bottom_until_it_opts_in() {
     let refused = json!({"query": "cam_auto_bottom", "setup": 1, "operation": {}, "edited": 999});
     assert!(doc.query(&refused.to_string()).is_err());
 }
+
+/// Edges picked: beside an edge on the
+/// plate's outer wall the waste side is open all the way down, so an
+/// outside contour on it cuts through to the stock's bottom; on the line
+/// the edge establishes no Bottom (as before), and with a face picked too
+/// the faces' rule answers.
+#[test]
+fn edges_beside_an_opening_take_its_depth() {
+    const EDGE: &str = "E{F1:side1|F1:top}";
+    let kernel = plate_kernel();
+    kernel
+        .middles
+        .borrow_mut()
+        .insert(EDGE.into(), [45.0, 14.0, 10.0]);
+    kernel.named_curves.borrow_mut().insert(
+        EDGE.into(),
+        Curve3::Line {
+            start: [45.0, 0.0, 10.0],
+            end: [45.0, 28.0, 10.0],
+        },
+    );
+    let mut doc = Document::new(kernel);
+    command(
+        &mut doc,
+        json!([
+            {"cmd": "add_feature", "def": {"type": "box", "plane": "xy", "corner": [0, 0],
+             "length": 45, "width": 28, "height": 10, "operation": "new_body"}},
+            {"cmd": "cam_machine_put", "machine": router()},
+            {"cmd": "cam_setup_add", "setup": {}},
+        ]),
+    );
+    let edges = json!({"kind": "edges", "body": "F1.b0", "edges": [EDGE]});
+    let outside = contour("Outer wall", "outside", vec![edges.clone()]);
+    assert_resolved(&auto_bottom(&doc, outside, None), -10.0, "stock_cutout");
+    let on = contour("Engrave", "on", vec![edges.clone()]);
+    let answer = auto_bottom(&doc, on, None);
+    assert!(
+        answer["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("Auto Bottom needs level floor faces")),
+        "{answer}"
+    );
+    let mixed = contour("Mixed", "outside", vec![edges, planar_face(TOP)]);
+    let answer = auto_bottom(&doc, mixed, None);
+    assert!(answer["error"].is_string(), "{answer}");
+}
