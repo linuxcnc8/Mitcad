@@ -66,6 +66,54 @@ pub struct ContourOp {
     /// that the tool starts and ends clear of the part.
     #[serde(default)]
     pub extension: f64,
+    /// A ramp down the contour in place of the passes at set depths
+    /// (Fusion's ramp): round each closed outline going down all the way.
+    #[serde(default)]
+    pub ramp: Option<ContourRamp>,
+}
+
+/// A ramp down the contour: the tool runs round each closed outline from
+/// the top to the bottom going down steadily at `angle`, never more than
+/// `max_stepdown` a turn, then once round at the bottom to leave the floor
+/// level.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ContourRamp {
+    /// The ramp's angle from level (degrees).
+    pub angle: f64,
+    /// The most it goes down in one turn round the outline (mm); the
+    /// operation's step down when left out.
+    #[serde(default)]
+    pub max_stepdown: Option<f64>,
+}
+
+impl ContourRamp {
+    pub fn validate(&self) -> Result<(), CamError> {
+        if !(self.angle.is_finite() && self.angle > 0.0 && self.angle < 90.0) {
+            return Err(CamError::new(
+                "The ramping angle must be between 0 and 90 degrees.",
+            ));
+        }
+        if self
+            .max_stepdown
+            .is_some_and(|d| !(d.is_finite() && d > 0.0))
+        {
+            return Err(CamError::new(
+                "The maximum ramp stepdown must be more than zero.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The depth the ramp goes down in each turn round an outline of
+    /// `length`: as steep as the angle lets, at most the stepdown, evenly
+    /// over `depth`; the number of turns.
+    fn turns(&self, length: f64, depth: f64, step_down: f64) -> (usize, f64) {
+        let most = (length * self.angle.to_radians().tan())
+            .min(self.max_stepdown.unwrap_or(step_down))
+            .max(1e-6);
+        let n = ((depth / most) - 1e-9).ceil().max(1.0) as usize;
+        (n, depth / n as f64)
+    }
 }
 
 /// Where the tabs go along each outline.
@@ -285,6 +333,19 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
     if let Some(l) = &op.lead {
         l.validate()?;
     }
+    if let Some(r) = &op.ramp {
+        r.validate()?;
+        if op.tabs.is_some() {
+            return Err(CamError::new(
+                "Holding tabs need passes at set depths: cut without the ramp down the contour.",
+            ));
+        }
+        if op.contours.iter().any(|c| !c.closed) {
+            return Err(CamError::new(
+                "A ramp down the contour runs round closed outlines: ramp in at the start instead (Entry: Ramp).",
+            ));
+        }
+    }
     let d = tool.radius() + op.stock_to_leave;
     let feed = op.cutting.feed;
     let plunge = op.cutting.plunge_feed;
@@ -367,6 +428,31 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
         };
         b.retract_to(start, op.heights.clearance);
         b.rapid([start[0], start[1], op.heights.retract]);
+        if let Some(r) = &op.ramp {
+            // Down to the top at the plunge feed (the material starts
+            // there), in along the lead at the top, round and round going
+            // down to the bottom, once round there, and out.
+            let top = op.depths.top;
+            let bottom = op.depths.bottom;
+            b.line([start[0], start[1], top], plunge);
+            if let Some((lead_in, _)) = &lead {
+                lead_in.cut(&mut b, top, top, feed);
+            }
+            let (turns, drop) = r.turns(cut.length(), top - bottom, op.depths.step_down);
+            for k in 0..turns {
+                let from = top - drop * k as f64;
+                let to = if k + 1 == turns { bottom } else { from - drop };
+                cut.cut(&mut b, from, to, feed);
+            }
+            cut.cut(&mut b, bottom, bottom, feed);
+            if let Some((_, lead_out)) = &lead {
+                lead_out.cut(&mut b, bottom, bottom, feed);
+            }
+            let end = b.at().expect("the tool is placed");
+            b.rapid([end[0], end[1], op.heights.clearance]);
+            at = [end[0], end[1]];
+            continue;
+        }
         let mut top = op.depths.top;
         for (k, &z) in levels.iter().enumerate() {
             if k > 0 && lead.is_some() {
@@ -563,6 +649,7 @@ mod tests {
             tabs: None,
             lead: None,
             extension: 0.0,
+            ramp: None,
         }
     }
 
@@ -969,6 +1056,7 @@ mod open_beside_tests {
             tabs: None,
             lead: None,
             extension,
+            ramp: None,
         }
     }
 
@@ -1040,5 +1128,149 @@ mod open_beside_tests {
         }
         // Never down into the part's side.
         assert!(path.moves.iter().all(|m| m.to()[1] < 1e-6));
+    }
+}
+
+/// The ramp down the contour: round and round a closed outline going down
+/// steadily, then once round at the bottom.
+#[cfg(test)]
+mod ramp_tests {
+    use super::*;
+    use crate::geom::Vertex;
+    use crate::toolpath::Move;
+
+    fn op(ramp: ContourRamp) -> ContourOp {
+        ContourOp {
+            contours: vec![Contour::rectangle([0.0, 0.0], [20.0, 20.0])],
+            side: Side::Outside,
+            direction: Direction::Climb,
+            depths: Depths {
+                top: 0.0,
+                bottom: -6.0,
+                step_down: 3.0,
+            },
+            heights: Heights {
+                clearance: 10.0,
+                retract: 2.0,
+            },
+            stock_to_leave: 0.0,
+            cutting: Cutting {
+                spindle_rpm: 18000.0,
+                feed: 1000.0,
+                plunge_feed: 300.0,
+            },
+            entry: Entry::Plunge,
+            tabs: None,
+            lead: None,
+            extension: 0.0,
+            ramp: Some(ramp),
+        }
+    }
+
+    /// The feed moves below the top: their Z in order, and the length
+    /// run at the bottom.
+    fn cut_zs(p: &Toolpath) -> (Vec<f64>, f64) {
+        let mut zs = Vec::new();
+        let mut at: [f64; 3] = [0.0, 0.0, 100.0];
+        let mut at_bottom = 0.0;
+        for m in &p.moves {
+            if !matches!(m, Move::Rapid { .. }) && m.to()[2] < -1e-9 {
+                zs.push(m.to()[2]);
+                if (m.to()[2] + 6.0).abs() < 1e-9 && (at[2] + 6.0).abs() < 1e-9 {
+                    at_bottom += (m.to()[0] - at[0]).hypot(m.to()[1] - at[1]);
+                }
+            }
+            at = m.to();
+        }
+        (zs, at_bottom)
+    }
+
+    #[test]
+    fn it_goes_down_steadily_and_once_round_at_the_bottom() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let p = contour(
+            &op(ContourRamp {
+                angle: 2.0,
+                max_stepdown: None,
+            }),
+            &tool,
+        )
+        .unwrap();
+        let (zs, at_bottom) = cut_zs(&p);
+        // Never back up while cutting, down to the bottom.
+        assert!(zs.windows(2).all(|w| w[1] <= w[0] + 1e-9), "{zs:?}");
+        assert!((zs.last().unwrap() + 6.0).abs() < 1e-9);
+        // Each turn goes down no more than the angle lets: the loop round
+        // the square with the tool outside is 80 + 6π long.
+        let length = 80.0 + 6.0 * std::f64::consts::PI;
+        let turns = (6.0 / (length * 2.0_f64.to_radians().tan())).ceil();
+        let first_turn = zs.iter().position(|z| *z <= -6.0 / turns + 1e-9).unwrap();
+        assert!(first_turn > 0);
+        // Once round at the bottom: the four sides and the four corners'
+        // arcs (measured here by their chords, 3√2 each).
+        let chords = 80.0 + 4.0 * 3.0 * std::f64::consts::SQRT_2;
+        assert!((at_bottom - chords).abs() < 1e-6, "{at_bottom} vs {chords}");
+        // The only plunge is down to the top, before the cut.
+        let plunges = p
+            .moves
+            .iter()
+            .filter(|m| matches!(m, Move::Line { feed, .. } if *feed == 300.0))
+            .count();
+        assert_eq!(plunges, 1);
+    }
+
+    #[test]
+    fn the_maximum_stepdown_limits_each_turn() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let ramp = ContourRamp {
+            angle: 45.0,
+            max_stepdown: Some(1.0),
+        };
+        let (turns, drop) = ramp.turns(100.0, 6.0, 3.0);
+        assert_eq!((turns, drop), (6, 1.0));
+        // Without it, the step down.
+        let ramp = ContourRamp {
+            angle: 45.0,
+            max_stepdown: None,
+        };
+        assert_eq!(ramp.turns(100.0, 6.0, 3.0), (2, 3.0));
+        assert!(contour(&op(ramp), &tool).is_ok());
+    }
+
+    #[test]
+    fn tabs_open_outlines_and_bad_values_are_refused() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let good = ContourRamp {
+            angle: 2.0,
+            max_stepdown: None,
+        };
+        let mut tabs = op(good);
+        tabs.tabs = Some(Tabs {
+            layout: TabLayout::Count { count: 2 },
+            width: 3.0,
+            height: 2.0,
+        });
+        let e = contour(&tabs, &tool).unwrap_err();
+        assert!(
+            e.message
+                .starts_with("Holding tabs need passes at set depths")
+        );
+        let mut open = op(good);
+        open.contours = vec![Contour::open(vec![
+            Vertex::line(0.0, 0.0),
+            Vertex::line(20.0, 0.0),
+        ])];
+        let e = contour(&open, &tool).unwrap_err();
+        assert!(
+            e.message
+                .starts_with("A ramp down the contour runs round closed outlines")
+        );
+        for (angle, max) in [(0.0, None), (90.0, None), (2.0, Some(0.0))] {
+            let bad = op(ContourRamp {
+                angle,
+                max_stepdown: max,
+            });
+            assert!(contour(&bad, &tool).is_err(), "{angle} {max:?}");
+        }
     }
 }

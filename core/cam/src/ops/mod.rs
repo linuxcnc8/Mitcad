@@ -26,7 +26,7 @@ pub(crate) mod path;
 pub mod rest;
 
 pub use adaptive::{Adaptive, adaptive_face, adaptive_pocket, engagement};
-pub use contour::{Lead, TabLayout, Tabs};
+pub use contour::{ContourRamp, Lead, TabLayout, Tabs};
 pub use entry::{Entry, EntryUsed};
 pub use rest::{RestOp, RestStockOp, rest, rest_from_stock, rest_pieces};
 

@@ -3094,7 +3094,11 @@ file, and every program starts with the same notice as comments.
    of edges (a curved end, one side of a part): **Outside** puts the tool
    on the side away from the part, **Inside** on the part's side, and
    **Tangential Extension** runs it on past both ends so that it starts
-   and ends clear of the part.
+   and ends clear of the part. **Ramp down the contour** cuts a closed
+   outline in one long ramp instead of passes at set depths: the tool goes
+   round and round it going down steadily at the **Ramping Angle** (at
+   most the **Maximum Ramp Stepdown** a turn), then once round at the
+   bottom to leave the floor flat.
 
    Rest Machining cleans up after a roughing with a smaller tool. Its
    **Rest From** says what left the material: **Previous Operations**

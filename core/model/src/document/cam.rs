@@ -1162,6 +1162,13 @@ impl<K: Kernel> Document<K> {
         if let Some(extension) = &op.tangential_extension {
             out.insert("extension".to_owned(), json!(length(extension)?));
         }
+        if let Some(ramp) = &op.contour_ramp {
+            let max_stepdown = ramp.max_stepdown.as_ref().map(length).transpose()?;
+            out.insert(
+                "ramp".to_owned(),
+                json!({"angle": angle(&ramp.angle)?, "max_stepdown": max_stepdown}),
+            );
+        }
         Ok(out)
     }
 
@@ -2504,6 +2511,7 @@ impl<K: Kernel> Document<K> {
             tabs: None,
             lead: None,
             tangential_extension: None,
+            contour_ramp: None,
             suppressed: false,
             generated: None,
             turning: None,

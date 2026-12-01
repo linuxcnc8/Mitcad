@@ -1459,6 +1459,17 @@ pub struct Lead {
     pub radius: CamValue,
 }
 
+/// A Contour's ramp down the contour (Fusion's ramp): round each closed
+/// outline going down steadily at `angle` from the top to the bottom, at
+/// most `max_stepdown` a turn (the step down when left out), then once
+/// round at the bottom; in place of the passes at set depths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContourRamp {
+    pub angle: CamValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_stepdown: Option<CamValue>,
+}
+
 /// What an operation does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1851,6 +1862,8 @@ pub struct CamOperation {
     /// (Fusion's tangential extension), straight along it; none: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tangential_extension: Option<CamValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contour_ramp: Option<ContourRamp>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -1974,6 +1987,12 @@ impl CamOperation {
         if let Some(extension) = &self.tangential_extension {
             out.push((extension, Length));
         }
+        if let Some(ramp) = &self.contour_ramp {
+            out.push((&ramp.angle, Angle));
+            if let Some(stepdown) = &ramp.max_stepdown {
+                out.push((stepdown, Length));
+            }
+        }
         // The 3-axis operations' angles.
         match &self.kind {
             OperationKind::RasterFinish { angle, slope } => {
@@ -2081,6 +2100,12 @@ impl CamOperation {
         }
         if let Some(extension) = &mut self.tangential_extension {
             out.push((extension, Length));
+        }
+        if let Some(ramp) = &mut self.contour_ramp {
+            out.push((&mut ramp.angle, Angle));
+            if let Some(stepdown) = &mut ramp.max_stepdown {
+                out.push((stepdown, Length));
+            }
         }
         match &mut self.kind {
             OperationKind::RasterFinish { angle, slope } => {
@@ -2587,6 +2612,9 @@ pub fn check_operation(op: &CamOperation) -> Result<(), String> {
     if op.tangential_extension.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
         return Err("Only a Contour runs on past the ends of an open outline.".to_owned());
     }
+    if op.contour_ramp.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
+        return Err("Only a Contour ramps down its outlines.".to_owned());
+    }
     // A turning operation reads the setup's bodies; grooving and
     // threading may read the face they cut (mitcad#1869).
     if op.kind.is_turning() {
@@ -2844,6 +2872,8 @@ pub struct CamOperationInput {
     pub lead: Option<Option<Lead>>,
     #[serde(default, deserialize_with = "double")]
     pub tangential_extension: Option<Option<CamValue>>,
+    #[serde(default, deserialize_with = "double")]
+    pub contour_ramp: Option<Option<ContourRamp>>,
     #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
@@ -2914,6 +2944,9 @@ impl CamOperationInput {
         }
         if let Some(extension) = self.tangential_extension {
             op.tangential_extension = extension;
+        }
+        if let Some(ramp) = self.contour_ramp {
+            op.contour_ramp = ramp;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;

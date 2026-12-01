@@ -1237,6 +1237,19 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   } else if (edit) {
     op.insert(QStringLiteral("lead"), QJsonValue(QJsonValue::Null));
   }
+  // A ramp down the contour (Fusion's ramp) in place of the passes at
+  // set depths: its angle and the most it goes down a turn.
+  if (contour && state.checked(QStringLiteral("contour_ramp"))) {
+    QJsonObject ramp{{QStringLiteral("angle"), value("contour_ramp_angle", ValueKind::Angle, MainWindow::tr("Ramping Angle"))}};
+    const QJsonValue stepdown =
+        value("contour_ramp_stepdown", ValueKind::Length, MainWindow::tr("Maximum Ramp Stepdown"));
+    if (!stepdown.isNull()) {
+      ramp.insert(QStringLiteral("max_stepdown"), stepdown);
+    }
+    op.insert(QStringLiteral("contour_ramp"), ramp);
+  } else if (edit) {
+    op.insert(QStringLiteral("contour_ramp"), QJsonValue(QJsonValue::Null));
+  }
   // The run on past the ends of an open outline cut beside it (Fusion's
   // tangential extension); empty: none.
   if (contour) {
@@ -2810,8 +2823,12 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       recheckBiggerTool(state);
     }
   };
-  const auto entryIs = [](const char* kind) {
-    return [kind](const CommandState& state) { return state.choice(QStringLiteral("entry")) == QLatin1String(kind); };
+  // The ramp down the contour takes the entry's place: no entry with it.
+  const auto entryShown = [](const CommandState& state) { return !state.checked(QStringLiteral("contour_ramp")); };
+  const auto entryIs = [entryShown](const char* kind) {
+    return [kind, entryShown](const CommandState& state) {
+      return entryShown(state) && state.choice(QStringLiteral("entry")) == QLatin1String(kind);
+    };
   };
   // The empty fields show what the toolpath takes for them, with where it
   // comes from as their tooltip (cam_operation_auto, mitcad#2813); plain
@@ -3156,7 +3173,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                    {QStringLiteral("helix"), QStringLiteral("Helix")}},
                                   QStringLiteral("plunge"))
                           .withHeading(tr("Entry"))
-                          .withTooltip(tr("How the tool goes down into the material")));
+                          .withTooltip(tr("How the tool goes down into the material"))
+                          .withVisible(entryShown));
     def.inputs.append(valueInput(QStringLiteral("ramp_angle"), tr("Ramp Angle"), ValueKind::Angle, QStringLiteral("3 deg"))
                           .withVisible(entryIs("ramp")));
     def.inputs.append(valueInput(QStringLiteral("helix_radius"), tr("Helix Radius"), ValueKind::Length, QString())
@@ -3171,6 +3189,15 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     const auto checked = [](const char* id) {
       return [id](const CommandState& state) { return state.checked(QLatin1String(id)); };
     };
+    def.inputs.append(checkInput(QStringLiteral("contour_ramp"), tr("Ramp down the contour"))
+                          .withTooltip(tr("Round each closed outline going down steadily from the top to the bottom, "
+                                          "then once round at the bottom, in place of passes at set depths")));
+    def.inputs.append(valueInput(QStringLiteral("contour_ramp_angle"), tr("Ramping Angle"), ValueKind::Angle, QStringLiteral("2 deg"))
+                          .withVisible(checked("contour_ramp")));
+    def.inputs.append(valueInput(QStringLiteral("contour_ramp_stepdown"), tr("Maximum Ramp Stepdown"), ValueKind::Length, QString())
+                          .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("Step Down"); })
+                          .withTooltip(tr("The most it goes down in one turn round the outline"))
+                          .withVisible(checked("contour_ramp")));
     def.inputs.append(checkInput(QStringLiteral("lead"), tr("Lead in and out"))
                           .withTooltip(tr("Arcs into and out of the wall")));
     def.inputs.append(valueInput(QStringLiteral("lead_radius"), tr("Lead Radius"), ValueKind::Length, QStringLiteral("2 mm"))
@@ -3323,6 +3350,14 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     }
     loadCamValue(state, QStringLiteral("tangential_extension"), op.value(QStringLiteral("tangential_extension")),
                  ValueKind::Length, context);
+    const QJsonObject ramp = op.value(QStringLiteral("contour_ramp")).toObject();
+    state.setChecked(QStringLiteral("contour_ramp"), !ramp.isEmpty());
+    if (!ramp.isEmpty()) {
+      loadCamValue(state, QStringLiteral("contour_ramp_angle"), ramp.value(QStringLiteral("angle")), ValueKind::Angle,
+                   context);
+      loadCamValue(state, QStringLiteral("contour_ramp_stepdown"), ramp.value(QStringLiteral("max_stepdown")),
+                   ValueKind::Length, context);
+    }
   };
   def.build = [type](const CommandState& state, const CommandContext&) -> Built {
     if (setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).isEmpty()) {
