@@ -68,6 +68,7 @@
 #include "../commands/CommandSupport.hpp"
 #include "../framework/Command.hpp"
 #include "../framework/CommandRegistry.hpp"
+#include "../framework/CommandSession.hpp"
 #include "../framework/DialogFolders.hpp"
 #include "../framework/Dialogs.hpp"
 #include "../framework/FitToScreen.hpp"
@@ -2010,6 +2011,44 @@ QString saveAsMyPost(QWidget* parent, const CamMachinesDialog::Host& host, const
     }
   }
   return controller;
+}
+
+// ---------------------------------------------------------------------------
+// Select Chain
+
+bool MainWindow::camChainOffered(const SelectionItem& item) const {
+  return m_session && item.kind == SelectKind::Edge &&
+         m_session->def().id.startsWith(QStringLiteral("make.cam_")) && m_session->activeAccepts(item);
+}
+
+void MainWindow::selectCamEdgeChain(const SelectionItem& item) {
+  if (!camChainOffered(item)) {
+    return;
+  }
+  QJsonObject request{{QStringLiteral("query"), QStringLiteral("cam_edge_chain")},
+                      {QStringLiteral("setup"), m_session->state().choice(QStringLiteral("setup")).toInt()},
+                      {QStringLiteral("body"), item.owner},
+                      {QStringLiteral("edge"), item.name}};
+  if (!item.occurrence.isEmpty()) {
+    request.insert(QStringLiteral("occurrence"), item.occurrence);
+  }
+  QJsonObject answer;
+  try {
+    answer = queryObject(request);
+  } catch (const std::exception& e) {
+    qDebug().noquote() << QStringLiteral("Select Chain: %1").arg(QString::fromUtf8(e.what()));
+    showHint(QString::fromUtf8(e.what()));
+    return;
+  }
+  Selection chain;
+  for (const QJsonValue& edge : answer.value(QStringLiteral("edges")).toArray()) {
+    chain.append(SelectionItem{SelectKind::Edge, item.owner, edge.toString(), QString(), item.occurrence});
+  }
+  qDebug().noquote() << QStringLiteral("Select Chain: %1 edges round %2")
+                            .arg(chain.size())
+                            .arg(answer.value(QStringLiteral("face")).toString());
+  // As a window adds: the edges not picked yet, none taken out.
+  m_session->picked(chain, Qt::NoModifier, true);
 }
 
 // ---------------------------------------------------------------------------

@@ -1027,6 +1027,8 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_tools_export", Model),
     // Purchased items of a design (mitcad#2913).
     ("purchased_items", Model),
+    // The chain of an edge for a contour's picks (Select Chain).
+    ("cam_edge_chain", Model),
 ];
 
 fn class_in(table: &[(&str, ApiClass)], name: &str) -> Option<ApiClass> {

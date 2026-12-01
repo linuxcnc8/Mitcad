@@ -31465,7 +31465,11 @@ every program starts with the same notice as comments.
   the warning note `text_left_out` under Outlines says so, logged
   `Contour: <item> left out: a sketch text`; a stored operation whose
   curves name a text loads it as a text, and the panel refuses it with
-  the same words); Areas of Pocket,
+  the same words; **Select Chain** in the view's context menu on an edge
+  the active input takes, offered first while a CAM operation's panel is
+  open, adds the edges of the `cam_edge_chain` query as a window adds,
+  logged `Select Chain: 4 edges round F1:top`, its refusal in the status
+  bar); Areas of Pocket,
   Adaptive Clearing and Rest Machining, planar faces and profiles; Holes
   of Drill, vertices, sketch and construction points, cylindrical faces,
   circular edges, each a `point` input), Side (Contour), Tool (the

@@ -57,6 +57,8 @@ use mitcad_cam::ops::{RasterOp, Roughing3dOp, Surface, WaterlineOp};
 use mitcad_vec3::{cross, norm, scale, sub};
 
 mod depths;
+// The chain of an edge for a contour's picks.
+mod chain;
 use depths::{BottomSource, ResolvedBottom};
 // The values of an operation's empty fields for its panel (mitcad#2813).
 mod auto_values;

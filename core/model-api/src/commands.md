@@ -31752,6 +31752,23 @@ the geometry kernel, the deepest posted Z of each operation, the query's
 answers and an explicit Drill Bottom through the plate) and
 `tools/ui-cam-auto-bottom-test.sh` (the Contour panel's Bottom, Generate's
 message and a saved operation's opt-in).
+
+## CAM: the chain of an edge (Select Chain)
+
+The `cam_edge_chain` query gives the whole outline one picked edge stands
+for, as Fusion's closed chain: the face beside the edge that is level with
+the setup's work plane (its plane across the work Z), and the edges of
+that face's boundary loop that holds the edge, in their order round the
+loop from it. The application's **Select Chain** (a right click on an
+edge while a contour's selection input takes edges) adds them.
+
+| Query | Fields | Result |
+|---|---|---|
+| `cam_edge_chain` | `setup` (id or name), `body`, `edge` (its name), `occurrence` (as an input's) | `{face, edges}`. Refused: an unknown setup, a body not at the marker, an edge beside no face level with the work plane ("The edge borders no face level with the work plane: pick its edges one by one.") |
+
+Code: `core/model/src/document/cam/chain.rs` (`cam_edge_chain_json`),
+`core/model-api/src/cam.rs` (`EdgeChainQuery`). Tests:
+`core.model.cam` (`edge_chain_tests.rs`).
 ## CAM: LinuxCNC on a lathe with a remapped T word (mitcad#2804)
 
 GitHub mitcad/Mitcad#869: a LinuxCNC lathe whose T word is remapped to

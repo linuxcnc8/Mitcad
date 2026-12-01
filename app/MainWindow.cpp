@@ -8070,6 +8070,12 @@ void MainWindow::showContextMenu(const QPoint& globalPosition, const SelectionIt
       addCall(QStringLiteral("form"), tr("Bridge"), [this] { applyFormEdit(QStringLiteral("bridge")); });
       menu.addSeparator();
     }
+    // Select Chain (Fusion's closed chain): an edge right-clicked while a
+    // CAM operation's selection input takes edges brings its whole loop.
+    if (camChainOffered(item)) {
+      addCall(QStringLiteral("tangent"), tr("Select Chain"), [this, item] { selectCamEdgeChain(item); });
+      menu.addSeparator();
+    }
     addCall(QStringLiteral("ok"), tr("OK"), [this] { confirm(); });
     addCall(QStringLiteral("cancel"), tr("Cancel"), [this] { cancel(); });
   } else if (m_mode == Mode::PickPlane) {

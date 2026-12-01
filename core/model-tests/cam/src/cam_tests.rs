@@ -30,6 +30,9 @@ mod auto_bottom_tests;
 // Machines and Tools…' libraries and tool tables (mitcad#2839).
 #[path = "tool_library_2839_tests.rs"]
 mod tool_library_2839_tests;
+// Select Chain: the loop of edges round the level face beside an edge.
+#[path = "edge_chain_tests.rs"]
+mod edge_chain_tests;
 
 /// The region of a sketch's first rectangle.
 const R: &str = "r{c1[c4,c2],c2[c1,c3],c3[c2,c4],c4[c3,c1]}";
