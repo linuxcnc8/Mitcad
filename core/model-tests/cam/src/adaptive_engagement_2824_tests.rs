@@ -327,3 +327,85 @@ fn a_saved_stepover_is_not_used_by_adaptive_clearing_or_rest_machining() {
     generate(&mut reopened);
     assert_eq!(moves(&reopened, "Adaptive 1 mm"), before);
 }
+
+/// Fusion's Optimal Load: the width of a straight cut with the arc, so
+/// 1.5 mm with the 6 mm tool is `acos(1 - 2 * 1.5 / 6)`, 60 degrees: the
+/// toolpath of that maximum engagement. It is kept as given and through
+/// a save; out of its range (not more than 0, not less than the tool's
+/// diameter) or with a maximum engagement too it is refused in words.
+#[test]
+fn optimal_load_is_the_width_of_cut_the_engagement_is_kept_to() {
+    const LOAD: &str = "The Optimal Load must be more than 0 and less than the tool's diameter.";
+    const BOTH: &str = "Set the Optimal Load or the Maximum Engagement, not both.";
+    let mut doc = pocketed();
+    let degrees = (1.0f64 - 2.0 * 1.5 / 6.0).acos().to_degrees();
+    let load = add(
+        &mut doc,
+        operation(
+            "Load",
+            json!({"type": "adaptive", "optimal_load": "1.5 mm"}),
+            1,
+            json!({}),
+        ),
+    );
+    add(
+        &mut doc,
+        operation(
+            "Angle",
+            json!({"type": "adaptive", "max_engagement": degrees}),
+            1,
+            json!({}),
+        ),
+    );
+    add(
+        &mut doc,
+        operation("Default", json!({"type": "adaptive"}), 1, json!({})),
+    );
+    assert_eq!(
+        by_name(&operations(&doc), "Load")["kind"],
+        json!({"type": "adaptive", "optimal_load": "1.5 mm"})
+    );
+    generate(&mut doc);
+    assert_eq!(moves(&doc, "Load"), moves(&doc, "Angle"));
+    assert_ne!(moves(&doc, "Load"), moves(&doc, "Default"));
+
+    let saved = doc.to_json();
+    for (load_value, message) in [
+        (json!(0), LOAD),
+        (json!(-1), LOAD),
+        (json!(6), LOAD),
+        (json!("7 mm"), LOAD),
+    ] {
+        let kind = json!({"type": "adaptive", "optimal_load": load_value});
+        let refusal = refused(
+            &mut doc,
+            json!({"cmd": "cam_operation_add", "setup": 1,
+                   "operation": operation("Refused", kind.clone(), 1, json!({}))}),
+        );
+        assert_eq!(refusal, message, "{load_value}");
+        let refusal = refused(
+            &mut doc,
+            json!({"cmd": "cam_operation_edit", "operation": load, "changes": {"kind": kind}}),
+        );
+        assert_eq!(refusal, message, "{load_value}");
+    }
+    // Against the operation's own tool: 2 mm is the 2 mm tool's diameter.
+    let refusal = refused(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": load,
+               "changes": {"tool": 2, "kind": {"type": "adaptive", "optimal_load": "2 mm"}}}),
+    );
+    assert_eq!(refusal, LOAD);
+    let refusal = refused(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": load,
+               "changes": {"kind": {"type": "adaptive", "optimal_load": 1, "max_engagement": 30}}}),
+    );
+    assert_eq!(refusal, BOTH);
+    assert_eq!(doc.to_json(), saved);
+
+    let mut reopened = Document::from_json(&saved, MockKernel::default()).unwrap();
+    reopened.recompute();
+    assert_eq!(reopened.to_json(), saved);
+    assert_eq!(moves(&reopened, "Load"), moves(&doc, "Angle"));
+}

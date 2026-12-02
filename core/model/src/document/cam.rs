@@ -501,6 +501,10 @@ const NO_KIND: &str = "An operation needs its kind: Facing, Contour, Pocket, Ada
 const MAX_ENGAGEMENT: &str =
     "The maximum engagement must be more than 0 and less than 180 degrees.";
 
+/// Adaptive clearing's Optimal Load (Fusion's name) out of its range.
+const OPTIMAL_LOAD: &str =
+    "The Optimal Load must be more than 0 and less than the tool's diameter.";
+
 /// How far the meshes the 3-axis operations machine may be from the
 /// bodies' surfaces (mm): the toolpaths follow the meshes.
 pub const CAM_SURFACE_DEVIATION: f64 = 0.005;
@@ -1794,13 +1798,25 @@ impl<K: Kernel> Document<K> {
                         // `adaptive` option (phase 2, part b): its maximum
                         // engagement, the engine's 45 degrees when left out
                         // (mitcad#2824).
-                        OperationKind::Adaptive { max_engagement } => {
+                        OperationKind::Adaptive {
+                            max_engagement,
+                            optimal_load,
+                        } => {
                             let mut value = value;
                             let mut adaptive = json!({});
                             if let Some(degrees) =
                                 self.cam_value(max_engagement, ValueKind::Angle)?
                             {
                                 adaptive["max_engagement"] = json!(degrees);
+                            }
+                            // Fusion's Optimal Load: the width of a straight
+                            // cut, so the arc `acos(1 - 2 load / D)`.
+                            if let Some(load) = self.cam_value(optimal_load, ValueKind::Length)? {
+                                let cos = 1.0 - 2.0 * load / tool.diameter;
+                                if !(load > 0.0 && cos > -1.0 && cos < 1.0) {
+                                    return Err(OPTIMAL_LOAD.to_owned());
+                                }
+                                adaptive["max_engagement"] = json!(cos.acos().to_degrees());
                             }
                             value["adaptive"] = adaptive;
                             run::<PocketOp>(value, &extra, |o| {
@@ -2515,17 +2531,39 @@ impl<K: Kernel> Document<K> {
         for (value, kind) in op.values() {
             value.evaluate(self.parameters(), kind).map_err(invalid)?;
         }
-        // Adaptive clearing's maximum engagement (mitcad#2824), as its
-        // generation takes it.
+        // Adaptive clearing's maximum engagement (mitcad#2824) or its
+        // Optimal Load (Fusion's name), as its generation takes them.
         if let OperationKind::Adaptive {
-            max_engagement: Some(engagement),
+            max_engagement,
+            optimal_load,
         } = &op.kind
         {
-            let degrees = engagement
-                .evaluate(self.parameters(), ValueKind::Angle)
-                .map_err(invalid)?;
-            if !(degrees.is_finite() && degrees > 0.0 && degrees < 180.0) {
-                return Err(invalid(MAX_ENGAGEMENT));
+            if max_engagement.is_some() && optimal_load.is_some() {
+                return Err(invalid(
+                    "Set the Optimal Load or the Maximum Engagement, not both.",
+                ));
+            }
+            if let Some(engagement) = max_engagement {
+                let degrees = engagement
+                    .evaluate(self.parameters(), ValueKind::Angle)
+                    .map_err(invalid)?;
+                if !(degrees.is_finite() && degrees > 0.0 && degrees < 180.0) {
+                    return Err(invalid(MAX_ENGAGEMENT));
+                }
+            }
+            if let Some(load) = optimal_load {
+                let mm = load
+                    .evaluate(self.parameters(), ValueKind::Length)
+                    .map_err(invalid)?;
+                let diameter = setup
+                    .machine
+                    .as_deref()
+                    .and_then(|m| cam.machine(m))
+                    .and_then(|m| m.tools.get(op.tool))
+                    .map(|t| t.diameter);
+                if !(mm.is_finite() && mm > 0.0 && diameter.is_none_or(|d| mm < d)) {
+                    return Err(invalid(OPTIMAL_LOAD));
+                }
             }
         }
         if let Some(Entry::Helix { .. } | Entry::Ramp { .. }) = &op.entry

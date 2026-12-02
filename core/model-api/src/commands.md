@@ -20354,7 +20354,7 @@ step that recomputes nothing (none when nothing changes).
 - **Operations:** `kind` `{"type": "facing"}`, `{"type": "contour",
   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
   "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
-  "max_engagement"}` (mitcad#2824), `{"type":
+  "max_engagement" | "optimal_load"}` (mitcad#2824), `{"type":
   "rest", "from_tool", "source"}` (`source` below); `tool` the number in the setup's machine's
   library (generating refuses a cutter the kind does not take: a flat
   or bull nose end mill, Drill any; a contour with `side` `on` also an
@@ -32745,6 +32745,18 @@ while nothing set the engagement.
   (an expression whose parameter later takes it out of the range fails
   its generation with the same words). A design file is read without
   this check, so a value out of range never keeps its CAM from opening.
+- **`{"type": "adaptive", "optimal_load"}`:** Fusion's Optimal Load, the
+  engagement set as a width of cut (mm, a value or an expression, as
+  the other CAM lengths): the width of a straight cut with that arc, so
+  `cam_generate` passes the engine `acos(1 - 2 optimal_load / D)`
+  degrees for the operation's tool of diameter `D` (1.2 mm, 10 % of a
+  12 mm tool, is about 37 degrees). Left out it is not written.
+  `cam_operation_add` and `cam_operation_edit` refuse one not more than
+  0 or not less than the tool's diameter with "The Optimal Load must be
+  more than 0 and less than the tool's diameter." (generation too, when
+  the tool or a parameter later takes it out of range), and one given
+  with `max_engagement` with "Set the Optimal Load or the Maximum
+  Engagement, not both."
 - **No stepover for adaptive clearing and rest machining:** their
   generation no longer passes the operation's `stepover` to the engine
   (neither engine uses one). A `stepover` an older design saved with

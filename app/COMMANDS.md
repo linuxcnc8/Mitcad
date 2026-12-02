@@ -31496,6 +31496,11 @@ every program starts with the same notice as comments.
   (Adaptive Clearing, the kind's `max_engagement` in degrees; empty
   shows `Auto (45°)`, the default, as a model-read Auto value; a value
   not more than 0° or not less than 180° is refused at the field),
+  Optimal Load (Adaptive Clearing, Fusion's name: the kind's
+  `optimal_load`, the engagement set as a width of cut in mm, its
+  tooltip giving 10 % of the diameter as 37°, 15 % as 46°, 20 % as 53°;
+  empty shows `Auto (from Maximum Engagement)`; set it or Maximum
+  Engagement, the model refuses both),
   Stock to Leave (labelled Radial (wall) Stock to Leave on the Contour,
   Pocket, Adaptive and Rest, as Fusion names it), Axial (floor) Stock to
   Leave (those four: the floor left this much high; empty shows Auto,

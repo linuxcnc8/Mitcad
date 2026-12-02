@@ -1201,6 +1201,14 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       adaptive.insert(QStringLiteral("max_engagement"), engagement);
       op.insert(QStringLiteral("kind"), adaptive);
     }
+    // Fusion's Optimal Load: the width of cut the engagement is kept to
+    // (the model checks it against the tool and Maximum Engagement).
+    const QJsonValue load = value("optimal_load", ValueKind::Length, MainWindow::tr("Optimal Load"));
+    if (!load.isNull()) {
+      QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+      adaptive.insert(QStringLiteral("optimal_load"), load);
+      op.insert(QStringLiteral("kind"), adaptive);
+    }
   }
   // Fusion's names: Radial (wall) and Axial (floor) Stock to Leave on the
   // 2D operations; the 3-axis ones keep one Stock to Leave all round.
@@ -3345,6 +3353,16 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withTooltip(tr("The distance between rows or loops; empty: a share of the diameter")));
   }
   if (type == QStringLiteral("adaptive")) {
+    // Fusion's Optimal Load, the width of cut, or the angle itself: one or
+    // the other (the model refuses both).
+    def.inputs.append(
+        valueInput(QStringLiteral("optimal_load"), tr("Optimal Load"), ValueKind::Length, QString())
+            .withAutoFromModel([](const CommandState&, const CommandContext&) {
+              return MainWindow::tr("from Maximum Engagement");
+            })
+            .withTooltip(tr("The width of a straight cut the tool's load is kept to; Adaptive varies the real "
+                            "stepover round it. 10 % of the diameter is 37°, 15 % is 46°, 20 % is 53°. Set this or "
+                            "Maximum Engagement, not both")));
     // Empty: "Auto (45°)", the model's default, shown in this application
     // panel as the model-read Auto values are.
     def.inputs.append(valueInput(QStringLiteral("max_engagement"), tr("Maximum Engagement"), ValueKind::Angle, QString())
@@ -3560,6 +3578,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     loadCamValue(state, QStringLiteral("slope"), kind.value(QStringLiteral("slope")), ValueKind::Angle, context);
     // Adaptive Clearing's maximum engagement (mitcad#2824).
     loadCamValue(state, QStringLiteral("max_engagement"), kind.value(QStringLiteral("max_engagement")), ValueKind::Angle,
+                 context);
+    loadCamValue(state, QStringLiteral("optimal_load"), kind.value(QStringLiteral("optimal_load")), ValueKind::Length,
                  context);
     if (kind.contains(QStringLiteral("side"))) {
       state.setChoice(QStringLiteral("side"), str(kind, "side"));

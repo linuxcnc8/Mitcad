@@ -1520,11 +1520,17 @@ pub enum OperationKind {
     },
     /// Constant-engagement clearing of a region: the tool's arc in the
     /// material at most `max_engagement` (degrees, more than 0 and less
-    /// than 180; 45 when left out, mitcad#2824). It has no stepover: a
-    /// `stepover` an older design saved with it is kept and not used.
+    /// than 180; 45 when left out, mitcad#2824), or set as Fusion's
+    /// Optimal Load, `optimal_load` (mm): the width of a straight cut
+    /// with that arc, `D/2 (1 - cos angle)` for a tool of diameter `D`
+    /// (more than 0 and less than `D`; not with `max_engagement`). It has
+    /// no stepover: a `stepover` an older design saved with it is kept
+    /// and not used.
     Adaptive {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_engagement: Option<CamValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optimal_load: Option<CamValue>,
     },
     /// What earlier cutting left in a region: by `source`, what the bigger
     /// tool `from_tool` (its number) could not reach (the default, what
@@ -2100,10 +2106,15 @@ impl CamOperation {
                 out.extend([angle, slope].into_iter().flatten().map(|v| (v, Angle)));
             }
             OperationKind::WaterlineFinish { slope: Some(slope) } => out.push((slope, Angle)),
-            // Adaptive clearing's maximum engagement (mitcad#2824).
+            // Adaptive clearing's maximum engagement (mitcad#2824) or
+            // Optimal Load.
             OperationKind::Adaptive {
-                max_engagement: Some(engagement),
-            } => out.push((engagement, Angle)),
+                max_engagement,
+                optimal_load,
+            } => {
+                out.extend(max_engagement.iter().map(|v| (v, Angle)));
+                out.extend(optimal_load.iter().map(|v| (v, Length)));
+            }
             _ => {}
         }
         // Turning (mitcad#1869).
@@ -2229,10 +2240,15 @@ impl CamOperation {
                 out.extend([angle, slope].into_iter().flatten().map(|v| (v, Angle)));
             }
             OperationKind::WaterlineFinish { slope: Some(slope) } => out.push((slope, Angle)),
-            // Adaptive clearing's maximum engagement (mitcad#2824).
+            // Adaptive clearing's maximum engagement (mitcad#2824) or
+            // Optimal Load.
             OperationKind::Adaptive {
-                max_engagement: Some(engagement),
-            } => out.push((engagement, Angle)),
+                max_engagement,
+                optimal_load,
+            } => {
+                out.extend(max_engagement.iter_mut().map(|v| (v, Angle)));
+                out.extend(optimal_load.iter_mut().map(|v| (v, Length)));
+            }
             // Turning (mitcad#1869).
             OperationKind::TurnGroove { z_from, z_to, .. } => {
                 out.extend([z_from, z_to].into_iter().flatten().map(|v| (v, Length)));
