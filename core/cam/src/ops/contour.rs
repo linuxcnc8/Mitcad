@@ -111,7 +111,7 @@ impl ContourRamp {
         let most = (length * self.angle.to_radians().tan())
             .min(self.max_stepdown.unwrap_or(step_down))
             .max(1e-6);
-        let n = ((depth / most) - 1e-9).ceil().max(1.0) as usize;
+        let n = ((depth - super::LEVEL_SLACK) / most).ceil().max(1.0) as usize;
         (n, depth / n as f64)
     }
 }

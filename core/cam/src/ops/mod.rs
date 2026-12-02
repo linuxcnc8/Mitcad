@@ -55,6 +55,10 @@ pub struct Depths {
     pub step_down: f64,
 }
 
+/// How far (mm) a depth may run over a whole number of steps and still be
+/// cut in that many passes.
+pub(crate) const LEVEL_SLACK: f64 = 1e-6;
+
 impl Depths {
     /// The Z of each pass, top to bottom, the passes equal in depth.
     pub fn levels(&self) -> Result<Vec<f64>, CamError> {
@@ -68,7 +72,10 @@ impl Depths {
         if !(self.step_down.is_finite() && self.step_down > 0.0) {
             return Err(CamError::new("The step down must be more than zero."));
         }
-        let n = ((total / self.step_down) - 1e-9).ceil().max(1.0) as usize;
+        // A depth a hair over a whole number of steps (a stock top a
+        // bounding box's tolerance above the part, 0.0000001 mm) is that
+        // many passes, not one more: the slack is a length, not a fraction.
+        let n = ((total - LEVEL_SLACK) / self.step_down).ceil().max(1.0) as usize;
         Ok((1..=n)
             .map(|i| {
                 if i == n {
@@ -162,6 +169,30 @@ pub(crate) fn check_cutter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_depth_a_hair_over_the_step_is_one_pass() {
+        // A stock top from a bounding box, 0.0000001 mm above the part.
+        let d = Depths {
+            top: 1e-7,
+            bottom: -20.0,
+            step_down: 20.0,
+        };
+        assert_eq!(d.levels().unwrap(), vec![-20.0]);
+        let d = Depths {
+            top: 1e-7,
+            bottom: -20.0,
+            step_down: 10.0,
+        };
+        assert_eq!(d.levels().unwrap().len(), 2);
+        // A real extra 0.01 mm still takes another pass.
+        let d = Depths {
+            top: 0.01,
+            bottom: -20.0,
+            step_down: 20.0,
+        };
+        assert_eq!(d.levels().unwrap().len(), 2);
+    }
 
     #[test]
     fn levels_split_the_depth_evenly() {
