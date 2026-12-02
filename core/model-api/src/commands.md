@@ -20354,7 +20354,7 @@ step that recomputes nothing (none when nothing changes).
 - **Operations:** `kind` `{"type": "facing"}`, `{"type": "contour",
   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
   "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
-  "max_engagement" | "optimal_load"}` (mitcad#2824), `{"type":
+  "max_engagement" | "optimal_load", "transition_type"}` (mitcad#2824), `{"type":
   "rest", "from_tool", "source"}` (`source` below); `tool` the number in the setup's machine's
   library (generating refuses a cutter the kind does not take: a flat
   or bull nose end mill, Drill any; a contour with `side` `on` also an
@@ -32757,6 +32757,16 @@ while nothing set the engagement.
   the tool or a parameter later takes it out of range), and one given
   with `max_engagement` with "Set the Optimal Load or the Maximum
   Engagement, not both."
+- **`{"type": "adaptive", "transition_type"}`:** Fusion's Transition
+  Type, how the tool goes from one cut to the next where it stays down:
+  `"straight_line"` (what leaving it out cuts, so older designs read,
+  write and generate as before) or `"smooth"`, an arc on from the end of
+  the cut, a straight line and an arc into the next cut, each tangent to
+  its cut, of the tool's radius or down to a sixteenth of it where that
+  keeps the tool's center clear of the walls and the engagement within
+  its limit (else the straight line). Passed to the engine as
+  `adaptive.transition_type`; another value is refused as the kind
+  cannot be read.
 - **No stepover for adaptive clearing and rest machining:** their
   generation no longer passes the operation's `stepover` to the engine
   (neither engine uses one). A `stepover` an older design saved with

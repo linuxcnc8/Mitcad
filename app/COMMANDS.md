@@ -31501,6 +31501,10 @@ every program starts with the same notice as comments.
   tooltip giving 10 % of the diameter as 37°, 15 % as 46°, 20 % as 53°;
   empty shows `Auto (from Maximum Engagement)`; set it or Maximum
   Engagement, the model refuses both),
+  Transition Type (Adaptive Clearing, Fusion's name: Smooth or Straight
+  line, the kind's `transition_type`; a new operation starts Smooth, one
+  from an older design without it shows Straight line, and only Smooth
+  is written),
   Stock to Leave (labelled Radial (wall) Stock to Leave on the Contour,
   Pocket, Adaptive and Rest, as Fusion names it), Axial (floor) Stock to
   Leave (those four: the floor left this much high; empty shows Auto,

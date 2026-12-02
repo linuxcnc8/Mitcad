@@ -1531,6 +1531,11 @@ pub enum OperationKind {
         max_engagement: Option<CamValue>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         optimal_load: Option<CamValue>,
+        /// Fusion's Transition Type: how the tool goes from cut to cut
+        /// where it stays down; left out, the straight line older designs
+        /// cut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition_type: Option<TransitionType>,
     },
     /// What earlier cutting left in a region: by `source`, what the bigger
     /// tool `from_tool` (its number) could not reach (the default, what
@@ -1860,6 +1865,17 @@ pub enum ExtensionMethod {
     Parallel,
 }
 
+/// Fusion's Transition Type for adaptive clearing: from cut to cut where
+/// the tool stays down in a straight line (`straight_line`, what older
+/// designs cut) or in arcs tangent to both cuts (`smooth`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionType {
+    #[default]
+    StraightLine,
+    Smooth,
+}
+
 /// An operation of a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CamOperation {
@@ -2111,6 +2127,7 @@ impl CamOperation {
             OperationKind::Adaptive {
                 max_engagement,
                 optimal_load,
+                ..
             } => {
                 out.extend(max_engagement.iter().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter().map(|v| (v, Length)));
@@ -2245,6 +2262,7 @@ impl CamOperation {
             OperationKind::Adaptive {
                 max_engagement,
                 optimal_load,
+                ..
             } => {
                 out.extend(max_engagement.iter_mut().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter_mut().map(|v| (v, Length)));

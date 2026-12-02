@@ -1209,6 +1209,13 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       adaptive.insert(QStringLiteral("optimal_load"), load);
       op.insert(QStringLiteral("kind"), adaptive);
     }
+    // Fusion's Transition Type: written only when Smooth (left out, the
+    // straight line older designs cut).
+    if (state.choice(QStringLiteral("transition_type")) == QStringLiteral("smooth")) {
+      QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+      adaptive.insert(QStringLiteral("transition_type"), QStringLiteral("smooth"));
+      op.insert(QStringLiteral("kind"), adaptive);
+    }
   }
   // Fusion's names: Radial (wall) and Axial (floor) Stock to Leave on the
   // 2D operations; the 3-axis ones keep one Stock to Leave all round.
@@ -3370,6 +3377,14 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                             return MainWindow::tr("45°");
                           })
                           .withTooltip(tr("The largest arc of the tool's edge in the material; empty: 45°")));
+    // New operations are smooth; one opened from an older design shows
+    // Straight line, what it cuts.
+    def.inputs.append(choiceInput(QStringLiteral("transition_type"), tr("Transition Type"),
+                                  {{QStringLiteral("smooth"), QStringLiteral("Smooth")},
+                                   {QStringLiteral("straight_line"), QStringLiteral("Straight line")}},
+                                  QStringLiteral("smooth"))
+                          .withTooltip(tr("How the tool goes from one cut to the next where it stays down: in arcs "
+                                          "tangent to both cuts, or in a straight line with a sharp turn at each end")));
   }
   if (contour || clearing || surface) {
     def.inputs.append(valueInput(QStringLiteral("stock_to_leave"),
@@ -3581,6 +3596,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                  context);
     loadCamValue(state, QStringLiteral("optimal_load"), kind.value(QStringLiteral("optimal_load")), ValueKind::Length,
                  context);
+    state.setChoice(QStringLiteral("transition_type"), kind.value(QStringLiteral("transition_type")).toString() ==
+                                                               QStringLiteral("smooth")
+                                                           ? QStringLiteral("smooth")
+                                                           : QStringLiteral("straight_line"));
     if (kind.contains(QStringLiteral("side"))) {
       state.setChoice(QStringLiteral("side"), str(kind, "side"));
     }

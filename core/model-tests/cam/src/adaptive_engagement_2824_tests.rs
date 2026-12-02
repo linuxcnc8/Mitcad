@@ -409,3 +409,53 @@ fn optimal_load_is_the_width_of_cut_the_engagement_is_kept_to() {
     assert_eq!(reopened.to_json(), saved);
     assert_eq!(moves(&reopened, "Load"), moves(&doc, "Angle"));
 }
+
+/// Fusion's Transition Type on Adaptive Clearing: `smooth` joins the
+/// cuts in arcs tangent to both where the tool stays down (another
+/// toolpath, with arcs at the floor), `straight_line` is what leaving it
+/// out cuts. Kept as given through a save.
+#[test]
+fn adaptive_clearing_takes_its_transition_type() {
+    let mut doc = pocketed();
+    for (name, kind) in [
+        ("Default", json!({"type": "adaptive"})),
+        (
+            "Straight",
+            json!({"type": "adaptive", "transition_type": "straight_line"}),
+        ),
+        (
+            "Smooth",
+            json!({"type": "adaptive", "transition_type": "smooth"}),
+        ),
+    ] {
+        add(&mut doc, operation(name, kind, 1, json!({})));
+    }
+    assert_eq!(
+        by_name(&operations(&doc), "Smooth")["kind"],
+        json!({"type": "adaptive", "transition_type": "smooth"})
+    );
+    generate(&mut doc);
+    assert_eq!(moves(&doc, "Default"), moves(&doc, "Straight"));
+    assert_ne!(moves(&doc, "Default"), moves(&doc, "Smooth"));
+    let floor_arcs = |name: &str| {
+        moves(&doc, name)
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["kind"] == json!("arc") && m["to"][2].as_f64().unwrap() < -2.9)
+            .count()
+    };
+    assert!(floor_arcs("Smooth") > floor_arcs("Default") + 10);
+    let refused_kind = refused(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1,
+               "operation": operation("Bad", json!({"type": "adaptive", "transition_type": "wavy"}), 1, json!({}))}),
+    );
+    assert!(!refused_kind.is_empty());
+
+    let saved = doc.to_json();
+    let mut reopened = Document::from_json(&saved, MockKernel::default()).unwrap();
+    reopened.recompute();
+    assert_eq!(reopened.to_json(), saved);
+    assert_eq!(moves(&reopened, "Smooth"), moves(&doc, "Smooth"));
+}

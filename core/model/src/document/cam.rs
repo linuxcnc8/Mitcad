@@ -1801,6 +1801,7 @@ impl<K: Kernel> Document<K> {
                         OperationKind::Adaptive {
                             max_engagement,
                             optimal_load,
+                            transition_type,
                         } => {
                             let mut value = value;
                             let mut adaptive = json!({});
@@ -1817,6 +1818,9 @@ impl<K: Kernel> Document<K> {
                                     return Err(OPTIMAL_LOAD.to_owned());
                                 }
                                 adaptive["max_engagement"] = json!(cos.acos().to_degrees());
+                            }
+                            if let Some(transition) = transition_type {
+                                adaptive["transition_type"] = json!(transition);
                             }
                             value["adaptive"] = adaptive;
                             run::<PocketOp>(value, &extra, |o| {
@@ -2536,6 +2540,7 @@ impl<K: Kernel> Document<K> {
         if let OperationKind::Adaptive {
             max_engagement,
             optimal_load,
+            ..
         } = &op.kind
         {
             if max_engagement.is_some() && optimal_load.is_some() {

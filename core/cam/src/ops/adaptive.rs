@@ -23,14 +23,16 @@
 //!   corners, so that no corner loads it more than a straight side.
 //!
 //! Between cuts the tool stays down at the feed where the straight way
-//! runs through what is cleared, and goes up to the retract height
-//! where it does not. Each path is measured afterwards ([`engagement`])
+//! runs through what is cleared (with Fusion's Transition Type Smooth,
+//! a way in arcs tangent to both cuts where one keeps clear of the walls
+//! within the limit), and goes up to the retract height where it does
+//! not. Each path is measured afterwards ([`engagement`])
 //! and made again with a smaller step if any stretch of a tool radius
 //! is above the limit.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use cavalier_contours::shape_algorithms::ShapeOffsetOptions;
 use serde::{Deserialize, Serialize};
@@ -55,6 +57,30 @@ pub struct Adaptive {
     /// (a cut of about 15 % of the diameter on a straight wall).
     #[serde(default = "default_engagement")]
     pub max_engagement: f64,
+    /// How the tool goes from one cut to the next at the floor (Fusion's
+    /// Transition Type): a straight line by default (what older designs
+    /// cut), or a smooth way in arcs tangent to both cuts.
+    #[serde(default, skip_serializing_if = "TransitionType::is_straight_line")]
+    pub transition_type: TransitionType,
+}
+
+/// Fusion's Transition Type, as far as adaptive clearing has it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionType {
+    /// Straight from the end of a cut to the start of the next.
+    #[default]
+    StraightLine,
+    /// An arc on from the end of a cut, a straight line, and an arc into
+    /// the next, each arc tangent to its cut (a lead out and a lead in):
+    /// no sharp turn where the tool stays down.
+    Smooth,
+}
+
+impl TransitionType {
+    fn is_straight_line(&self) -> bool {
+        *self == TransitionType::StraightLine
+    }
 }
 
 fn default_engagement() -> f64 {
@@ -65,6 +91,7 @@ impl Default for Adaptive {
     fn default() -> Self {
         Adaptive {
             max_engagement: default_engagement(),
+            transition_type: TransitionType::default(),
         }
     }
 }
@@ -902,6 +929,70 @@ fn way_clear(region: &Region, clear: f64, a: [f64; 2], b: [f64; 2], step: f64) -
     })
 }
 
+/// Whether the tool's center keeps `clear` inside the region all along
+/// `way` (checked every `step`).
+fn path_clear(region: &Region, clear: f64, way: &Path, step: f64) -> bool {
+    way.samples(step)
+        .into_iter()
+        .all(|p| path::inside_region(region, p) && path::region_distance(region, p) >= clear - 1e-6)
+}
+
+/// The shortest way from `a` going along `ta` to `b` going along `tb` (unit
+/// tangents) in an arc of `radius`, a straight line and an arc of
+/// `radius`, each arc turning either way (a Dubins path), neither arc
+/// going round more than a little over half a turn; none when no such
+/// way joins them.
+fn smooth_way(a: [f64; 2], ta: [f64; 2], b: [f64; 2], tb: [f64; 2], radius: f64) -> Option<Path> {
+    let left = |t: [f64; 2]| [-t[1], t[0]];
+    let mut best: Option<(f64, Path)> = None;
+    for sa in [1.0, -1.0] {
+        for sb in [1.0, -1.0] {
+            let na = left(ta);
+            let nb = left(tb);
+            let ca = [a[0] + sa * radius * na[0], a[1] + sa * radius * na[1]];
+            let cb = [b[0] + sb * radius * nb[0], b[1] + sb * radius * nb[1]];
+            let d = [cb[0] - ca[0], cb[1] - ca[1]];
+            let l = d[0].hypot(d[1]);
+            // The direction of the straight line between the circles.
+            let u = if sa == sb {
+                if l < 1e-9 {
+                    continue;
+                }
+                [d[0] / l, d[1] / l]
+            } else {
+                if l < 2.0 * radius + 1e-9 {
+                    continue;
+                }
+                let theta = d[1].atan2(d[0]) + (2.0 * sa * radius / l).asin();
+                [theta.cos(), theta.sin()]
+            };
+            let nu = left(u);
+            let qa = [ca[0] - sa * radius * nu[0], ca[1] - sa * radius * nu[1]];
+            let qb = [cb[0] - sb * radius * nu[0], cb[1] - sb * radius * nu[1]];
+            let turns = |from: [f64; 2], to: [f64; 2], c: [f64; 2], ccw: bool| {
+                dist2(from, to) > 1e-9
+                    && crate::toolpath::arc_sweep(from, to, c, ccw).abs() > 0.6 * TAU
+            };
+            if turns(a, qa, ca, sa > 0.0) || turns(qb, b, cb, sb > 0.0) {
+                continue;
+            }
+            let mut way = Path::default();
+            if dist2(a, qa) > 1e-9 {
+                way.arc(a, qa, ca, sa > 0.0);
+            }
+            way.line(qa, qb);
+            if dist2(qb, b) > 1e-9 {
+                way.arc(qb, b, cb, sb > 0.0);
+            }
+            let len = way.length();
+            if best.as_ref().is_none_or(|(l, _)| len < *l) {
+                best = Some((len, way));
+            }
+        }
+    }
+    best.map(|(_, way)| way)
+}
+
 /// Where an adaptive pocket's plan is measured: its first level (`z`,
 /// the material's top `top`), cut with `cuts`, against `limit` degrees.
 struct Floor<'a> {
@@ -940,6 +1031,8 @@ struct Sides<'a> {
     wall: f64,
     step: f64,
     near: f64,
+    /// With a smooth transition, the largest radius of its arcs.
+    smooth: Option<f64>,
 }
 
 /// Orders a part's fronts (planned ring by ring) so that each side of the
@@ -1057,7 +1150,33 @@ fn schedule(
                     continue;
                 }
                 let target = fronts[q].start;
-                if way_clear(sides.region, sides.wall, c, target, sides.step) {
+                // Smooth: tangent arcs off the last cut and into this one,
+                // the largest radius that keeps clear of the walls and
+                // within the limit.
+                if let (Some(radius), Some(last)) = (sides.smooth, out.last())
+                    && !last.path.is_empty()
+                    && !fronts[q].path.is_empty()
+                    && last.path.end().is_some_and(|e| dist2(e, c) < 1e-9)
+                {
+                    let leave = last.path.tangent_at(last.path.length());
+                    let enter = fronts[q].path.tangent_at(0.0);
+                    // Down to a sixteenth of the largest where a cut ends
+                    // close to a wall: still tangent, where a corner
+                    // would make the machine stop or round it itself.
+                    for k in 0..5 {
+                        let rad = radius / f64::from(1 << k);
+                        let Some(way) = smooth_way(c, leave, target, enter, rad) else {
+                            continue;
+                        };
+                        if path_clear(sides.region, sides.wall, &way, sides.step) {
+                            chosen = try_link(q, Link::Feed, way, sim);
+                            if chosen.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if chosen.is_none() && way_clear(sides.region, sides.wall, c, target, sides.step) {
                     chosen = try_link(q, Link::Feed, Path::default(), sim);
                 }
                 if chosen.is_none()
@@ -1150,6 +1269,11 @@ fn plan_pocket(
         }
         pts
     };
+    // With a smooth transition, the largest radius of its arcs.
+    let smooth = op
+        .adaptive
+        .filter(|a| a.transition_type == TransitionType::Smooth)
+        .map(|_| r);
     let mut runs: Vec<Run> = Vec::new();
     let mut cur = [0.0, 0.0];
     let middle = shape.parallel_offset(wall + margin, &options);
@@ -1379,6 +1503,7 @@ fn plan_pocket(
                     wall,
                     step: h / 2.0,
                     near: 2.0 * r,
+                    smooth,
                 };
                 let entered = !runs.is_empty();
                 runs.extend(schedule(fronts, sm, &mut pos, entered, &sides, floor));
@@ -1393,7 +1518,13 @@ fn plan_pocket(
     // corner, or where the fronts left more) gets another halfway first.
     let band = margin + 1.5 * h;
     let count = ((band / (0.6 * e)).ceil() as usize).max(1);
-    let wall_runs = |offset: f64, mut cur: [f64; 2], mut first: bool| {
+    // The tool's way along the end of the last run, when it ends at `at`.
+    let leaving = |runs: &[Run], at: [f64; 2]| {
+        runs.last()
+            .filter(|l| l.path.end().is_some_and(|e| dist2(e, at) < 1e-9))
+            .map(|l| l.path.tangent_at(l.path.length()))
+    };
+    let wall_runs = |offset: f64, mut cur: [f64; 2], mut first: bool, mut dir: Option<[f64; 2]>| {
         let mut out: Vec<Run> = Vec::new();
         let mut loops: Vec<Contour> = shape_loops(&shape.parallel_offset(offset, &options), false)
             .into_iter()
@@ -1409,19 +1540,37 @@ fn plan_pocket(
                 .expect("a loop");
             let l = loops.remove(i).started_near(cur);
             let start = l.vertices[0].pos();
+            let path = Path::of(&l);
+            // Smooth: tangent arcs off the last cut and onto the loop, the
+            // largest radius that keeps clear of the walls.
+            let via = match (smooth, dir) {
+                (Some(radius), Some(leave)) if !first => (0..5)
+                    .filter_map(|k| {
+                        smooth_way(
+                            cur,
+                            leave,
+                            start,
+                            path.tangent_at(0.0),
+                            radius / f64::from(1 << k),
+                        )
+                    })
+                    .find(|way| path_clear(room.region, wall, way, h / 2.0)),
+                _ => None,
+            };
             let link = if first {
                 Link::Enter
-            } else if way_clear(room.region, wall, cur, start, h / 2.0) {
+            } else if via.is_some() || way_clear(room.region, wall, cur, start, h / 2.0) {
                 Link::Feed
             } else {
                 Link::Lift
             };
             first = false;
+            dir = Some(path.tangent_at(path.length()));
             out.push(Run {
                 start,
-                path: Path::of(&l),
+                path,
                 link,
-                via: Path::default(),
+                via: via.unwrap_or_default(),
             });
             cur = start;
         }
@@ -1433,7 +1582,7 @@ fn plan_pocket(
         .collect();
     let mut cut_to = wall + band;
     while let Some(offset) = pending.pop() {
-        let (ring, cur_after) = wall_runs(offset, cur, runs.is_empty());
+        let (ring, cur_after) = wall_runs(offset, cur, runs.is_empty(), leaving(&runs, cur));
         if let Some(sm) = &mut sim {
             let mark = sm.checkpoint();
             let after = simulate(sm, &ring, pos, !runs.is_empty(), floor);
@@ -1672,7 +1821,10 @@ mod tests {
                 radius: 2.0,
                 angle: 3.0,
             },
-            adaptive: Some(Adaptive { max_engagement }),
+            adaptive: Some(Adaptive {
+                max_engagement,
+                ..Default::default()
+            }),
             finish: Default::default(),
         }
     }
@@ -1832,6 +1984,7 @@ mod tests {
             direction: Direction::Climb,
             adaptive: Some(Adaptive {
                 max_engagement: 40.0,
+                ..Default::default()
             }),
         };
         let p = adaptive_face(&op, &tool, op.adaptive.as_ref().unwrap()).unwrap();
@@ -1912,6 +2065,7 @@ mod tests {
             for limit in [60.0, 90.0, 120.0, 150.0, 175.0] {
                 let a = Adaptive {
                     max_engagement: limit,
+                    ..Default::default()
                 };
                 o.adaptive = Some(a);
                 let Ok(p) = adaptive_pocket(&o, &tool, &a) else {
@@ -2007,5 +2161,93 @@ mod tests {
         assert!(e <= 20.0, "engagement {e}");
         assert_cleared(&region, &tool, &p, -4.0);
         assert_no_gouge(&region, r, &p, 0.0);
+    }
+
+    /// The sharp turns of a path where the tool stays down at `z`: the way
+    /// changing by more than 60 degrees from one move to the next (an arc
+    /// taken by its tangents at both ends).
+    fn sharp_turns(p: &Toolpath, z: f64) -> usize {
+        let mut sharp = 0;
+        let mut prev: Option<[f64; 2]> = None;
+        let mut at = [0.0f64; 3];
+        for m in &p.moves {
+            let to = m.to();
+            let floor = (to[2] - z).abs() < 1e-9 && (at[2] - z).abs() < 1e-9;
+            let d = dist2([at[0], at[1]], [to[0], to[1]]);
+            let ends = match m {
+                Move::Arc { center, ccw, .. } if floor => {
+                    let tangent = |p: [f64; 3]| {
+                        let r = [p[0] - center[0], p[1] - center[1]];
+                        let n = r[0].hypot(r[1]);
+                        if *ccw {
+                            [-r[1] / n, r[0] / n]
+                        } else {
+                            [r[1] / n, -r[0] / n]
+                        }
+                    };
+                    Some((tangent(at), tangent(to)))
+                }
+                _ if floor && d > 1e-9 => {
+                    let v = [(to[0] - at[0]) / d, (to[1] - at[1]) / d];
+                    Some((v, v))
+                }
+                _ => None,
+            };
+            if let (Some(a), Some((b, _))) = (prev, ends)
+                && a[0] * b[0] + a[1] * b[1] < 0.5
+            {
+                sharp += 1;
+            }
+            prev = if floor {
+                ends.map(|e| e.1).or(prev)
+            } else {
+                None
+            };
+            at = to;
+        }
+        sharp
+    }
+
+    /// Fusion's Transition Type Smooth: the tool goes from cut to cut in
+    /// arcs tangent to both, so where it stays down it turns sharply far
+    /// less often (the turns left are the cuts' own, where a front meets
+    /// a wall or an island), still within the engagement, clearing the
+    /// pocket without touching its walls. Left out it is the straight
+    /// line older designs cut, and only "smooth" is written.
+    #[test]
+    fn a_smooth_transition_joins_the_cuts_in_tangent_arcs() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let island = Contour::circle([20.0, 12.0], 4.0);
+        for region in [
+            Region::new(Contour::rectangle([0.0, 0.0], [50.0, 30.0]), vec![]),
+            Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![island]),
+        ] {
+            let straight = pocket_op(region.clone(), 45.0);
+            let mut smooth = straight.clone();
+            smooth.adaptive.as_mut().unwrap().transition_type = TransitionType::Smooth;
+            let a = adaptive_pocket(&straight, &tool, straight.adaptive.as_ref().unwrap()).unwrap();
+            let b = adaptive_pocket(&smooth, &tool, smooth.adaptive.as_ref().unwrap()).unwrap();
+            let e = engagement(&b, &region, 3.0, -4.0).unwrap();
+            assert!(e <= 45.0, "engagement {e}");
+            assert_cleared(&region, &tool, &b, -4.0);
+            assert_no_gouge(&region, 3.0, &b, 0.0);
+            let (sa, sb) = (sharp_turns(&a, -4.0), sharp_turns(&b, -4.0));
+            assert!(sb * 10 < sa * 6, "{sb} sharp turns smooth, {sa} straight");
+            // A little longer for it: the arcs go round.
+            assert!(b.moves.len() < a.moves.len() * 13 / 10);
+        }
+        let json = |a: Adaptive| serde_json::to_value(a).unwrap();
+        assert_eq!(
+            json(Adaptive::default()),
+            serde_json::json!({"max_engagement": 45.0})
+        );
+        let smooth = Adaptive {
+            transition_type: TransitionType::Smooth,
+            ..Default::default()
+        };
+        assert_eq!(json(smooth)["transition_type"], "smooth");
+        let read: Adaptive =
+            serde_json::from_value(serde_json::json!({"transition_type": "smooth"})).unwrap();
+        assert_eq!(read, smooth);
     }
 }
