@@ -3916,6 +3916,15 @@ void MainWindow::updateCamToolpaths() {
       lines.operation = idOf(op);
       lines.stale = stale.contains(lines.operation);
       lines.lines = cam::pathLines(path, frame, at);
+      if (answer.value(QStringLiteral("turning")).toBool()) {
+        // A lathe's toolpaths keep their look: going down there is along
+        // the axis, every cut toward the chuck, not a ramp.
+        cam::PathLines& l = lines.lines;
+        l.entries.insert(l.entries.end(), l.ramps.begin(), l.ramps.end());
+        l.entryMoves += l.rampMoves;
+        l.ramps.clear();
+        l.rampMoves = 0;
+      }
       ++operations;
       moves += lines.lines.moves;
       qDebug().noquote() << QStringLiteral("CAM toolpath %1").arg(cam::pathLinesLog(str(op, "name"), lines.lines));
