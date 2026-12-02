@@ -57,6 +57,9 @@ named_enum! {
         "cam_operation_delete" => OperationDelete {
             operation: u32,
         },
+        "cam_operation_duplicate" => OperationDuplicate {
+            operation: u32,
+        },
         "cam_operation_move" => OperationMove {
             operation: u32,
             /// Another setup to move it into; its own when left out.
@@ -314,6 +317,9 @@ pub(super) fn run_cam_command<K: Kernel>(
         CamCommand::OperationDelete { operation } => {
             doc.delete_cam_operation(operation)?;
             json!({})
+        }
+        CamCommand::OperationDuplicate { operation } => {
+            json!({"operation": doc.duplicate_cam_operation(operation)?})
         }
         CamCommand::OperationMove {
             operation,

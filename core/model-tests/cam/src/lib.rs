@@ -64,6 +64,8 @@ mod text_outline_2588_tests;
 // Contour on the line with an engraving cutter or a chamfer mill
 // (mitcad#2589).
 mod v_bit_contour_tests;
+// Duplicate: a copy of an operation right after it.
+mod duplicate_tests;
 // Estlcam's CNC controller as a milling post (mitcad#2625).
 mod estlcam_2625_tests;
 // Turn Roughing and Turn Finishing within limits along Z, the spun target

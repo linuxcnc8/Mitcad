@@ -4023,6 +4023,13 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("view-arrow-down"), tr("Move Down"),
              [this, node, index] { moveCamOperation(node, node.camSetup.toInt(), index + 1); },
              index + 1 < count ? QString() : tr("It is the setup's last operation"));
+    // A copy right after it, to change and use again (Fusion's Duplicate).
+    menu.add(QStringLiteral("copy"), tr("Duplicate"), [this, node] {
+      if (canChange() && m_host.runModelCommand(cmd("cam_operation_duplicate",
+                                                    {{QStringLiteral("operation"), node.uid.toInt()}}))) {
+        qDebug().noquote() << QStringLiteral("CAM operation %1 duplicated").arg(node.name);
+      }
+    });
     menu.separator();
     renameEntry();
     menu.add(QStringLiteral("delete"), tr("Delete"), [this, node] { deleteNode(node); });

@@ -478,6 +478,7 @@ const COMMANDS: &[(&str, ApiClass)] = &[
     ("cam_operation_edit", Model),
     ("cam_operation_delete", Model),
     ("cam_operation_move", Model),
+    ("cam_operation_duplicate", Model),
     ("cam_machine_put", Model),
     ("cam_machine_delete", Model),
     ("cam_tool_put", Model),
