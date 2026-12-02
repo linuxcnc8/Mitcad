@@ -3079,7 +3079,11 @@ file, and every program starts with the same notice as comments.
    time. Rest Machining follows the walls and has no stepover.
    **Entry** goes down by a plunge, a ramp or a helix; a contour can have
    **Lead in and out** arcs and **Holding tabs**; drilling can peck and
-   use the controller's canned cycle.
+   use the controller's canned cycle. A contour also cuts an open chain
+   of edges (a curved end, one side of a part): **Outside** puts the tool
+   on the side away from the part, **Inside** on the part's side, and
+   **Tangential Extension** runs it on past both ends so that it starts
+   and ends clear of the part.
 
    Rest Machining cleans up after a roughing with a smaller tool. Its
    **Rest From** says what left the material: **Previous Operations**

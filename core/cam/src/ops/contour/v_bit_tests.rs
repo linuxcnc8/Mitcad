@@ -48,6 +48,7 @@ fn op(contours: Vec<Contour>, side: Side, bottom: f64, step_down: f64) -> Contou
         entry: Entry::Plunge,
         tabs: None,
         lead: None,
+        extension: 0.0,
     }
 }
 

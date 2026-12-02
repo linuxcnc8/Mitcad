@@ -20363,7 +20363,20 @@ step that recomputes nothing (none when nothing changes).
   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",
   "radius", "angle"}`), `tabs` `{count, width, height}` (contours), `lead`
-  `{radius}`, `suppressed`. **Defaults:** the top is the stock's top;
+  `{radius}`, `tangential_extension` (a Contour's: how far the tool runs on
+  past each end of an open outline cut beside it, straight along it, as
+  Fusion's tangential extension; none: 0; on another operation "Only a
+  Contour runs on past the ends of an open outline."), `suppressed`. A
+  Contour outside or inside an open outline (an open chain of edges or
+  sketch curves) cuts beside it: outside is the side away from the part,
+  inside the part's side, whichever way the outline runs; the part's side
+  is where, just above the middle of its longest piece, straight down
+  meets the setup's bodies at once ("Which side of an open outline the
+  part is on cannot be told: pick edges of the part, or cut it on the
+  line." when neither side or both do). Beside the line it is cut the same
+  way at every depth (climb or conventional), back to its start through
+  the air at the retract height between depths; on the line it is cut
+  back and forth as before. **Defaults:** the top is the stock's top;
   the bottom is the parts' top for facing and a pocket face's or profile's
   height for the clearing operations. Milling Contour and Drill resolve
   an empty bottom as described below. The step down is the smaller of the

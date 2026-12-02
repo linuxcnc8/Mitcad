@@ -1067,7 +1067,101 @@ impl<K: Kernel> Document<K> {
         if let Some(lead) = &op.lead {
             out.insert("lead".to_owned(), json!({"radius": length(&lead.radius)?}));
         }
+        if let Some(extension) = &op.tangential_extension {
+            out.insert("extension".to_owned(), json!(length(extension)?));
+        }
         Ok(out)
+    }
+
+    /// Whether the part lies on the left of an open outline at work height
+    /// `z` (else on its right): beside the middle of its longest piece,
+    /// just above it, straight down one side meets the setup's bodies at
+    /// once (the part) and the other does not (the opening, the waste).
+    /// Neither or both: refused in words.
+    fn cam_part_on_left(
+        &self,
+        setup: &CamSetup,
+        sf: &SetupFrame,
+        c: &Contour,
+        z: f64,
+    ) -> Result<bool, String> {
+        const UNTOLD: &str = "Which side of an open outline the part is on cannot be told: pick edges of the part, or cut it on the line.";
+        const STEP: f64 = 0.05;
+        let piece = c
+            .segments()
+            .into_iter()
+            .max_by(|a, b| {
+                let len = |s: &engine::geom::Segment| {
+                    (s.end[0] - s.start[0]).hypot(s.end[1] - s.start[1])
+                };
+                len(a).total_cmp(&len(b))
+            })
+            .ok_or_else(|| UNTOLD.to_owned())?;
+        // The middle and the direction there (an arc's at its middle).
+        let (middle, tangent) = match piece.arc {
+            None => (
+                [
+                    (piece.start[0] + piece.end[0]) / 2.0,
+                    (piece.start[1] + piece.end[1]) / 2.0,
+                ],
+                [piece.end[0] - piece.start[0], piece.end[1] - piece.start[1]],
+            ),
+            Some((center, ccw)) => {
+                let sweep = engine::toolpath::arc_sweep(piece.start, piece.end, center, ccw);
+                let a0 = (piece.start[1] - center[1]).atan2(piece.start[0] - center[0]);
+                let r = (piece.start[0] - center[0]).hypot(piece.start[1] - center[1]);
+                let a = a0 + sweep / 2.0;
+                let sign = if sweep >= 0.0 { 1.0 } else { -1.0 };
+                (
+                    [center[0] + r * a.cos(), center[1] + r * a.sin()],
+                    [-sign * a.sin(), sign * a.cos()],
+                )
+            }
+        };
+        let length = tangent[0].hypot(tangent[1]);
+        if length < 1e-9 {
+            return Err(UNTOLD.to_owned());
+        }
+        let left = [-tangent[1] / length, tangent[0] / length];
+        let bodies = self.cam_setup_bodies(setup)?;
+        // Whether straight down from beside the middle on `sign`'s side
+        // meets a body at once.
+        let part = |sign: f64| -> Result<bool, String> {
+            let x = middle[0] + sign * STEP * left[0];
+            let y = middle[1] + sign * STEP * left[1];
+            let to_z = sf.stock_min[2] - 1.0;
+            for (body, placement) in &bodies {
+                let Some(shape) = self.body_shape(*body) else {
+                    continue;
+                };
+                if !placement.is_orthogonal() {
+                    return Err(UNTOLD.to_owned());
+                }
+                let local = |w: [f64; 3]| -> [f64; 3] {
+                    let d = mitcad_vec3::sub(sf.frame.to_model(w), placement.translation);
+                    let m = &placement.linear;
+                    std::array::from_fn(|c| (0..3).map(|r| m[r][c] * d[r]).sum::<f64>())
+                };
+                let crossings = self
+                    .kernel()
+                    .segment_crossings(shape, local([x, y, z + STEP]), local([x, y, to_z]))
+                    .map_err(|_| UNTOLD.to_owned())?;
+                let met = match crossings.first() {
+                    Some((_, false)) => true,
+                    Some((t, true)) => z + STEP + t * (to_z - z - STEP) >= z - STEP,
+                    None => false,
+                };
+                if met {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        match (part(1.0)?, part(-1.0)?) {
+            (true, false) => Ok(true),
+            (false, true) => Ok(false),
+            _ => Err(UNTOLD.to_owned()),
+        }
     }
 
     /// One operation's toolpath with its tool and speeds; `done` the
@@ -1298,7 +1392,14 @@ impl<K: Kernel> Document<K> {
                 if source.is_empty() {
                     return Err(NO_OUTLINES.to_owned());
                 }
-                let contours: Vec<&Contour> = source.iter().map(|(c, _)| c).collect();
+                // Beside the line an open outline runs with the part on its
+                // left (the engine's rule), as the part lies beside it.
+                let mut contours: Vec<Contour> = Vec::new();
+                for (c, z) in source {
+                    let keep =
+                        c.closed || *side == Side::On || self.cam_part_on_left(setup, sf, c, *z)?;
+                    contours.push(if keep { c.clone() } else { c.reversed() });
+                }
                 let bottom =
                     resolve_bottom(&|| self.cam_contour_bottom(op, sf, source, *side, top))?;
                 run::<ContourOp>(
@@ -2283,6 +2384,7 @@ impl<K: Kernel> Document<K> {
             entry: None,
             tabs: None,
             lead: None,
+            tangential_extension: None,
             suppressed: false,
             generated: None,
             turning: None,
