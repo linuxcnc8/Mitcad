@@ -1918,6 +1918,10 @@ pub struct CamOperation {
     /// before the next depth.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub order_by_depth: bool,
+    /// A Pocket's Order by Step (Fusion's name): the roughing at every
+    /// depth, then each finishing pass down through every depth.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub order_by_step: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -2982,6 +2986,8 @@ pub struct CamOperationInput {
     #[serde(default)]
     pub order_by_depth: Option<bool>,
     #[serde(default)]
+    pub order_by_step: Option<bool>,
+    #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
     #[serde(default, deserialize_with = "double")]
@@ -3080,6 +3086,9 @@ impl CamOperationInput {
         }
         if let Some(by_depth) = self.order_by_depth {
             op.order_by_depth = by_depth;
+        }
+        if let Some(by_step) = self.order_by_step {
+            op.order_by_step = by_step;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;

@@ -313,7 +313,7 @@ fn finishing_stepdowns_cut_the_last_depths_finer_and_final_depth_finishes_once()
 fn finishing_stepdowns_are_refused_off_a_contour_and_over_a_hundred() {
     let mut doc = block();
     for operation in [
-        json!({"kind": {"type": "pocket"}, "tool": 1,
+        json!({"kind": {"type": "adaptive"}, "tool": 1,
                "inputs": [{"kind": "region", "sketch": "F3", "region": R}],
                "depths": {"bottom": -2}, "order_by_depth": true}),
         outside(json!({"finishing_stepdowns": {"count": 101, "stepdown": 0.01}})),
@@ -394,4 +394,116 @@ fn a_pockets_finishing_pass_cuts_its_wall_last_at_the_finish_feed() {
         .to_string(),
     );
     assert!(refused.is_err(), "{refused:?}");
+}
+
+#[test]
+fn a_pockets_depths_finishing_stepdowns_order_by_step_and_order_by_depth() {
+    let mut doc = block();
+    // A second pocket, 10 x 8 at (26, 10), on its own sketch (F4).
+    command(
+        &mut doc,
+        json!([
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": "F4", "corner": [26, 10], "width": 10, "height": 8},
+        ]),
+    );
+    let both = json!([{"kind": "region", "sketch": "F3", "region": R},
+                      {"kind": "region", "sketch": "F4", "region": R}]);
+    let id = command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "kind": {"type": "pocket"}, "tool": 1, "inputs": both,
+            "depths": {"bottom": -4, "step_down": 2}, "order_by_depth": true}}),
+    )["operation"]
+        .clone();
+    // (which pocket, depth) of each cut at a floor, in cutting order.
+    let order = |doc: &Document<MockKernel>| -> Vec<(bool, f64)> {
+        let paths = query(doc, json!({"query": "cam_toolpaths", "setup": 1}));
+        let mut out: Vec<(bool, f64)> = Vec::new();
+        let mut at = 100.0;
+        for m in paths["operations"][0]["toolpath"]["moves"]
+            .as_array()
+            .unwrap()
+        {
+            let z = number(&m["to"][2]);
+            if m["kind"] != json!("rapid") && (z - at).abs() < 1e-9 {
+                let here = (number(&m["to"][0]) > 24.0, z);
+                if out.last() != Some(&here) {
+                    out.push(here);
+                }
+            }
+            at = z;
+        }
+        out
+    };
+    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    assert_eq!(
+        order(&doc),
+        vec![(false, -2.0), (true, -2.0), (false, -4.0), (true, -4.0)]
+    );
+    let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+    assert_eq!(sim["rapid_cuts"], json!([]), "{}", sim["rapid_cuts"]);
+    // Off: each pocket to its bottom before the next.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id.clone(), "changes": {"order_by_depth": false}}),
+    );
+    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    assert_eq!(
+        order(&doc),
+        vec![(false, -2.0), (false, -4.0), (true, -2.0), (true, -4.0)]
+    );
+    // One pocket, 2 finishing stepdowns of 0.5 and a finishing pass by
+    // step: roughing at -1.5, -3, -3.5, -4, then the wall at each.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id, "changes": {
+            "inputs": [{"kind": "region", "sketch": "F3", "region": R}],
+            "finishing_stepdowns": {"count": 2, "stepdown": 0.5},
+            "finishing_passes": {"count": 1, "stepover": 0.5}, "finish_feedrate": 400,
+            "order_by_step": true}}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let op = &generated["setups"][0]["operations"][0];
+    assert_eq!(op["state"], json!("up_to_date"), "{op}");
+    let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    let mut seq: Vec<(f64, f64)> = Vec::new();
+    let mut at = 100.0;
+    for m in paths["operations"][0]["toolpath"]["moves"]
+        .as_array()
+        .unwrap()
+    {
+        let z = number(&m["to"][2]);
+        if m["kind"] != json!("rapid") && (z - at).abs() < 1e-9 {
+            let here = (z, number(&m["feed"]));
+            if seq.last() != Some(&here) {
+                seq.push(here);
+            }
+        }
+        at = z;
+    }
+    let want: Vec<(f64, f64)> = [-1.5, -3.0, -3.5, -4.0]
+        .iter()
+        .map(|z| (*z, 1200.0))
+        .chain([-1.5, -3.0, -3.5, -4.0].iter().map(|z| (*z, 400.0)))
+        .collect();
+    assert_eq!(seq, want);
+    let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+    assert_eq!(sim["rapid_cuts"], json!([]), "{}", sim["rapid_cuts"]);
+}
+
+#[test]
+fn order_by_step_is_a_pockets_and_final_depth_a_contours() {
+    let mut doc = block();
+    for operation in [
+        outside(json!({"order_by_step": true})),
+        json!({"kind": {"type": "pocket"}, "tool": 1,
+               "inputs": [{"kind": "region", "sketch": "F3", "region": R}],
+               "depths": {"bottom": -2}, "finish_only_at_final_depth": true}),
+    ] {
+        let refused = doc.command(
+            &json!({"cmd": "cam_operation_add", "setup": 1, "operation": operation}).to_string(),
+        );
+        assert!(refused.is_err(), "{refused:?}");
+    }
 }

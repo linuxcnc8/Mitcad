@@ -1316,7 +1316,7 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     }
     op.insert(QStringLiteral("repeat_finishing_pass"), state.checked(QStringLiteral("repeat_finishing_pass")));
   }
-  if (contour) {
+  if (finishes) {
     // Its depths (Fusion's Finishing Stepdowns): none when 0 or empty.
     const QJsonValue stepdowns = value("finishing_stepdowns", ValueKind::Unitless, MainWindow::tr("Finishing Stepdowns"));
     const int stepdownCount = static_cast<int>(std::lround(stepdowns.toDouble(0)));
@@ -1329,9 +1329,15 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       op.insert(QStringLiteral("finishing_stepdowns"), QJsonValue(QJsonValue::Null));
     }
     const bool finishing = state.checked(QStringLiteral("finishing"));
-    op.insert(QStringLiteral("finish_only_at_final_depth"),
-              finishing && state.checked(QStringLiteral("finish_only_at_final_depth")));
-    op.insert(QStringLiteral("order_by_depth"), finishing && state.checked(QStringLiteral("order_by_depth")));
+    // A Contour's Order by Depth orders its finishing passes; a Pocket's
+    // its pockets, with or without them.
+    op.insert(QStringLiteral("order_by_depth"), (finishing || !contour) && state.checked(QStringLiteral("order_by_depth")));
+    if (contour) {
+      op.insert(QStringLiteral("finish_only_at_final_depth"),
+                finishing && state.checked(QStringLiteral("finish_only_at_final_depth")));
+    } else {
+      op.insert(QStringLiteral("order_by_step"), finishing && state.checked(QStringLiteral("order_by_step")));
+    }
   }
   // Where a live tool cuts on a lathe with a C axis (mitcad#2067): the
   // face, or the diameter (its top, bottom and heights diameters there).
@@ -3262,9 +3268,9 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withAutoSource(source("step_down"))
                           .withTooltip(stepTip));
   }
-  // A Contour's bottom depths cut finer (Fusion's Finishing Stepdowns),
-  // beside the Step Down as in Fusion.
-  if (contour) {
+  // A Contour's or a Pocket's bottom depths cut finer (Fusion's Finishing
+  // Stepdowns), beside the Step Down as in Fusion.
+  if (contour || pocket) {
     def.inputs.append(valueInput(QStringLiteral("finishing_stepdowns"), tr("Finishing Stepdowns"), ValueKind::Unitless, QString())
                           .withAutoFromModel([](const CommandState&, const CommandContext&) { return QStringLiteral("0"); })
                           .withTooltip(tr("How many depths at the bottom are cut at the Finishing Stepdown; the depths above "
@@ -3439,6 +3445,14 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       def.inputs.append(checkInput(QStringLiteral("order_by_depth"), tr("Order by Depth"))
                             .withTooltip(tr("Every pass at one depth before the next depth; off: each pass down through all its depths"))
                             .withVisible(checked("finishing")));
+    } else {
+      def.inputs.append(checkInput(QStringLiteral("order_by_step"), tr("Order by Step"))
+                            .withTooltip(tr("The roughing at every depth, then each finishing pass down through every depth; "
+                                            "off: each depth roughed and finished before the next"))
+                            .withVisible(checked("finishing")));
+      def.inputs.append(checkInput(QStringLiteral("order_by_depth"), tr("Order by Depth"))
+                            .withTooltip(tr("Several pockets cut level by level, every pocket at a depth before going deeper; "
+                                            "off: each pocket to its bottom before the next")));
     }
   }
   if (drill) {
@@ -3608,6 +3622,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     state.setChecked(QStringLiteral("finish_only_at_final_depth"),
                      op.value(QStringLiteral("finish_only_at_final_depth")).toBool());
     state.setChecked(QStringLiteral("order_by_depth"), op.value(QStringLiteral("order_by_depth")).toBool());
+    state.setChecked(QStringLiteral("order_by_step"), op.value(QStringLiteral("order_by_step")).toBool());
   };
   def.build = [type](const CommandState& state, const CommandContext&) -> Built {
     if (setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).isEmpty()) {

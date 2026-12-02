@@ -16,7 +16,7 @@ use crate::tool::{Cutting, Tool, ToolShape};
 pub use contour::{ContourOp, Side, contour};
 pub use drill::{DrillOp, drill};
 pub use face::{FaceOp, face};
-pub use pocket::{PocketOp, pocket};
+pub use pocket::{PocketOp, pocket, pockets_by_depth};
 
 // Entries, tabs, leads, adaptive clearing and rest clean-up (phase 2 of
 // mitcad#1013).

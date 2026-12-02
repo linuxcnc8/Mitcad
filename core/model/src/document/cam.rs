@@ -225,18 +225,22 @@ impl CamFailures {
 /// An engine operation read from its JSON with the extra options, and
 /// computed.
 fn run<T: DeserializeOwned>(
-    mut value: Value,
+    value: Value,
     extra: &Map<String, Value>,
     compute: impl FnOnce(&T) -> Result<Toolpath, CamError>,
 ) -> Result<Toolpath, String> {
+    let op: T = read(value, extra)?;
+    compute(&op).map_err(|e| e.message)
+}
+
+/// An engine operation read from its JSON with the extra options.
+fn read<T: DeserializeOwned>(mut value: Value, extra: &Map<String, Value>) -> Result<T, String> {
     if let Value::Object(map) = &mut value {
         for (key, option) in extra {
             map.insert(key.clone(), option.clone());
         }
     }
-    let op: T = serde_json::from_value(value)
-        .map_err(|_| "The operation's values cannot be read.".to_owned())?;
-    compute(&op).map_err(|e| e.message)
+    serde_json::from_value(value).map_err(|_| "The operation's values cannot be read.".to_owned())
 }
 
 /// The operation before `op` in its setup that cut with the tool a rest
@@ -1201,6 +1205,9 @@ impl<K: Kernel> Document<K> {
         if op.order_by_depth {
             out.insert("order_by_depth".to_owned(), json!(true));
         }
+        if op.order_by_step {
+            out.insert("order_by_step".to_owned(), json!(true));
+        }
         Ok(out)
     }
 
@@ -1700,6 +1707,9 @@ impl<K: Kernel> Document<K> {
                     );
                 }
                 let mut all = Toolpath::default();
+                // A Pocket's Order by Depth: its pockets gathered and cut
+                // level by level after the loop.
+                let mut by_depth: Vec<PocketOp> = Vec::new();
                 for (region, z) in &outlines.regions {
                     let bottom = match bottom_given.or_else(|| region_auto_bottom(*z, top)) {
                         Some(bottom) => bottom,
@@ -1716,6 +1726,12 @@ impl<K: Kernel> Document<K> {
                                        "heights": heights, "stock_to_leave": stock_to_leave,
                                        "cutting": cutting});
                     let path = match &op.kind {
+                        OperationKind::Pocket if op.order_by_depth => {
+                            let mut value = value;
+                            value["stepover"] = json!(stepover);
+                            by_depth.push(read::<PocketOp>(value, &extra)?);
+                            Toolpath::default()
+                        }
                         OperationKind::Pocket => {
                             let mut value = value;
                             value["stepover"] = json!(stepover);
@@ -1772,6 +1788,11 @@ impl<K: Kernel> Document<K> {
                         }
                         _ => unreachable!("a clearing operation"),
                     };
+                    all.moves.extend(path.moves);
+                }
+                if !by_depth.is_empty() {
+                    let path = engine::ops::pockets_by_depth(&by_depth, &engine_tool)
+                        .map_err(|e| e.message)?;
                     all.moves.extend(path.moves);
                 }
                 all
@@ -2493,12 +2514,22 @@ impl<K: Kernel> Document<K> {
         {
             return Err(invalid("There are 1 to 100 finishing passes."));
         }
-        let depths =
-            op.finishing_stepdowns.is_some() || op.finish_only_at_final_depth || op.order_by_depth;
-        if depths && !matches!(op.kind, OperationKind::Contour { .. }) {
+        let depths = op.finishing_stepdowns.is_some() || op.order_by_depth;
+        if depths
+            && !matches!(
+                op.kind,
+                OperationKind::Contour { .. } | OperationKind::Pocket
+            )
+        {
             return Err(invalid(
-                "Finishing stepdowns, Finish Only at Final Depth and Order by Depth are a Contour's.",
+                "Finishing stepdowns and Order by Depth are a Contour's or a Pocket's.",
             ));
+        }
+        if op.finish_only_at_final_depth && !matches!(op.kind, OperationKind::Contour { .. }) {
+            return Err(invalid("Finish Only at Final Depth is a Contour's."));
+        }
+        if op.order_by_step && !matches!(op.kind, OperationKind::Pocket) {
+            return Err(invalid("Order by Step is a Pocket's."));
         }
         if op
             .finishing_stepdowns
@@ -2734,6 +2765,7 @@ impl<K: Kernel> Document<K> {
             finishing_stepdowns: None,
             finish_only_at_final_depth: false,
             order_by_depth: false,
+            order_by_step: false,
             suppressed: false,
             generated: None,
             turning: None,

@@ -412,7 +412,7 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
     }
     check_cutter(tool, &op.cutting, &op.depths, op.side == Side::On)?;
     op.heights.validate(op.depths.top)?;
-    let levels = contour_levels(op)?;
+    let levels = finer_levels(op.depths, op.finishing_stepdowns)?;
     let passes = finishing_passes(op, tool)?;
     if op.finish_at_final_depth && passes.len() < 2 {
         return Err(CamError::new(
@@ -632,13 +632,18 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
 }
 
 /// The depths of a contour, top to bottom: its last ones the finishing
-/// stepdowns, those above them even at the step down.
-fn contour_levels(op: &ContourOp) -> Result<Vec<f64>, CamError> {
-    let Some(f) = op.finishing_stepdowns.filter(|f| f.count > 0) else {
-        return op.depths.levels();
+/// The depths of a cut, top to bottom: its last ones the finishing
+/// stepdowns, those above them even at the step down (a Contour's and a
+/// Pocket's Finishing Stepdowns).
+pub(crate) fn finer_levels(
+    d: Depths,
+    stepdowns: Option<FinishingStepdowns>,
+) -> Result<Vec<f64>, CamError> {
+    let Some(f) = stepdowns.filter(|f| f.count > 0) else {
+        return d.levels();
     };
     if f.count > 100 {
-        return Err(CamError::new("A contour has 0 to 100 finishing stepdowns."));
+        return Err(CamError::new("There are 0 to 100 finishing stepdowns."));
     }
     if !(f.stepdown.is_finite() && f.stepdown > 0.0) {
         return Err(CamError::new(
@@ -646,8 +651,7 @@ fn contour_levels(op: &ContourOp) -> Result<Vec<f64>, CamError> {
         ));
     }
     // The whole cut checked as without them first.
-    op.depths.levels()?;
-    let d = op.depths;
+    d.levels()?;
     let finishing = f.stepdown * f64::from(f.count);
     let total = d.top - d.bottom;
     if finishing > total + 1e-6 {
