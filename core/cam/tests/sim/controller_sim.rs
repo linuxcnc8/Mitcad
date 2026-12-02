@@ -221,6 +221,10 @@ fn plate() -> Program {
             entry: Entry::Plunge,
             tabs: None,
             lead: None,
+            finishing: None,
+            finish_feed: None,
+            repeat_finishing: false,
+            finishing_overlap: 0.0,
         },
         &t1,
     )
@@ -409,6 +413,10 @@ fn plate_of_many_ways() -> Program {
                 radius: 4.0,
                 length: 2.0,
             }),
+            finishing: None,
+            finish_feed: None,
+            repeat_finishing: false,
+            finishing_overlap: 0.0,
         },
         &t1,
     )

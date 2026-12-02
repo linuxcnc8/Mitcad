@@ -20363,7 +20363,15 @@ step that recomputes nothing (none when nothing changes).
   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",
   "radius", "angle"}`), `tabs` `{count, width, height}` (contours), `lead`
-  `{radius}`, `suppressed`. **Defaults:** the top is the stock's top;
+  `{radius}`, a Contour's finishing (Fusion's Passes tab):
+  `finishing_passes` `{count, stepover}` (Multiple Finishing Passes:
+  `count` passes in all, 1 to 100, `stepover` apart from the outermost in,
+  the last at the wall; an inside pass with no room is left out; not on
+  the line, nor with holding tabs and more than one pass),
+  `finish_feedrate` (the last pass's feed; the cutting feed when left
+  out), `repeat_finishing_pass` (the last pass round a closed outline
+  twice), `finishing_overlap` (how far the last pass runs on past its
+  start round a closed outline), `suppressed`. **Defaults:** the top is the stock's top;
   the bottom is the parts' top for facing and a pocket face's or profile's
   height for the clearing operations. Milling Contour and Drill resolve
   an empty bottom as described below. The step down is the smaller of the

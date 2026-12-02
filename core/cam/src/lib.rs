@@ -131,6 +131,10 @@ mod tests {
             entry: ops::Entry::Plunge,
             tabs: None,
             lead: None,
+            finishing: None,
+            finish_feed: None,
+            repeat_finishing: false,
+            finishing_overlap: 0.0,
         };
         let mut program = Program::new("Plate", 15.0);
         for (name, path) in [

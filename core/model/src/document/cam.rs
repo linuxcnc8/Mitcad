@@ -1067,6 +1067,23 @@ impl<K: Kernel> Document<K> {
         if let Some(lead) = &op.lead {
             out.insert("lead".to_owned(), json!({"radius": length(&lead.radius)?}));
         }
+        // A Contour's finishing (Fusion's Passes tab); left out unused, so
+        // that the toolpath is the one made before them.
+        if let Some(passes) = &op.finishing_passes {
+            out.insert(
+                "finishing".to_owned(),
+                json!({"passes": passes.count, "stepover": length(&passes.stepover)?}),
+            );
+        }
+        if let Some(feed) = &op.finish_feedrate {
+            out.insert("finish_feed".to_owned(), json!(length(feed)?));
+        }
+        if op.repeat_finishing_pass {
+            out.insert("repeat_finishing".to_owned(), json!(true));
+        }
+        if let Some(overlap) = &op.finishing_overlap {
+            out.insert("finishing_overlap".to_owned(), json!(length(overlap)?));
+        }
         Ok(out)
     }
 
@@ -2066,6 +2083,22 @@ impl<K: Kernel> Document<K> {
         if op.tabs.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
             return Err(invalid("Holding tabs are for contours."));
         }
+        let finishing = op.finishing_passes.is_some()
+            || op.finish_feedrate.is_some()
+            || op.repeat_finishing_pass
+            || op.finishing_overlap.is_some();
+        if finishing && !matches!(op.kind, OperationKind::Contour { .. }) {
+            return Err(invalid(
+                "Finishing passes, the finish feedrate, the repeat and the overlap are a Contour's.",
+            ));
+        }
+        if op
+            .finishing_passes
+            .as_ref()
+            .is_some_and(|p| !(1..=100).contains(&p.count))
+        {
+            return Err(invalid("A Contour has 1 to 100 finishing passes."));
+        }
         Ok(())
     }
 
@@ -2283,6 +2316,10 @@ impl<K: Kernel> Document<K> {
             entry: None,
             tabs: None,
             lead: None,
+            finishing_passes: None,
+            finish_feedrate: None,
+            repeat_finishing_pass: false,
+            finishing_overlap: None,
             suppressed: false,
             generated: None,
             turning: None,
