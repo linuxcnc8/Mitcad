@@ -158,6 +158,9 @@ struct Manipulator {
   bool on = true;
   // Marker: a short arrow from origin along direction instead of a labelled
   // point (a construction plane's normal in its preview, mitcad#2048).
+  // Toggle: an arrow from origin along direction instead of a dot, the
+  // whole arrow taking the click (a Contour's outline, which a click flips
+  // to its other side: Fusion's contour arrow).
   bool pointing = false;
   // Arrow and Ring: the value in a box at the handle (mitcad#656): an
   // arrow is drawn as a dimension line from its origin (the reference it

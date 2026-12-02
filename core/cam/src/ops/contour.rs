@@ -70,6 +70,22 @@ pub struct ContourOp {
     /// (Fusion's ramp): round each closed outline going down all the way.
     #[serde(default)]
     pub ramp: Option<ContourRamp>,
+    /// Each outline's own side, in the order of `contours`: Outside or
+    /// Inside where its arrow was flipped (Fusion's contour arrow), the
+    /// outlines past the end of the list (all, when it is empty) on
+    /// `side`. With `side` On every outline is cut on its line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sides: Vec<Side>,
+}
+
+impl ContourOp {
+    /// The side outline `i` is cut on: its own, else the operation's.
+    pub fn side_of(&self, i: usize) -> Side {
+        match (self.side, self.sides.get(i)) {
+            (Side::On, _) | (_, None | Some(Side::On)) => self.side,
+            (_, Some(side)) => *side,
+        }
+    }
 }
 
 /// A ramp down the contour: the tool runs round each closed outline from
@@ -218,15 +234,16 @@ pub fn contour_loops(op: &ContourOp, tool: &Tool) -> Result<Vec<Contour>, CamErr
     // way that keeps the part on the tool's right (climb).
     let mut open_loops = Vec::new();
     if op.side != Side::On {
-        for c in op.contours.iter().filter(|c| !c.closed) {
+        for (i, c) in op.contours.iter().enumerate().filter(|(_, c)| !c.closed) {
+            let outside = op.side_of(i) == Side::Outside;
             let extended = extended(c, op.extension);
-            let offset = if op.side == Side::Outside { -d } else { d };
+            let offset = if outside { -d } else { d };
             let found: Vec<Contour> = extended
                 .to_pline()
                 .parallel_offset(offset)
                 .iter()
                 .filter(|p| p.vertex_count() > 1 && p.path_length() > 1e-3)
-                .map(|p| pline_contour(p, op.side == Side::Outside))
+                .map(|p| pline_contour(p, outside))
                 .collect();
             if found.is_empty() {
                 return Err(CamError::new(
@@ -236,34 +253,41 @@ pub fn contour_loops(op: &ContourOp, tool: &Tool) -> Result<Vec<Contour>, CamErr
             open_loops.extend(found);
         }
     }
-    let closed = || op.contours.iter().filter(|c| c.closed);
-    let mut loops: Vec<Contour> = match op.side {
-        Side::On => op.contours.clone(),
-        Side::Outside if closed().next().is_none() => Vec::new(),
-        Side::Outside => {
-            let shape = Shape::from_plines(closed().map(|c| c.oriented(true).to_pline()));
+    // The closed outlines on each side: those cut outside grow together
+    // as one shape, each cut inside shrinks on its own.
+    let closed_on = |side: Side| {
+        op.contours
+            .iter()
+            .enumerate()
+            .filter(move |(i, c)| c.closed && op.side_of(*i) == side)
+            .map(|(_, c)| c)
+    };
+    let mut loops: Vec<Contour> = if op.side == Side::On {
+        op.contours.clone()
+    } else {
+        let mut all = Vec::new();
+        if closed_on(Side::Outside).next().is_some() {
+            let shape =
+                Shape::from_plines(closed_on(Side::Outside).map(|c| c.oriented(true).to_pline()));
             // The material grows by `d`: the loops run round it the way
             // that leaves it on their right (climb).
-            shape_loops(
+            all.extend(shape_loops(
                 &shape.parallel_offset(-d, &ShapeOffsetOptions::default()),
                 true,
-            )
+            ));
         }
-        Side::Inside => {
-            let mut all = Vec::new();
-            for c in closed() {
-                let shape = Shape::from_plines([c.oriented(true).to_pline()]);
-                let found = shape_loops(
-                    &shape.parallel_offset(d, &ShapeOffsetOptions::default()),
-                    false,
-                );
-                if found.is_empty() {
-                    return Err(CamError::new("The tool does not fit inside an outline."));
-                }
-                all.extend(found);
+        for c in closed_on(Side::Inside) {
+            let shape = Shape::from_plines([c.oriented(true).to_pline()]);
+            let found = shape_loops(
+                &shape.parallel_offset(d, &ShapeOffsetOptions::default()),
+                false,
+            );
+            if found.is_empty() {
+                return Err(CamError::new("The tool does not fit inside an outline."));
             }
-            all
+            all.extend(found);
         }
+        all
     };
     loops.extend(open_loops);
     if op.direction == Direction::Conventional {
@@ -520,11 +544,36 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
 /// Whether the tool center at `p` with a circle of `radius` round it
 /// keeps `d` from the outlines on the side the operation cuts.
 fn clear_of_outlines(op: &ContourOp, d: f64, p: [f64; 2], radius: f64) -> bool {
-    let inside = op.contours.iter().any(|c| c.closed && c.contains(p));
-    let side_ok = match op.side {
-        Side::On => return false,
-        Side::Outside => !inside,
-        Side::Inside => inside,
+    if op.side == Side::On {
+        return false;
+    }
+    // Inside an outline cut outside: on the part. Inside one cut inside:
+    // in its opening. In none: clear where the outlines are cut outside.
+    let (mut in_inside, mut in_outside) = (false, false);
+    for (i, c) in op.contours.iter().enumerate() {
+        if c.closed && c.contains(p) {
+            match op.side_of(i) {
+                Side::Inside => in_inside = true,
+                _ => in_outside = true,
+            }
+        }
+    }
+    let any_closed_inside = op
+        .contours
+        .iter()
+        .enumerate()
+        .any(|(i, c)| c.closed && op.side_of(i) == Side::Inside);
+    let side_ok = if in_outside {
+        false
+    } else if in_inside {
+        true
+    } else {
+        !any_closed_inside
+            || op
+                .contours
+                .iter()
+                .enumerate()
+                .any(|(i, c)| c.closed && op.side_of(i) == Side::Outside)
     };
     side_ok && path::distance_to(&op.contours, p) >= d + radius - 1e-6
 }
@@ -667,6 +716,7 @@ mod tests {
             tabs: None,
             lead: None,
             extension: 0.0,
+            sides: Vec::new(),
             ramp: None,
         }
     }
@@ -1075,6 +1125,7 @@ mod open_beside_tests {
             lead: None,
             extension,
             ramp: None,
+            sides: Vec::new(),
         }
     }
 
@@ -1155,6 +1206,73 @@ mod open_beside_tests {
         assert!(contour_loops(&negative, &Tool::flat_end_mill(1, 6.0)).is_err());
     }
 
+    /// The x and y extent of a loop's vertices.
+    fn extent(c: &Contour) -> ([f64; 2], [f64; 2]) {
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for v in &c.vertices {
+            let p = v.pos();
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        (lo, hi)
+    }
+
+    #[test]
+    fn a_flipped_open_outline_is_cut_on_its_other_side() {
+        // Two lines with the part between them (y 0 to 20), each with the
+        // part on its left; the second one's arrow flipped.
+        let top = Contour::open(vec![Vertex::line(40.0, 20.0), Vertex::line(0.0, 20.0)]);
+        let mut o = op(Side::Outside, 0.0);
+        o.contours = vec![edge(), top];
+        o.sides = vec![Side::Outside, Side::Inside];
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let loops = contour_loops(&o, &tool).unwrap();
+        assert_eq!(loops.len(), 2);
+        let ys: Vec<f64> = loops.iter().map(|l| ends(l).0[1]).collect();
+        // The first 3 mm below its line (away from the part), the second
+        // 3 mm under its own (on the part's side).
+        assert!(
+            ys.iter().any(|y| (y + 3.0).abs() < 1e-6) && ys.iter().any(|y| (y - 17.0).abs() < 1e-6),
+            "{ys:?}"
+        );
+        // Unflipped, both away from the part.
+        o.sides.clear();
+        let ys: Vec<f64> = contour_loops(&o, &tool)
+            .unwrap()
+            .iter()
+            .map(|l| ends(l).0[1])
+            .collect();
+        assert!(
+            ys.iter().any(|y| (y + 3.0).abs() < 1e-6) && ys.iter().any(|y| (y - 23.0).abs() < 1e-6),
+            "{ys:?}"
+        );
+        // On the line the sides do not count.
+        o.side = Side::On;
+        o.sides = vec![Side::Inside, Side::Inside];
+        assert_eq!(o.side_of(0), Side::On);
+    }
+
+    #[test]
+    fn a_flipped_closed_outline_is_cut_inside_beside_one_cut_outside() {
+        let a = Contour::rectangle([0.0, 0.0], [20.0, 20.0]);
+        let b = Contour::rectangle([40.0, 0.0], [60.0, 20.0]);
+        let mut o = op(Side::Outside, 0.0);
+        o.contours = vec![a, b];
+        o.sides = vec![Side::Outside, Side::Inside];
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let loops = contour_loops(&o, &tool).unwrap();
+        assert_eq!(loops.len(), 2, "{loops:?}");
+        let mut extents: Vec<_> = loops.iter().map(extent).collect();
+        extents.sort_by(|p, q| p.0[0].total_cmp(&q.0[0]));
+        // The first grown by the radius, the second shrunk by it.
+        assert!((extents[0].0[0] + 3.0).abs() < 1e-6 && (extents[0].1[0] - 23.0).abs() < 1e-6);
+        assert!((extents[1].0[0] - 43.0).abs() < 1e-6 && (extents[1].1[0] - 57.0).abs() < 1e-6);
+        // Each runs climb: outside clockwise, inside counter-clockwise.
+        let toolpath = contour(&o, &tool).unwrap();
+        assert!(!toolpath.moves.is_empty());
+    }
+
     #[test]
     fn every_level_runs_the_same_way() {
         let path = contour(&op(Side::Outside, 0.0), &Tool::flat_end_mill(1, 6.0)).unwrap();
@@ -1212,6 +1330,7 @@ mod ramp_tests {
             tabs: None,
             lead: None,
             extension: 0.0,
+            sides: Vec::new(),
             ramp: Some(ramp),
         }
     }

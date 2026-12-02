@@ -44,6 +44,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <gp_Vec.hxx>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -1009,6 +1010,24 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
   return setup;
 }
 
+// A Contour's flipped outlines as typed ("1, 3"): their numbers, from 1.
+QJsonArray flippedOutlineNumbers(const CommandState& state) {
+  QList<int> numbers;
+  for (const QString& part : state.text(QStringLiteral("flipped_outlines")).split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+    bool ok = false;
+    const int number = part.trimmed().toInt(&ok);
+    if (ok && number > 0 && !numbers.contains(number)) {
+      numbers.append(number);
+    }
+  }
+  std::sort(numbers.begin(), numbers.end());
+  QJsonArray out;
+  for (const int number : numbers) {
+    out.append(number);
+  }
+  return out;
+}
+
 // The fields of cam_operation_add's `operation` (and cam_operation_edit's
 // changes) of `type` from its panel; empty with `why` when not complete.
 // `forAuto`: those the panel has so far, for its Auto values
@@ -1240,6 +1259,16 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   } else if (edit) {
     op.insert(QStringLiteral("contour_ramp"), QJsonValue(QJsonValue::Null));
   }
+  // The outlines cut on the other side of the line (Fusion's contour
+  // arrow flipped), by number; none on the line.
+  if (contour) {
+    const QJsonArray flipped = state.choice(QStringLiteral("side")) == QStringLiteral("on")
+                                   ? QJsonArray()
+                                   : flippedOutlineNumbers(state);
+    if (!flipped.isEmpty() || edit) {
+      op.insert(QStringLiteral("flipped_outlines"), flipped);
+    }
+  }
   // The run on past the ends of an open outline cut beside it (Fusion's
   // tangential extension); empty: none.
   if (contour) {
@@ -1330,6 +1359,51 @@ QJsonObject camAutoValues(CamAutoValues& cache, const CommandState& state, const
   qDebug().noquote() << QStringLiteral("CAM operation panel %1 Auto values: %2")
                             .arg(type, QString::fromUtf8(compactJson(cache.values)));
   return cache.values;
+}
+
+// A Contour panel's outlines with their arrows (cam_contour_outlines,
+// Fusion's contour arrow), asked once for each state of its fields.
+struct CamContourArrows {
+  QByteArray asked;
+  QJsonArray outlines;
+};
+
+QJsonArray camContourArrows(CamContourArrows& cache, const CommandState& state, const CommandContext& context,
+                            const QString& type) {
+  const int setup = state.choice(QStringLiteral("setup")).toInt();
+  if (setupOf(camData(state), setup).isEmpty() || state.choice(QStringLiteral("side")) == QStringLiteral("on")) {
+    return {};
+  }
+  QString why;
+  QString input;
+  const QJsonObject fields = operationFields(state, type, &why, &input, true);
+  if (fields.isEmpty() || fields.value(QStringLiteral("inputs")).toArray().isEmpty()) {
+    return {};
+  }
+  QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_contour_outlines")},
+                    {QStringLiteral("setup"), setup},
+                    {QStringLiteral("changes"), fields}};
+  const QJsonObject edited = state.object(QStringLiteral("edited"));
+  if (!edited.isEmpty()) {
+    asked.insert(QStringLiteral("operation"), idOf(edited));
+  }
+  const QByteArray key = compactJson(asked);
+  if (key == cache.asked) {
+    return cache.outlines;
+  }
+  cache.asked = key;
+  cache.outlines = QJsonArray();
+  try {
+    const QJsonObject answer = context.query(asked).toObject();
+    cache.outlines = answer.value(QStringLiteral("outlines")).toArray();
+    if (answer.contains(QStringLiteral("error"))) {
+      qDebug().noquote() << QStringLiteral("CAM contour arrows: %1").arg(answer.value(QStringLiteral("error")).toString());
+    }
+  } catch (const std::exception& e) {
+    qWarning().noquote() << QStringLiteral("CAM contour arrows not read: %1").arg(QString::fromUtf8(e.what()));
+  }
+  qDebug().noquote() << QStringLiteral("CAM contour arrows: %1 outline(s)").arg(cache.outlines.size());
+  return cache.outlines;
 }
 
 // An Auto value as its field shows it, in the design's unit (rpm as a
@@ -2881,6 +2955,44 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                   QStringLiteral("outside"))
                           .withOnChange(recheckTool)
                           .withTooltip(tr("Which side of the outline the tool runs on")));
+    // Fusion's contour arrows: one on each outline in the view, pointing
+    // to the side the tool runs on; a click turns it over, so that one
+    // Contour cuts some outlines on one side and some on the other.
+    const auto arrowCache = std::make_shared<CamContourArrows>();
+    InputDef flipped =
+        textInput(QStringLiteral("flipped_outlines"), tr("Flipped Outlines"), QString())
+            .withTooltip(tr("The outlines cut on the other side of the line from the Side, by number: click the "
+                            "arrows on the outlines in the view to flip them"))
+            .withVisible([](const CommandState& state) {
+              return state.choice(QStringLiteral("side")) != QStringLiteral("on");
+            })
+            .withToggles([arrowCache, type](const CommandState& state, const CommandContext& context,
+                                            const QJsonObject&) {
+              std::vector<Manipulator> arrows;
+              for (const QJsonValue& value : camContourArrows(*arrowCache, state, context, type)) {
+                const QJsonObject outline = value.toObject();
+                const QJsonArray at = outline.value(QStringLiteral("at")).toArray();
+                const QJsonArray toward = outline.value(QStringLiteral("toward")).toArray();
+                if (at.size() != 3 || toward.size() != 3) {
+                  continue;
+                }
+                const gp_Vec way(toward[0].toDouble(), toward[1].toDouble(), toward[2].toDouble());
+                if (way.Magnitude() < 1e-9) {
+                  continue;
+                }
+                Manipulator arrow;
+                arrow.kind = Manipulator::Kind::Toggle;
+                arrow.pointing = true;
+                arrow.origin = gp_Pnt(at[0].toDouble(), at[1].toDouble(), at[2].toDouble());
+                arrow.direction = gp_Dir(way);
+                arrow.element = outline.value(QStringLiteral("number")).toInt();
+                arrow.on = outline.value(QStringLiteral("flipped")).toBool();
+                arrows.push_back(arrow);
+              }
+              return arrows;
+            });
+    flipped.togglesUnpreviewed = true; // the panel shows no feature preview
+    def.inputs.append(flipped);
   }
   // The tools the operation's generator takes (mitcad#2590); Drill any.
   InputDef toolInput = choiceInput(QStringLiteral("tool"), tr("Tool"), {}, QString())
@@ -3267,6 +3379,11 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                  ValueKind::Length, context);
     const QJsonObject ramp = op.value(QStringLiteral("contour_ramp")).toObject();
     state.setChecked(QStringLiteral("contour_ramp"), !ramp.isEmpty());
+    QStringList flippedTexts;
+    for (const QJsonValue& number : op.value(QStringLiteral("flipped_outlines")).toArray()) {
+      flippedTexts << QString::number(number.toInt());
+    }
+    state.setText(QStringLiteral("flipped_outlines"), flippedTexts.join(QStringLiteral(", ")));
     if (!ramp.isEmpty()) {
       loadCamValue(state, QStringLiteral("contour_ramp_angle"), ramp.value(QStringLiteral("angle")), ValueKind::Angle,
                    context);

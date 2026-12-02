@@ -208,6 +208,22 @@ pub(super) struct OperationAutoQuery {
     changes: Box<CamOperationInput>,
 }
 
+/// The `cam_contour_outlines` query: a Contour's outlines with their
+/// arrows (Fusion's contour arrow).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ContourOutlinesQuery {
+    /// The setup the operation is in, or goes into.
+    setup: SetupRef,
+    /// The operation edited; a new one when left out.
+    #[serde(default)]
+    operation: Option<u32>,
+    /// Its fields as `cam_operation_add` or `cam_operation_edit` takes
+    /// them (a new one's with its `kind`).
+    #[serde(default)]
+    changes: Box<CamOperationInput>,
+}
+
 /// The `cam_operations` query.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -582,6 +598,15 @@ pub(super) fn operation_auto<K: Kernel>(
     query: OperationAutoQuery,
 ) -> Result<Value, ApiError> {
     Ok(doc.cam_operation_auto_json(&query.setup, query.operation, *query.changes)?)
+}
+
+/// The `cam_contour_outlines` query: a Contour's outlines, each with an
+/// arrow to the side the tool runs on.
+pub(super) fn contour_outlines<K: Kernel>(
+    doc: &Document<K>,
+    query: ContourOutlinesQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_contour_outlines_json(&query.setup, query.operation, *query.changes)?)
 }
 
 /// The `cam_operations` query.

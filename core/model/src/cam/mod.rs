@@ -1801,6 +1801,11 @@ pub struct CamOperation {
     pub tangential_extension: Option<CamValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contour_ramp: Option<ContourRamp>,
+    /// A Contour's outlines cut on the other side of the line from its
+    /// Side (Fusion's contour arrow flipped), by number from 1 in the order
+    /// `cam_contour_outlines` gives them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flipped_outlines: Vec<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -2555,6 +2560,12 @@ pub fn check_operation(op: &CamOperation) -> Result<(), String> {
     if op.tangential_extension.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
         return Err("Only a Contour runs on past the ends of an open outline.".to_owned());
     }
+    if !op.flipped_outlines.is_empty() && !matches!(op.kind, OperationKind::Contour { .. }) {
+        return Err("Only a Contour's outlines are flipped to their other side.".to_owned());
+    }
+    if op.flipped_outlines.contains(&0) {
+        return Err("Flipped outlines are numbered from 1.".to_owned());
+    }
     if op.contour_ramp.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
         return Err("Only a Contour ramps down its outlines.".to_owned());
     }
@@ -2818,6 +2829,8 @@ pub struct CamOperationInput {
     #[serde(default, deserialize_with = "double")]
     pub contour_ramp: Option<Option<ContourRamp>>,
     #[serde(default)]
+    pub flipped_outlines: Option<Vec<u32>>,
+    #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
     #[serde(default, deserialize_with = "double")]
@@ -2890,6 +2903,11 @@ impl CamOperationInput {
         }
         if let Some(ramp) = self.contour_ramp {
             op.contour_ramp = ramp;
+        }
+        if let Some(mut flipped) = self.flipped_outlines {
+            flipped.sort_unstable();
+            flipped.dedup();
+            op.flipped_outlines = flipped;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;

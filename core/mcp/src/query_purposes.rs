@@ -833,6 +833,10 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
         "Gives where a face picked for lathe threading lies in a lathe setup's work coordinates: its start and end along the axis and its diameter, without changing the design.",
     ),
     (
+        "cam_contour_outlines",
+        "Gives a new or edited 2D Contour's outlines, numbered, each with an arrow at its middle pointing to the side of the line the tool runs on and whether it is flipped from the operation's Side, without changing the design.",
+    ),
+    (
         "cam_operation_auto",
         "Gives the values a new or edited milling operation takes for its empty fields, such as its heights, bottom, step down, feeds and stepover, with where each comes from, without changing the design.",
     ),

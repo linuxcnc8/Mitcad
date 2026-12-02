@@ -175,3 +175,71 @@ fn a_contour_ramps_down_round_a_closed_outline() {
     let e = doc.command(&pocket.to_string()).unwrap_err().to_string();
     assert!(e.contains("Only a Contour ramps down its outlines"), "{e}");
 }
+
+/// Fusion's contour arrow: an outline flipped is cut on the other side of
+/// its line from the operation's Side; `cam_contour_outlines` gives each
+/// outline's arrow at its middle, pointing to the side the tool runs on,
+/// for a new operation's fields as for a saved one.
+#[test]
+fn a_flipped_outline_is_cut_on_its_other_side_and_its_arrow_says_so() {
+    let mut doc = part(0.0, 30.0);
+    let arrows = |doc: &Document<MockKernel>, changes: Value| {
+        query(
+            doc,
+            json!({"query": "cam_contour_outlines", "setup": 1, "changes": changes}),
+        )
+    };
+    let unflipped = arrows(&doc, contour("outside", None));
+    let o = &unflipped["outlines"][0];
+    assert_eq!(o["number"], json!(1), "{unflipped}");
+    assert_eq!(o["flipped"], json!(false), "{unflipped}");
+    assert_eq!(o["side"], json!("outside"), "{unflipped}");
+    let at: Vec<f64> = o["at"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert!(
+        (at[0] - 40.0).abs() < 1e-6 && (at[1] - 15.0).abs() < 1e-6 && (at[2] - 10.0).abs() < 1e-6,
+        "{unflipped}"
+    );
+    // Away from the box (+x).
+    assert!(
+        (o["toward"][0].as_f64().unwrap() - 1.0).abs() < 1e-6,
+        "{unflipped}"
+    );
+
+    let mut flipped = contour("outside", None);
+    flipped["flipped_outlines"] = json!([1]);
+    let shown = arrows(&doc, flipped.clone());
+    let o = &shown["outlines"][0];
+    assert_eq!(o["flipped"], json!(true), "{shown}");
+    assert_eq!(o["side"], json!("inside"), "{shown}");
+    assert!(
+        (o["toward"][0].as_f64().unwrap() + 1.0).abs() < 1e-6,
+        "{shown}"
+    );
+
+    // The toolpath on the part's side, as Inside cuts it.
+    let b = cut_bounds(&mut doc, flipped).unwrap();
+    assert!(
+        (b[0][0] - 37.0).abs() < 1e-6 && (b[1][0] - 37.0).abs() < 1e-6,
+        "{b:?}"
+    );
+    let operations = query(&doc, json!({"query": "cam_operations", "setup": 1}));
+    assert_eq!(
+        operations["operations"][0]["flipped_outlines"],
+        json!([1]),
+        "{operations}"
+    );
+    // On the line nothing is flipped and no arrows are shown.
+    let on = arrows(&doc, contour("on", None));
+    assert_eq!(on["outlines"], json!([]), "{on}");
+    // Only a Contour's.
+    let drill = json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+        "kind": {"type": "drill"}, "tool": 2, "flipped_outlines": [1],
+        "inputs": [{"kind": "point", "at": {"point": [20, 15, 10]}}]}});
+    let e = doc.command(&drill.to_string()).unwrap_err().to_string();
+    assert!(e.contains("Only a Contour's outlines are flipped"), "{e}");
+}
