@@ -507,3 +507,77 @@ fn order_by_step_is_a_pockets_and_final_depth_a_contours() {
         assert!(refused.is_err(), "{refused:?}");
     }
 }
+
+/// The lowest point an operation's toolpath reaches.
+fn lowest(doc: &Document<MockKernel>, index: usize) -> f64 {
+    let paths = query(doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    paths["operations"][index]["toolpath"]["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| number(&m["to"][2]))
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn axial_stock_to_leave_cuts_the_floor_that_much_higher_and_is_cleared_by_an_edit() {
+    let region = json!([{"kind": "region", "sketch": "F3", "region": R}]);
+    for kind in [
+        json!({"type": "pocket"}),
+        json!({"type": "contour", "side": "outside"}),
+        json!({"type": "adaptive"}),
+    ] {
+        let mut doc = block();
+        let added = command(
+            &mut doc,
+            json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+                "kind": kind, "tool": 1, "inputs": region, "depths": {"bottom": -2},
+                "axial_stock_to_leave": 0.5}}),
+        );
+        let id = added["operation"].clone();
+        let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+        let op = &generated["setups"][0]["operations"][0];
+        assert_eq!(op["state"], json!("up_to_date"), "{kind}: {op}");
+        assert!((lowest(&doc, 0) + 1.5).abs() < 1e-9, "{kind}");
+        let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+        assert_eq!(
+            sim["rapid_cuts"],
+            json!([]),
+            "{kind}: {}",
+            sim["rapid_cuts"]
+        );
+
+        command(
+            &mut doc,
+            json!({"cmd": "cam_operation_edit", "operation": id, "changes": {
+                "axial_stock_to_leave": null}}),
+        );
+        command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+        assert!((lowest(&doc, 0) + 2.0).abs() < 1e-9, "{kind}");
+    }
+}
+
+#[test]
+fn axial_stock_to_leave_is_refused_below_0_up_to_the_top_and_off_a_2d_operation() {
+    let region = json!([{"kind": "region", "sketch": "F3", "region": R}]);
+    for axial in [-0.5, 2.0, 3.0] {
+        let mut doc = block();
+        command(
+            &mut doc,
+            json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+                "kind": {"type": "pocket"}, "tool": 1, "inputs": region, "depths": {"bottom": -2},
+                "axial_stock_to_leave": axial}}),
+        );
+        let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+        let op = &generated["setups"][0]["operations"][0];
+        assert_eq!(op["state"], json!("failed"), "{axial}: {op}");
+    }
+    let mut doc = block();
+    let refused = doc.command(
+        &json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "kind": {"type": "facing"}, "tool": 1, "depths": {"bottom": -1},
+            "axial_stock_to_leave": 0.5}})
+        .to_string(),
+    );
+    assert!(refused.is_err(), "{refused:?}");
+}

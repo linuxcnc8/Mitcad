@@ -1649,6 +1649,24 @@ impl<K: Kernel> Document<K> {
         let heights = json!({"clearance": clearance, "retract": retract});
         let cutting = json!({"spindle_rpm": rpm, "feed": feed, "plunge_feed": plunge});
         let depths = |bottom: f64| json!({"top": top, "bottom": bottom, "step_down": step_down});
+        // Axial (floor) Stock to Leave: the bottom raised by it; left out,
+        // the bottom as it is.
+        let axial = self.cam_value(&op.axial_stock_to_leave, Length)?;
+        if axial.is_some_and(|a| !(a.is_finite() && a >= 0.0)) {
+            return Err("Axial (floor) Stock to Leave can't be below 0.".to_owned());
+        }
+        let floor = |bottom: f64| -> Result<f64, String> {
+            let Some(a) = axial else {
+                return Ok(bottom);
+            };
+            if bottom + a >= top - 1e-9 {
+                return Err(
+                    "The Axial (floor) Stock to Leave leaves nothing to cut: it reaches the top."
+                        .to_owned(),
+                );
+            }
+            Ok(bottom + a)
+        };
         let extra = self.cam_engine_options(op, tool.diameter)?;
         let mut resolved_bottom = None;
         let on_mill = machine.machine.lathe.is_none();
@@ -1691,6 +1709,7 @@ impl<K: Kernel> Document<K> {
                 let (contours, sides) = self.cam_contour_sides(op, setup, sf, source, *side)?;
                 let bottom =
                     resolve_bottom(&|| self.cam_contour_bottom(op, sf, source, *side, top))?;
+                let bottom = floor(bottom)?;
                 run::<ContourOp>(
                     json!({"contours": contours, "side": side, "sides": sides, "direction": op.direction,
                            "depths": depths(bottom), "heights": heights,
@@ -1717,6 +1736,7 @@ impl<K: Kernel> Document<K> {
                             return Err("The operation has no depth: set its bottom.".to_owned());
                         }
                     };
+                    let bottom = floor(bottom)?;
                     // The stepover only spaces a pocket's offset loops:
                     // adaptive clearing and rest machining have none, and
                     // one an older design saved with them is not used
@@ -2531,6 +2551,19 @@ impl<K: Kernel> Document<K> {
         if op.order_by_step && !matches!(op.kind, OperationKind::Pocket) {
             return Err(invalid("Order by Step is a Pocket's."));
         }
+        if op.axial_stock_to_leave.is_some()
+            && !matches!(
+                op.kind,
+                OperationKind::Contour { .. }
+                    | OperationKind::Pocket
+                    | OperationKind::Adaptive { .. }
+                    | OperationKind::Rest { .. }
+            )
+        {
+            return Err(invalid(
+                "Axial (floor) Stock to Leave is a Contour's, Pocket's, Adaptive's or Rest's.",
+            ));
+        }
         if op
             .finishing_stepdowns
             .as_ref()
@@ -2749,6 +2782,7 @@ impl<K: Kernel> Document<K> {
             cutting: Default::default(),
             stepover: None,
             stock_to_leave: None,
+            axial_stock_to_leave: None,
             direction: Default::default(),
             spindle: Default::default(),
             coolant: Default::default(),

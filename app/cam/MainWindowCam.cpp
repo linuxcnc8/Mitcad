@@ -1202,7 +1202,11 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       op.insert(QStringLiteral("kind"), adaptive);
     }
   }
-  optional("stock_to_leave", contour || clears(type) || surface, MainWindow::tr("Stock to Leave"));
+  // Fusion's names: Radial (wall) and Axial (floor) Stock to Leave on the
+  // 2D operations; the 3-axis ones keep one Stock to Leave all round.
+  optional("stock_to_leave", contour || clears(type) || surface,
+           surface ? MainWindow::tr("Stock to Leave") : MainWindow::tr("Radial (wall) Stock to Leave"));
+  optional("axial_stock_to_leave", contour || clears(type), MainWindow::tr("Axial (floor) Stock to Leave"));
   if (!drill && !raster) {
     op.insert(QStringLiteral("direction"), state.choice(QStringLiteral("direction")));
   }
@@ -3321,9 +3325,19 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withTooltip(tr("The largest arc of the tool's edge in the material; empty: 45°")));
   }
   if (contour || clearing || surface) {
-    def.inputs.append(valueInput(QStringLiteral("stock_to_leave"), tr("Stock to Leave"), ValueKind::Length, QString())
+    def.inputs.append(valueInput(QStringLiteral("stock_to_leave"),
+                                 surface ? tr("Stock to Leave") : tr("Radial (wall) Stock to Leave"), ValueKind::Length,
+                                 QString())
                           .withAutoFromModel(worked("stock_to_leave"))
                           .withTooltip(tr("Material left on the walls for a finishing pass")));
+  }
+  if (contour || clearing) {
+    def.inputs.append(valueInput(QStringLiteral("axial_stock_to_leave"), tr("Axial (floor) Stock to Leave"),
+                                 ValueKind::Length, QString())
+                          .withAutoFromModel([](const CommandState&, const CommandContext& context) {
+                            return cmd::lengthText(0.0, context);
+                          })
+                          .withTooltip(tr("Material left on the floor: the bottom is cut this much higher; empty: none")));
   }
   if (!drill && !raster) {
     def.inputs.append(choiceInput(QStringLiteral("direction"), tr("Direction"),
@@ -3557,6 +3571,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     loadCamValue(state, QStringLiteral("stepover"), op.value(QStringLiteral("stepover")), ValueKind::Length, context);
     loadCamValue(state, QStringLiteral("stock_to_leave"), op.value(QStringLiteral("stock_to_leave")), ValueKind::Length,
                  context);
+    loadCamValue(state, QStringLiteral("axial_stock_to_leave"), op.value(QStringLiteral("axial_stock_to_leave")),
+                 ValueKind::Length, context);
     for (const char* key : {"direction", "spindle", "coolant"}) {
       const QString chosen = str(op, key);
       if (!chosen.isEmpty()) {

@@ -1868,6 +1868,10 @@ pub struct CamOperation {
     pub stepover: Option<CamValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock_to_leave: Option<CamValue>,
+    /// Axial (floor) Stock to Leave (Fusion's name): a Contour, Pocket,
+    /// Adaptive or Rest stops this far above its bottom; 0 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axial_stock_to_leave: Option<CamValue>,
     #[serde(default)]
     pub direction: Direction,
     #[serde(default)]
@@ -2020,6 +2024,7 @@ impl CamOperation {
             (&self.cutting.plunge_feed, Length),
             (&self.stepover, Length),
             (&self.stock_to_leave, Length),
+            (&self.axial_stock_to_leave, Length),
         ] {
             if let Some(value) = value {
                 out.push((value, kind));
@@ -2150,6 +2155,7 @@ impl CamOperation {
             (&mut self.cutting.plunge_feed, Length),
             (&mut self.stepover, Length),
             (&mut self.stock_to_leave, Length),
+            (&mut self.axial_stock_to_leave, Length),
         ] {
             if let Some(value) = value {
                 out.push((value, kind));
@@ -2953,6 +2959,8 @@ pub struct CamOperationInput {
     pub stepover: Option<Option<CamValue>>,
     #[serde(default, deserialize_with = "double")]
     pub stock_to_leave: Option<Option<CamValue>>,
+    #[serde(default, deserialize_with = "double")]
+    pub axial_stock_to_leave: Option<Option<CamValue>>,
     #[serde(default)]
     pub direction: Option<Direction>,
     #[serde(default)]
@@ -3036,6 +3044,9 @@ impl CamOperationInput {
         }
         if let Some(stock) = self.stock_to_leave {
             op.stock_to_leave = stock;
+        }
+        if let Some(stock) = self.axial_stock_to_leave {
+            op.axial_stock_to_leave = stock;
         }
         if let Some(direction) = self.direction {
             op.direction = direction;

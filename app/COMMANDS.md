@@ -31496,7 +31496,10 @@ every program starts with the same notice as comments.
   (Adaptive Clearing, the kind's `max_engagement` in degrees; empty
   shows `Auto (45°)`, the default, as a model-read Auto value; a value
   not more than 0° or not less than 180° is refused at the field),
-  Stock to Leave, Direction, Spindle, Coolant, Entry (Plunge,
+  Stock to Leave (labelled Radial (wall) Stock to Leave on the Contour,
+  Pocket, Adaptive and Rest, as Fusion names it), Axial (floor) Stock to
+  Leave (those four: the floor left this much high; empty shows Auto,
+  0 mm), Direction, Spindle, Coolant, Entry (Plunge,
   Ramp with its angle, Helix with its radius and angle), Lead in and out
   with its radius, Ramp down the contour with its Ramping Angle (2 deg)
   and Maximum Ramp Stepdown (empty Step Down; the model's

@@ -20375,7 +20375,11 @@ step that recomputes nothing (none when nothing changes).
   `occurrence` (above); `depths` `{top, bottom,
   step_down}`, `heights` `{clearance, retract}`, `cutting` `{spindle_rpm,
   feed, plunge_feed}` (the tool's where left out), `stepover`,
-  `stock_to_leave`, `direction` (`climb`, `conventional`), `spindle`
+  `stock_to_leave`, `axial_stock_to_leave` (Fusion's Axial (floor) Stock
+  to Leave, a Contour's, Pocket's, Adaptive's or Rest's: the bottom cut
+  this much higher, the floor left for a finishing pass; not below 0, and
+  refused when it reaches the top; none: 0, the bottom as it is),
+  `direction` (`climb`, `conventional`), `spindle`
   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",
   "radius", "angle"}`), `tabs` `{count, width, height}` (contours), `lead`
