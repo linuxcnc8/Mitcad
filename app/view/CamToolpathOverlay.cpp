@@ -44,8 +44,9 @@ Quantity_Color lineColor(const QColor& color) {
 }
 
 // A look's colour role, line type and width. The roles are the view's
-// own: rapids as hidden edges, cuts as an inspection's target, entries as
-// the second input's, the current operation as a feature's input lines.
+// own: rapids as hidden edges, cuts as an inspection's target, plunges as
+// the second input's, ramps red as an error's lines, the current
+// operation as a feature's input lines.
 struct LineLook {
   ColorRole role;
   Aspect_TypeOfLine type;
@@ -60,6 +61,10 @@ LineLook lookOf(Look look) {
     return {ColorRole::PreviewTarget, Aspect_TOL_SOLID, 1.5};
   case Look::Entry:
     return {ColorRole::Input2, Aspect_TOL_SOLID, 1.5};
+  case Look::Ramp:
+    // Going down along the way (ramps, helices, a ramp down the contour)
+    // in red, so that they stand apart from the cuts and the plunges.
+    return {ColorRole::ErrorBorder, Aspect_TOL_SOLID, 1.5};
   case Look::Stale:
     return {ColorRole::HiddenEdge, Aspect_TOL_DOT, 1.0};
   case Look::Current:

@@ -20366,7 +20366,18 @@ step that recomputes nothing (none when nothing changes).
   `{radius}`, `tangential_extension` (a Contour's: how far the tool runs on
   past each end of an open outline cut beside it, straight along it, as
   Fusion's tangential extension; none: 0; on another operation "Only a
-  Contour runs on past the ends of an open outline."), `suppressed`. A
+  Contour runs on past the ends of an open outline."), `contour_ramp`
+  `{angle, max_stepdown}` (a Contour's ramp down the contour, Fusion's
+  ramp: round each closed outline going down steadily at `angle` from the
+  top to the bottom, at most `max_stepdown` a turn, the step down when
+  left out, evenly over the depth, then once round at the bottom; in
+  place of the passes at set depths and of the entry; the only plunge is
+  down to the top, through the air. Refused: holding tabs with it
+  ("Holding tabs need passes at set depths: cut without the ramp down the
+  contour."), an open outline ("A ramp down the contour runs round closed
+  outlines: ramp in at the start instead (Entry: Ramp)."), an angle not
+  between 0 and 90 degrees, another operation ("Only a Contour ramps down
+  its outlines.")), `suppressed`. A
   Contour outside or inside an open outline (an open chain of edges or
   sketch curves) cuts beside it: outside is the side away from the part,
   inside the part's side, whichever way the outline runs; the part's side

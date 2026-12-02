@@ -222,6 +222,7 @@ fn plate() -> Program {
             tabs: None,
             lead: None,
             extension: 0.0,
+            ramp: None,
         },
         &t1,
     )
@@ -411,6 +412,7 @@ fn plate_of_many_ways() -> Program {
                 length: 2.0,
             }),
             extension: 0.0,
+            ramp: None,
         },
         &t1,
     )

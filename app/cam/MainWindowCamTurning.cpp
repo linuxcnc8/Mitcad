@@ -983,7 +983,8 @@ QString MainWindow::previewCamPointsProfile(const QJsonObject& def) {
     }
   }
   qInfo().noquote() << QStringLiteral("CAM points profile drawn: %1 line(s)%2")
-                           .arg((m_camPointsPreview.feeds.size() + m_camPointsPreview.entries.size()) / 6)
+                           .arg((m_camPointsPreview.feeds.size() + m_camPointsPreview.entries.size() +
+                                 m_camPointsPreview.ramps.size()) / 6)
                            .arg(refused.isEmpty() ? QString() : QStringLiteral(", ") + refused);
   drawCamScene();
   return refused;

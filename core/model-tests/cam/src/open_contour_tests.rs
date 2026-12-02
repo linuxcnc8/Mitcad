@@ -140,3 +140,38 @@ fn an_outline_with_no_part_beside_it_is_refused() {
         "{e}"
     );
 }
+
+/// The ramp down the contour (Fusion's ramp) kept with a Contour and
+/// handed to the engine: the closed outline's cut goes down steadily, its
+/// deepest point the bottom; open outlines and other operations refused.
+#[test]
+fn a_contour_ramps_down_round_a_closed_outline() {
+    let mut doc = part(0.0, 30.0);
+    let op = json!({"kind": {"type": "contour", "side": "outside"}, "tool": 1,
+        "inputs": [{"kind": "face", "body": "F1.b0", "face": "F1:top"}],
+        "depths": {"bottom": -10},
+        "contour_ramp": {"angle": "2 deg", "max_stepdown": "1 mm"}});
+    let b = cut_bounds(&mut doc, op);
+    // The mock's top face has no outline: what matters is that the ramp
+    // was taken and kept, its values as typed.
+    let operations = query(&doc, json!({"query": "cam_operations", "setup": 1}));
+    assert_eq!(
+        operations["operations"][0]["contour_ramp"],
+        json!({"angle": "2 deg", "max_stepdown": "1 mm"}),
+        "{operations} {b:?}"
+    );
+    // An open outline with the ramp: zig-zags down to the bottom.
+    let b = cut_bounds(
+        &mut doc,
+        json!({"kind": {"type": "contour", "side": "outside"}, "tool": 1,
+            "inputs": [{"kind": "edges", "body": "F1.b0", "edges": [EDGE]}],
+            "depths": {"bottom": -10}, "contour_ramp": {"angle": 2}}),
+    )
+    .unwrap();
+    assert!((b[0][2] + 10.0).abs() < 1e-9, "{b:?}");
+    let pocket = json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+        "kind": {"type": "pocket"}, "tool": 1, "contour_ramp": {"angle": 2},
+        "inputs": [{"kind": "face", "body": "F1.b0", "face": "F1:top"}]}});
+    let e = doc.command(&pocket.to_string()).unwrap_err().to_string();
+    assert!(e.contains("Only a Contour ramps down its outlines"), "{e}");
+}

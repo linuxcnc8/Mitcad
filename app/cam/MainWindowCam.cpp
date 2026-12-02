@@ -1223,6 +1223,23 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   } else if (edit) {
     op.insert(QStringLiteral("lead"), QJsonValue(QJsonValue::Null));
   }
+  // A ramp down the contour (Fusion's ramp) in place of the passes at
+  // set depths: its angle and the most it goes down a turn.
+  if (contour && state.checked(QStringLiteral("contour_ramp"))) {
+    QJsonObject ramp{{QStringLiteral("angle"), value("contour_ramp_angle", ValueKind::Angle, MainWindow::tr("Ramping Angle"))}};
+    const QJsonValue stepdown =
+        value("contour_ramp_stepdown", ValueKind::Length, MainWindow::tr("Maximum Ramp Stepdown"));
+    if (!stepdown.isNull()) {
+      ramp.insert(QStringLiteral("max_stepdown"), stepdown);
+    }
+    const QJsonValue rampFeed = value("contour_ramp_feed", ValueKind::Length, MainWindow::tr("Ramp Feedrate"));
+    if (!rampFeed.isNull()) {
+      ramp.insert(QStringLiteral("feed"), rampFeed);
+    }
+    op.insert(QStringLiteral("contour_ramp"), ramp);
+  } else if (edit) {
+    op.insert(QStringLiteral("contour_ramp"), QJsonValue(QJsonValue::Null));
+  }
   // The run on past the ends of an open outline cut beside it (Fusion's
   // tangential extension); empty: none.
   if (contour) {
@@ -2712,8 +2729,12 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       recheckBiggerTool(state);
     }
   };
-  const auto entryIs = [](const char* kind) {
-    return [kind](const CommandState& state) { return state.choice(QStringLiteral("entry")) == QLatin1String(kind); };
+  // The ramp down the contour takes the entry's place: no entry with it.
+  const auto entryShown = [](const CommandState& state) { return !state.checked(QStringLiteral("contour_ramp")); };
+  const auto entryIs = [entryShown](const char* kind) {
+    return [kind, entryShown](const CommandState& state) {
+      return entryShown(state) && state.choice(QStringLiteral("entry")) == QLatin1String(kind);
+    };
   };
   // The empty fields show what the toolpath takes for them, with where it
   // comes from as their tooltip (cam_operation_auto, mitcad#2813); plain
@@ -3058,7 +3079,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                    {QStringLiteral("helix"), QStringLiteral("Helix")}},
                                   QStringLiteral("plunge"))
                           .withHeading(tr("Entry"))
-                          .withTooltip(tr("How the tool goes down into the material")));
+                          .withTooltip(tr("How the tool goes down into the material"))
+                          .withVisible(entryShown));
     def.inputs.append(valueInput(QStringLiteral("ramp_angle"), tr("Ramp Angle"), ValueKind::Angle, QStringLiteral("3 deg"))
                           .withVisible(entryIs("ramp")));
     def.inputs.append(valueInput(QStringLiteral("helix_radius"), tr("Helix Radius"), ValueKind::Length, QString())
@@ -3073,6 +3095,24 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     const auto checked = [](const char* id) {
       return [id](const CommandState& state) { return state.checked(QLatin1String(id)); };
     };
+    def.inputs.append(checkInput(QStringLiteral("contour_ramp"), tr("Ramp down the contour"))
+                          .withTooltip(tr("Round each closed outline going down steadily from the top to the bottom, "
+                                          "then once round at the bottom, in place of passes at set depths")));
+    def.inputs.append(valueInput(QStringLiteral("contour_ramp_angle"), tr("Ramping Angle"), ValueKind::Angle, QStringLiteral("2 deg"))
+                          .withVisible(checked("contour_ramp")));
+    def.inputs.append(valueInput(QStringLiteral("contour_ramp_stepdown"), tr("Maximum Ramp Stepdown"), ValueKind::Length, QString())
+                          .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("Step Down"); })
+                          .withTooltip(tr("The most it goes down in one turn round the outline"))
+                          .withVisible(checked("contour_ramp")));
+    // Empty: the cutting feed, as typed or the tool's.
+    const auto rampFeedWorked = worked("feed");
+    def.inputs.append(valueInput(QStringLiteral("contour_ramp_feed"), tr("Ramp Feedrate"), ValueKind::Length, QString())
+                          .withAutoFromModel([rampFeedWorked](const CommandState& state, const CommandContext& context) {
+                            const QString typed = state.text(QStringLiteral("feed")).trimmed();
+                            return typed.isEmpty() ? rampFeedWorked(state, context) : typed;
+                          })
+                          .withTooltip(tr("The feed of the turns going down; empty: the cutting feed"))
+                          .withVisible(checked("contour_ramp")));
     def.inputs.append(checkInput(QStringLiteral("lead"), tr("Lead in and out"))
                           .withTooltip(tr("Arcs into and out of the wall")));
     def.inputs.append(valueInput(QStringLiteral("lead_radius"), tr("Lead Radius"), ValueKind::Length, QStringLiteral("2 mm"))
@@ -3225,6 +3265,16 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     }
     loadCamValue(state, QStringLiteral("tangential_extension"), op.value(QStringLiteral("tangential_extension")),
                  ValueKind::Length, context);
+    const QJsonObject ramp = op.value(QStringLiteral("contour_ramp")).toObject();
+    state.setChecked(QStringLiteral("contour_ramp"), !ramp.isEmpty());
+    if (!ramp.isEmpty()) {
+      loadCamValue(state, QStringLiteral("contour_ramp_angle"), ramp.value(QStringLiteral("angle")), ValueKind::Angle,
+                   context);
+      loadCamValue(state, QStringLiteral("contour_ramp_stepdown"), ramp.value(QStringLiteral("max_stepdown")),
+                   ValueKind::Length, context);
+      loadCamValue(state, QStringLiteral("contour_ramp_feed"), ramp.value(QStringLiteral("feed")), ValueKind::Length,
+                   context);
+    }
   };
   def.build = [type](const CommandState& state, const CommandContext&) -> Built {
     if (setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).isEmpty()) {
@@ -3542,6 +3592,7 @@ void MainWindow::updateCamToolpaths() {
             answer.value(QStringLiteral("toolpath")).toObject().value(QStringLiteral("moves")).toArray(), frame, at);
         m_camProfileLines.insert(m_camProfileLines.end(), lines.feeds.begin(), lines.feeds.end());
         m_camProfileLines.insert(m_camProfileLines.end(), lines.entries.begin(), lines.entries.end());
+        m_camProfileLines.insert(m_camProfileLines.end(), lines.ramps.begin(), lines.ramps.end());
         ++profilesShown;
       } catch (const std::exception& e) {
         qWarning().noquote() << QStringLiteral("CAM points profile %1 not drawn: %2")
@@ -3590,6 +3641,15 @@ void MainWindow::updateCamToolpaths() {
       lines.operation = idOf(op);
       lines.stale = stale.contains(lines.operation);
       lines.lines = cam::pathLines(path, frame, at);
+      if (answer.value(QStringLiteral("turning")).toBool()) {
+        // A lathe's toolpaths keep their look: going down there is along
+        // the axis, every cut toward the chuck, not a ramp.
+        cam::PathLines& l = lines.lines;
+        l.entries.insert(l.entries.end(), l.ramps.begin(), l.ramps.end());
+        l.entryMoves += l.rampMoves;
+        l.ramps.clear();
+        l.rampMoves = 0;
+      }
       ++operations;
       moves += lines.lines.moves;
       qDebug().noquote() << QStringLiteral("CAM toolpath %1").arg(cam::pathLinesLog(str(op, "name"), lines.lines));
@@ -3648,8 +3708,9 @@ void MainWindow::previewCamSetupWorkZero(const QJsonObject& fields) {
 void MainWindow::drawCamScene() {
   using Look = cam::ToolpathScene::Look;
   cam::ToolpathScene scene;
-  for (const Look look :
-       {Look::Rapid, Look::Feed, Look::Entry, Look::Stale, Look::Current, Look::CurrentRapid, Look::Profile}) {
+  // One group per look, in the enum's order (group() indexes by it).
+  for (const Look look : {Look::Rapid, Look::Feed, Look::Entry, Look::Ramp, Look::Stale, Look::Current,
+                          Look::CurrentRapid, Look::Profile}) {
     scene.groups.push_back({look, {}});
   }
   const auto group = [&scene](Look look) -> std::vector<float>& {
@@ -3665,14 +3726,17 @@ void MainWindow::drawCamScene() {
       append(group(Look::CurrentRapid), entry.lines.rapids);
       append(group(Look::Current), entry.lines.feeds);
       append(group(Look::Current), entry.lines.entries);
+      append(group(Look::Ramp), entry.lines.ramps);
     } else if (entry.stale) {
       append(group(Look::Stale), entry.lines.rapids);
       append(group(Look::Stale), entry.lines.feeds);
       append(group(Look::Stale), entry.lines.entries);
+      append(group(Look::Stale), entry.lines.ramps);
     } else {
       append(group(Look::Rapid), entry.lines.rapids);
       append(group(Look::Feed), entry.lines.feeds);
       append(group(Look::Entry), entry.lines.entries);
+      append(group(Look::Ramp), entry.lines.ramps);
     }
   }
   // The shown points profiles, faint (mitcad#2767).
@@ -3680,6 +3744,7 @@ void MainWindow::drawCamScene() {
   // The Points Profile panel's contour, as the current operation's.
   append(group(Look::Current), m_camPointsPreview.feeds);
   append(group(Look::Current), m_camPointsPreview.entries);
+  append(group(Look::Current), m_camPointsPreview.ramps);
   scene.tool = m_camTool;
   // A lathe's sub-spindle where Simulate has it (mitcad#2405).
   scene.machine = m_camMachineLines;
