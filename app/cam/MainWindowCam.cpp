@@ -3362,11 +3362,20 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     def.inputs.append(valueInput(QStringLiteral("finishing_stepover"), tr("Stepover"), ValueKind::Length, QStringLiteral("0.5 mm"))
                           .withTooltip(tr("The distance between the finishing passes"))
                           .withVisible(checked("finishing")));
+    // Empty: the cutting feed, as typed or the tool's.
+    const auto feedWorked = worked("feed");
     def.inputs.append(valueInput(QStringLiteral("finish_feedrate"), tr("Finish Feedrate"), ValueKind::Length, QString())
+                          .withAutoFromModel([feedWorked](const CommandState& state, const CommandContext& context) {
+                            const QString typed = state.text(QStringLiteral("feed")).trimmed();
+                            return typed.isEmpty() ? feedWorked(state, context) : typed;
+                          })
                           .withTooltip(tr("The last pass's feed per minute; empty: the cutting feed")));
     def.inputs.append(checkInput(QStringLiteral("repeat_finishing_pass"), tr("Repeat Finishing Pass"))
                           .withTooltip(tr("Runs the last pass round a closed outline twice (a spring pass)")));
     def.inputs.append(valueInput(QStringLiteral("finishing_overlap"), tr("Finishing Overlap"), ValueKind::Length, QString())
+                          .withAutoFromModel([](const CommandState&, const CommandContext& context) {
+                            return cmd::lengthText(0.0, context);
+                          })
                           .withTooltip(tr("How far the last pass runs on past its start round a closed outline; empty: none")));
   }
   if (drill) {

@@ -481,6 +481,14 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
                         }
                     }
                 }
+                // An open outline cut beside the line: its start and end are
+                // fixed (run on by the tangential extension); the leads arc in
+                // and out on the waste side, as the extension goes unchecked.
+                Some(l) if !c.closed && op.side != Side::On => {
+                    let (lead_in, lead_out) =
+                        leads(&Path::of(&c), &l, op.direction == Direction::Conventional);
+                    (c, Some((lead_in, lead_out)))
+                }
                 _ => (c, None),
             };
             let (mut cut, spans) = finishing_cut(op, &c, last, tool.diameter)?;
@@ -1274,6 +1282,37 @@ mod open_beside_tests {
         let loops = contour_loops(&op(Side::Inside, 0.0), &Tool::flat_end_mill(1, 6.0)).unwrap();
         let (a, b) = ends(&loops[0]);
         assert!(near(a, [0.0, 3.0]) && near(b, [40.0, 3.0]), "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn leads_arc_in_and_out_on_the_waste_side_of_an_open_outline() {
+        let mut o = op(Side::Outside, 0.0);
+        o.lead = Some(Lead {
+            radius: 5.0,
+            length: 0.0,
+        });
+        let p = contour(&o, &Tool::flat_end_mill(1, 6.0)).unwrap();
+        let cut: Vec<[f64; 3]> = p
+            .moves
+            .iter()
+            .filter(|m| !matches!(m, crate::toolpath::Move::Rapid { .. }))
+            .map(|m| m.to())
+            .collect();
+        // In from (45, -8) to the start (40, -3), out from the end (0, -3)
+        // to (-5, -8), at each depth; never on the part's side of the cut.
+        for z in [-3.0, -6.0] {
+            assert!(
+                cut.iter()
+                    .any(|q| near([q[0], q[1]], [-5.0, -8.0]) && q[2] == z),
+                "{cut:?}"
+            );
+        }
+        assert!(
+            p.moves
+                .iter()
+                .any(|m| near([m.to()[0], m.to()[1]], [45.0, -8.0]))
+        );
+        assert!(cut.iter().all(|q| q[1] <= -3.0 + 1e-6), "{cut:?}");
     }
 
     #[test]
