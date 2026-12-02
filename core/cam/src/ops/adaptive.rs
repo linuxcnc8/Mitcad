@@ -103,7 +103,8 @@ const BIG: f64 = 1e18;
 
 /// The highest engagement (degrees) of the cuts of `path` at the floor
 /// `z` through `material`, the material each stretch of one tool radius
-/// removes taken as a straight cut's. The material starts whole; the
+/// removes taken as a straight cut's (a stretch ends where the tool goes
+/// up: it never spans a lift). The material starts whole; the
 /// moves down to the floor (plunges, ramps, helixes) clear what is under
 /// them without being measured. `None` when the material is too large to
 /// measure on a grid of a fortieth of the radius.
@@ -240,6 +241,10 @@ impl Sim {
     /// it (a plunge, a ramp, a helix) only clears what is under it.
     fn feed(&mut self, from: [f64; 3], m: &Move) {
         if matches!(m, Move::Rapid { .. }) {
+            // Up out of the cut: a stretch never spans a lift.
+            self.window.clear();
+            self.wl = 0.0;
+            self.wa = 0.0;
             return;
         }
         let (z, radius) = (self.z, self.radius);
@@ -1222,26 +1227,39 @@ fn plan_pocket(
                 first = false;
             }
             if spiral > 0.0 {
-                let pts = opening_spiral(m, spiral, r, e, climb);
-                let p = Path::polyline(&pts);
-                let end = p.end().unwrap_or(m);
-                let opening = Run {
-                    start: m,
-                    path: p,
-                    link: Link::Enter,
-                    via: Path::default(),
-                };
-                if let Some(sm) = &mut sim {
-                    pos = simulate(
+                // Measured as the fronts are: made again growing slower
+                // while a stretch of it is over the limit (round the
+                // plunge's hole the material a step takes is finer than
+                // the measure's grid, and can come out above the plan).
+                let mut grow = e;
+                let opening = loop {
+                    let pts = opening_spiral(m, spiral, r, grow, climb);
+                    let opening = Run {
+                        start: m,
+                        path: Path::polyline(&pts),
+                        link: Link::Enter,
+                        via: Path::default(),
+                    };
+                    let Some(sm) = &mut sim else {
+                        break opening;
+                    };
+                    let mark = sm.checkpoint();
+                    let after = simulate(
                         sm,
                         std::slice::from_ref(&opening),
                         pos,
                         !runs.is_empty(),
                         floor,
                     );
-                }
+                    if sm.peak <= floor.limit || grow < 0.2 * e {
+                        pos = after;
+                        break opening;
+                    }
+                    sm.rollback(&mark);
+                    grow *= 0.7;
+                };
+                cur = opening.path.end().unwrap_or(m);
                 runs.push(opening);
-                cur = end;
                 first = false;
             }
             // The runs of the ring at `rho` (the one before at `prev`), from
@@ -1764,7 +1782,9 @@ mod tests {
         // Each side of the island is cut ring after ring: the tool goes up
         // only where the fronts split and join, not at every ring.
         let lifts = lifts(&p, 2.0, -4.0);
-        assert!(lifts <= 10, "{lifts} lifts");
+        // (11 since a stretch of the measure ends at a lift: the path is
+        // shorter and quicker than with the 7 before.)
+        assert!(lifts <= 12, "{lifts} lifts");
         // It comes down by a helix, never by a plunge into the floor.
         assert!(
             p.moves
@@ -1911,5 +1931,81 @@ mod tests {
             !cleared.is_empty(),
             "no pocket refused at 45 degrees was cleared with a higher limit"
         );
+    }
+
+    /// A stretch of the measure ends where the tool goes up: two cuts
+    /// with a lift between them measure as each does alone (the first
+    /// stretch of the second counted once it is a radius long), never as
+    /// the end of one and the start of the other together.
+    #[test]
+    fn a_stretch_of_the_measure_never_spans_a_lift() {
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 20.0]), vec![]);
+        let first = |b: &mut PathBuilder| {
+            b.rapid([-5.0, -2.5, 5.0]);
+            b.line([-5.0, -2.5, -4.0], 300.0);
+            b.line([45.0, -2.5, -4.0], 1500.0);
+        };
+        let second = |b: &mut PathBuilder| {
+            b.rapid([45.0, 22.5, 5.0]);
+            b.line([45.0, 22.5, -4.0], 300.0);
+            b.line([-5.0, 22.5, -4.0], 1500.0);
+        };
+        let trace = |parts: &[&dyn Fn(&mut PathBuilder)]| {
+            let mut b = PathBuilder::new();
+            for part in parts {
+                part(&mut b);
+            }
+            engagement_trace(&b.finish(), &region, 3.0, -4.0)
+                .unwrap()
+                .into_iter()
+                .map(|(p, e, _)| (p, e))
+                .collect::<Vec<_>>()
+        };
+        let both = trace(&[&first, &second]);
+        let mut apart = trace(&[&first]);
+        apart.extend(trace(&[&second]));
+        assert!(!apart.is_empty());
+        assert_eq!(both, apart);
+    }
+
+    /// From a plunge, the spiral opening the middle is measured as the
+    /// fronts are and grows slower where it would go over the limit: at a
+    /// low engagement it went over on its own (21.0 degrees for an 8 mm
+    /// tool at 20 here; 40 of 45 such pockets of 6 to 16 mm tools at 15 to
+    /// 24 degrees), so the pocket was not cleared on the first try and took
+    /// several times as long, or was refused.
+    #[test]
+    fn a_pocket_entered_by_a_plunge_at_a_low_engagement_is_cleared_on_the_first_try() {
+        let tool = Tool::flat_end_mill(1, 8.0);
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 40.0]), vec![]);
+        let mut op = pocket_op(region.clone(), 20.0);
+        op.entry = Entry::Plunge;
+        let a = op.adaptive.unwrap();
+        let room = Room::of(&op, &tool);
+        let r = tool.radius();
+        let fits = |c: [f64; 2], radius: f64| pocket_fits(room.region, room.clear, c, radius);
+        let space = EntrySpace {
+            helix_fits: &fits,
+            min_ramp: r,
+        };
+        let cuts = Cuts {
+            heights: op.heights,
+            cutting: op.cutting,
+            entry: op.entry,
+            space: &space,
+        };
+        let levels = op.depths.levels().unwrap();
+        let floor = Floor {
+            cuts: &cuts,
+            top: op.depths.top,
+            z: levels[0],
+            limit: a.max_engagement - 0.01,
+        };
+        let runs = plan_pocket(&op, &tool, room, a.radial_depth(r) * 0.9, &floor).unwrap();
+        let p = emit(&runs, &levels, op.depths.top, &cuts);
+        let e = engagement(&p, &region, r, -4.0).unwrap();
+        assert!(e <= 20.0, "engagement {e}");
+        assert_cleared(&region, &tool, &p, -4.0);
+        assert_no_gouge(&region, r, &p, 0.0);
     }
 }
