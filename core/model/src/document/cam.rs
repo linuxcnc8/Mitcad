@@ -1187,6 +1187,20 @@ impl<K: Kernel> Document<K> {
         if let Some(overlap) = &op.finishing_overlap {
             out.insert("finishing_overlap".to_owned(), json!(length(overlap)?));
         }
+        // Its depths (Fusion's Finishing Stepdowns, Finish Only at Final
+        // Depth, Order by Depth); left out unused, as the finishing.
+        if let Some(stepdowns) = &op.finishing_stepdowns {
+            out.insert(
+                "finishing_stepdowns".to_owned(),
+                json!({"count": stepdowns.count, "stepdown": length(&stepdowns.stepdown)?}),
+            );
+        }
+        if op.finish_only_at_final_depth {
+            out.insert("finish_at_final_depth".to_owned(), json!(true));
+        }
+        if op.order_by_depth {
+            out.insert("order_by_depth".to_owned(), json!(true));
+        }
         Ok(out)
     }
 
@@ -2474,6 +2488,20 @@ impl<K: Kernel> Document<K> {
         {
             return Err(invalid("A Contour has 1 to 100 finishing passes."));
         }
+        let depths =
+            op.finishing_stepdowns.is_some() || op.finish_only_at_final_depth || op.order_by_depth;
+        if depths && !matches!(op.kind, OperationKind::Contour { .. }) {
+            return Err(invalid(
+                "Finishing stepdowns, Finish Only at Final Depth and Order by Depth are a Contour's.",
+            ));
+        }
+        if op
+            .finishing_stepdowns
+            .as_ref()
+            .is_some_and(|f| f.count > 100)
+        {
+            return Err(invalid("A Contour has 0 to 100 finishing stepdowns."));
+        }
         Ok(())
     }
 
@@ -2698,6 +2726,9 @@ impl<K: Kernel> Document<K> {
             finish_feedrate: None,
             repeat_finishing_pass: false,
             finishing_overlap: None,
+            finishing_stepdowns: None,
+            finish_only_at_final_depth: false,
+            order_by_depth: false,
             suppressed: false,
             generated: None,
             turning: None,

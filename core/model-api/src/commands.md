@@ -20408,7 +20408,13 @@ step that recomputes nothing (none when nothing changes).
   out), `repeat_finishing_pass` (the last pass round a closed outline
   twice; with the ramp down the contour, twice round at the bottom),
   `finishing_overlap` (how far the last pass runs on past its start round
-  a closed outline), `suppressed`. A
+  a closed outline), a Contour's depths: `finishing_stepdowns`
+  `{count, stepdown}` (Fusion's Finishing Stepdowns and Finishing
+  Stepdown: the last `count` depths, 0 to 100, `stepdown` apart; the
+  depths above them even at the step down; not deeper than the cut),
+  `finish_only_at_final_depth` (the last finishing pass once, at the
+  bottom; needs two or more finishing passes), `order_by_depth` (every
+  pass at one depth before the next depth), `suppressed`. A
   Contour outside or inside an open outline (an open chain of edges or
   sketch curves) cuts beside it: outside is the side away from the part,
   inside the part's side, whichever way the outline runs; the part's side

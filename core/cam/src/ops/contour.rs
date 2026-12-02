@@ -93,6 +93,30 @@ pub struct ContourOp {
     /// start leaves no mark; it stops short of the first holding tab.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub finishing_overlap: f64,
+    /// Fusion's Finishing Stepdowns and Finishing Stepdown: the last
+    /// depths `stepdown` apart, the ones above them even at the step
+    /// down; none: all even.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finishing_stepdowns: Option<FinishingStepdowns>,
+    /// Fusion's Finish Only at Final Depth: the final pass (at the wall)
+    /// once at the bottom, the full height of the wall; the passes before
+    /// it at every depth.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub finish_at_final_depth: bool,
+    /// Fusion's Order by Depth: every pass at one depth before the next
+    /// depth; off, each pass down through all its depths before the next.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub order_by_depth: bool,
+}
+
+/// The last depths of a contour cut finer (Fusion's Finishing Stepdowns
+/// and Finishing Stepdown).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FinishingStepdowns {
+    /// Fusion's Finishing Stepdowns: how many (0 or more).
+    pub count: u32,
+    /// Fusion's Finishing Stepdown: how deep each (mm).
+    pub stepdown: f64,
 }
 
 impl ContourOp {
@@ -388,8 +412,13 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
     }
     check_cutter(tool, &op.cutting, &op.depths, op.side == Side::On)?;
     op.heights.validate(op.depths.top)?;
-    let levels = op.depths.levels()?;
+    let levels = contour_levels(op)?;
     let passes = finishing_passes(op, tool)?;
+    if op.finish_at_final_depth && passes.len() < 2 {
+        return Err(CamError::new(
+            "Finish Only at Final Depth needs multiple finishing passes: the passes before the final one cut the depths above.",
+        ));
+    }
     op.entry.validate()?;
     if let Some(t) = &op.tabs {
         t.validate(&op.depths)?;
@@ -402,6 +431,14 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
         if op.tabs.is_some() {
             return Err(CamError::new(
                 "Holding tabs need passes at set depths: cut without the ramp down the contour.",
+            ));
+        }
+        if op.finishing_stepdowns.is_some_and(|f| f.count > 0)
+            || op.finish_at_final_depth
+            || op.order_by_depth
+        {
+            return Err(CamError::new(
+                "Finishing stepdowns, Finish Only at Final Depth and Order by Depth need passes at set depths: cut without the ramp down the contour.",
             ));
         }
     }
@@ -419,7 +456,8 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
     let mut b = PathBuilder::new();
     let mut at = [0.0, 0.0];
     let count = passes.len();
-    for (pass, loops) in passes.into_iter().enumerate() {
+    for (pass, levels, top) in depth_order(op, &levels, count) {
+        let loops = passes[pass].clone();
         // The final pass (at the wall) at the finish feed, its laps and its
         // overlap; the passes before it at the cutting feed.
         let last = pass + 1 == count;
@@ -545,7 +583,7 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
                 at = [end[0], end[1]];
                 continue;
             }
-            let mut top = op.depths.top;
+            let mut top = top;
             for (k, &z) in levels.iter().enumerate() {
                 if k > 0 && (lead.is_some() || off_start) {
                     // Back to the start of the lead in (or of the cut) through
@@ -591,6 +629,78 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
         }
     }
     Ok(b.finish())
+}
+
+/// The depths of a contour, top to bottom: its last ones the finishing
+/// stepdowns, those above them even at the step down.
+fn contour_levels(op: &ContourOp) -> Result<Vec<f64>, CamError> {
+    let Some(f) = op.finishing_stepdowns.filter(|f| f.count > 0) else {
+        return op.depths.levels();
+    };
+    if f.count > 100 {
+        return Err(CamError::new("A contour has 0 to 100 finishing stepdowns."));
+    }
+    if !(f.stepdown.is_finite() && f.stepdown > 0.0) {
+        return Err(CamError::new(
+            "The finishing stepdown must be more than zero.",
+        ));
+    }
+    // The whole cut checked as without them first.
+    op.depths.levels()?;
+    let d = op.depths;
+    let finishing = f.stepdown * f64::from(f.count);
+    let total = d.top - d.bottom;
+    if finishing > total + 1e-6 {
+        return Err(CamError::new(
+            "The finishing stepdowns go deeper than the cut: make them fewer or smaller.",
+        ));
+    }
+    let mut out = if finishing < total - 1e-6 {
+        Depths {
+            bottom: d.bottom + finishing,
+            ..d
+        }
+        .levels()?
+    } else {
+        Vec::new()
+    };
+    out.extend(
+        (0..f.count)
+            .rev()
+            .map(|k| d.bottom + f.stepdown * f64::from(k)),
+    );
+    Ok(out)
+}
+
+/// What each pass cuts in turn: the pass, its depths and the height it
+/// goes down from. The final pass only at the bottom with Finish Only at
+/// Final Depth, from the top; by depth every pass at one depth before the
+/// next, else each pass down through all its depths.
+fn depth_order(op: &ContourOp, levels: &[f64], count: usize) -> Vec<(usize, Vec<f64>, f64)> {
+    let bottom = *levels.last().expect("a cut has depths");
+    let of_pass = |pass: usize| -> Vec<f64> {
+        if op.finish_at_final_depth && pass + 1 == count {
+            vec![bottom]
+        } else {
+            levels.to_vec()
+        }
+    };
+    if !op.order_by_depth {
+        return (0..count)
+            .map(|pass| (pass, of_pass(pass), op.depths.top))
+            .collect();
+    }
+    let mut out = Vec::new();
+    for &z in levels {
+        for pass in 0..count {
+            let own = of_pass(pass);
+            if let Some(k) = own.iter().position(|&l| l == z) {
+                let top = if k == 0 { op.depths.top } else { own[k - 1] };
+                out.push((pass, vec![z], top));
+            }
+        }
+    }
+    out
 }
 
 /// The tool center's loops of each pass, outermost first (Multiple
@@ -855,6 +965,9 @@ mod tests {
             extension: 0.0,
             sides: Vec::new(),
             ramp: None,
+            finishing_stepdowns: None,
+            finish_at_final_depth: false,
+            order_by_depth: false,
         }
     }
 
@@ -1266,6 +1379,9 @@ mod open_beside_tests {
             finishing_overlap: 0.0,
             extension,
             ramp: None,
+            finishing_stepdowns: None,
+            finish_at_final_depth: false,
+            order_by_depth: false,
             sides: Vec::new(),
         }
     }
@@ -1477,6 +1593,9 @@ mod ramp_tests {
             extension: 0.0,
             sides: Vec::new(),
             ramp: Some(ramp),
+            finishing_stepdowns: None,
+            finish_at_final_depth: false,
+            order_by_depth: false,
         }
     }
 

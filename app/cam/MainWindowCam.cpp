@@ -1314,6 +1314,21 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       op.insert(QStringLiteral("finishing_overlap"), overlap);
     }
     op.insert(QStringLiteral("repeat_finishing_pass"), state.checked(QStringLiteral("repeat_finishing_pass")));
+    // Its depths (Fusion's Finishing Stepdowns): none when 0 or empty.
+    const QJsonValue stepdowns = value("finishing_stepdowns", ValueKind::Unitless, MainWindow::tr("Finishing Stepdowns"));
+    const int stepdownCount = static_cast<int>(std::lround(stepdowns.toDouble(0)));
+    if (stepdownCount > 0) {
+      op.insert(QStringLiteral("finishing_stepdowns"),
+                QJsonObject{{QStringLiteral("count"), stepdownCount},
+                            {QStringLiteral("stepdown"),
+                             value("finishing_stepdown", ValueKind::Length, MainWindow::tr("Finishing Stepdown"))}});
+    } else if (edit) {
+      op.insert(QStringLiteral("finishing_stepdowns"), QJsonValue(QJsonValue::Null));
+    }
+    const bool finishing = state.checked(QStringLiteral("finishing"));
+    op.insert(QStringLiteral("finish_only_at_final_depth"),
+              finishing && state.checked(QStringLiteral("finish_only_at_final_depth")));
+    op.insert(QStringLiteral("order_by_depth"), finishing && state.checked(QStringLiteral("order_by_depth")));
   }
   // Where a live tool cuts on a lathe with a C axis (mitcad#2067): the
   // face, or the diameter (its top, bottom and heights diameters there).
@@ -3390,6 +3405,20 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                             return cmd::lengthText(0.0, context);
                           })
                           .withTooltip(tr("How far the last pass runs on past its start round a closed outline; empty: none")));
+    def.inputs.append(valueInput(QStringLiteral("finishing_stepdowns"), tr("Finishing Stepdowns"), ValueKind::Unitless, QString())
+                          .withAutoFromModel([](const CommandState&, const CommandContext&) { return QStringLiteral("0"); })
+                          .withTooltip(tr("How many of the last depths are cut finer; empty: none")));
+    def.inputs.append(valueInput(QStringLiteral("finishing_stepdown"), tr("Finishing Stepdown"), ValueKind::Length, QStringLiteral("0.5 mm"))
+                          .withTooltip(tr("How deep each finishing stepdown is"))
+                          .withVisible([](const CommandState& state) {
+                            return state.text(QStringLiteral("finishing_stepdowns")).trimmed().toDouble() > 0;
+                          }));
+    def.inputs.append(checkInput(QStringLiteral("finish_only_at_final_depth"), tr("Finish Only at Final Depth"))
+                          .withTooltip(tr("The last finishing pass once, at the bottom; the passes before it at every depth"))
+                          .withVisible(checked("finishing")));
+    def.inputs.append(checkInput(QStringLiteral("order_by_depth"), tr("Order by Depth"))
+                          .withTooltip(tr("Every pass at one depth before the next depth; off: each pass down through all its depths"))
+                          .withVisible(checked("finishing")));
   }
   if (drill) {
     def.inputs.append(checkInput(QStringLiteral("peck"), tr("Peck drilling"))
@@ -3548,6 +3577,16 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     loadCamValue(state, QStringLiteral("finishing_overlap"), op.value(QStringLiteral("finishing_overlap")), ValueKind::Length,
                  context);
     state.setChecked(QStringLiteral("repeat_finishing_pass"), op.value(QStringLiteral("repeat_finishing_pass")).toBool());
+    const QJsonObject stepdowns = op.value(QStringLiteral("finishing_stepdowns")).toObject();
+    if (!stepdowns.isEmpty()) {
+      loadCamValue(state, QStringLiteral("finishing_stepdowns"), stepdowns.value(QStringLiteral("count")), ValueKind::Unitless,
+                   context);
+      loadCamValue(state, QStringLiteral("finishing_stepdown"), stepdowns.value(QStringLiteral("stepdown")), ValueKind::Length,
+                   context);
+    }
+    state.setChecked(QStringLiteral("finish_only_at_final_depth"),
+                     op.value(QStringLiteral("finish_only_at_final_depth")).toBool());
+    state.setChecked(QStringLiteral("order_by_depth"), op.value(QStringLiteral("order_by_depth")).toBool());
   };
   def.build = [type](const CommandState& state, const CommandContext&) -> Built {
     if (setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).isEmpty()) {

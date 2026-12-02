@@ -1483,6 +1483,15 @@ pub struct FinishingPasses {
     pub stepover: CamValue,
 }
 
+/// Fusion's Finishing Stepdowns on a Contour: the last `count` depths
+/// (Finishing Stepdowns) `stepdown` apart (Finishing Stepdown), the
+/// depths above them even at the step down.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinishingStepdowns {
+    pub count: u32,
+    pub stepdown: CamValue,
+}
+
 /// What an operation does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1897,6 +1906,18 @@ pub struct CamOperation {
     /// pass runs on past its start round a closed outline; none: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finishing_overlap: Option<CamValue>,
+    /// A Contour's Finishing Stepdowns (Fusion's name); none: every depth
+    /// at the step down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finishing_stepdowns: Option<FinishingStepdowns>,
+    /// A Contour's Finish Only at Final Depth (Fusion's name): the last
+    /// finishing pass once, at the bottom.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub finish_only_at_final_depth: bool,
+    /// A Contour's Order by Depth (Fusion's name): every pass at one depth
+    /// before the next depth.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub order_by_depth: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -2039,6 +2060,9 @@ impl CamOperation {
         if let Some(overlap) = &self.finishing_overlap {
             out.push((overlap, Length));
         }
+        if let Some(stepdowns) = &self.finishing_stepdowns {
+            out.push((&stepdowns.stepdown, Length));
+        }
         // The 3-axis operations' angles.
         match &self.kind {
             OperationKind::RasterFinish { angle, slope } => {
@@ -2164,6 +2188,9 @@ impl CamOperation {
         }
         if let Some(overlap) = &mut self.finishing_overlap {
             out.push((overlap, Length));
+        }
+        if let Some(stepdowns) = &mut self.finishing_stepdowns {
+            out.push((&mut stepdowns.stepdown, Length));
         }
         match &mut self.kind {
             OperationKind::RasterFinish { angle, slope } => {
@@ -2948,6 +2975,12 @@ pub struct CamOperationInput {
     pub repeat_finishing_pass: Option<bool>,
     #[serde(default, deserialize_with = "double")]
     pub finishing_overlap: Option<Option<CamValue>>,
+    #[serde(default, deserialize_with = "double")]
+    pub finishing_stepdowns: Option<Option<FinishingStepdowns>>,
+    #[serde(default)]
+    pub finish_only_at_final_depth: Option<bool>,
+    #[serde(default)]
+    pub order_by_depth: Option<bool>,
     #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
@@ -3038,6 +3071,15 @@ impl CamOperationInput {
         }
         if let Some(overlap) = self.finishing_overlap {
             op.finishing_overlap = overlap;
+        }
+        if let Some(stepdowns) = self.finishing_stepdowns {
+            op.finishing_stepdowns = stepdowns;
+        }
+        if let Some(final_depth) = self.finish_only_at_final_depth {
+            op.finish_only_at_final_depth = final_depth;
+        }
+        if let Some(by_depth) = self.order_by_depth {
+            op.order_by_depth = by_depth;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;

@@ -230,3 +230,97 @@ fn duplicate_puts_a_copy_right_after_the_operation_to_change() {
         assert_eq!(op["state"], json!("up_to_date"), "{op}");
     }
 }
+
+/// The depths a toolpath cuts the left side of the rectangle at, at the
+/// cutting feed, by the X of the tool's centre there (top to bottom).
+fn left_depths(op: &Value, x: f64) -> Vec<f64> {
+    let mut zs: Vec<f64> = op["toolpath"]["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["kind"] == json!("line") && number(&m["feed"]) == 1200.0)
+        .filter(|m| (number(&m["to"][0]) - x).abs() < 1e-6)
+        .map(|m| number(&m["to"][2]))
+        .collect();
+    zs.sort_by(|a, b| b.total_cmp(a));
+    zs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    zs
+}
+
+#[test]
+fn finishing_stepdowns_cut_the_last_depths_finer_and_final_depth_finishes_once() {
+    let mut doc = block();
+    let added = command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": outside(json!({
+            "depths": {"bottom": -6, "step_down": 3},
+            "finishing_stepdowns": {"count": 2, "stepdown": 0.5}}))}),
+    );
+    let id = added["operation"].clone();
+    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    // 0 to -5 evenly at most 3 a step (-2.5, -5), then two of 0.5.
+    let zs = left_depths(&paths["operations"][0], 7.0);
+    assert_eq!(zs.len(), 4, "{zs:?}");
+    for (z, want) in zs.iter().zip([-2.5, -5.0, -5.5, -6.0]) {
+        assert!((z - want).abs() < 1e-6, "{zs:?}");
+    }
+    let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+    assert_eq!(sim["rapid_cuts"], json!([]), "{}", sim["rapid_cuts"]);
+
+    // Two finishing passes, the last (at the wall) only at the bottom, by
+    // depth: the outer pass at every depth, the wall once at -6.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id.clone(), "changes": {
+            "finishing_stepdowns": null,
+            "finishing_passes": {"count": 2, "stepover": 0.5},
+            "finish_only_at_final_depth": true, "order_by_depth": true}}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let op = &generated["setups"][0]["operations"][0];
+    assert_eq!(op["state"], json!("up_to_date"), "{op}");
+    let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    let outer = left_depths(&paths["operations"][0], 6.5);
+    let wall = left_depths(&paths["operations"][0], 7.0);
+    assert_eq!(outer.len(), 2, "{outer:?}");
+    assert!(
+        (outer[0] + 3.0).abs() < 1e-6 && (outer[1] + 6.0).abs() < 1e-6,
+        "{outer:?}"
+    );
+    assert_eq!(wall.len(), 1, "{wall:?}");
+    assert!((wall[0] + 6.0).abs() < 1e-6, "{wall:?}");
+    let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+    assert_eq!(sim["rapid_cuts"], json!([]), "{}", sim["rapid_cuts"]);
+
+    // Cleared, every depth at the step down, as before.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id, "changes": {
+            "finishing_passes": null, "finish_only_at_final_depth": false, "order_by_depth": false}}),
+    );
+    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    let zs = left_depths(&paths["operations"][0], 7.0);
+    assert_eq!(zs.len(), 2, "{zs:?}");
+    assert!(
+        (zs[0] + 3.0).abs() < 1e-6 && (zs[1] + 6.0).abs() < 1e-6,
+        "{zs:?}"
+    );
+}
+
+#[test]
+fn finishing_stepdowns_are_refused_off_a_contour_and_over_a_hundred() {
+    let mut doc = block();
+    for operation in [
+        json!({"kind": {"type": "pocket"}, "tool": 1,
+               "inputs": [{"kind": "region", "sketch": "F3", "region": R}],
+               "depths": {"bottom": -2}, "order_by_depth": true}),
+        outside(json!({"finishing_stepdowns": {"count": 101, "stepdown": 0.01}})),
+    ] {
+        let refused = doc.command(
+            &json!({"cmd": "cam_operation_add", "setup": 1, "operation": operation}).to_string(),
+        );
+        assert!(refused.is_err(), "{refused:?}");
+    }
+}

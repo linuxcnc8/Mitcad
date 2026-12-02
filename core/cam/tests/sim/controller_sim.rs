@@ -228,6 +228,9 @@ fn plate() -> Program {
             finish_feed: None,
             repeat_finishing: false,
             finishing_overlap: 0.0,
+            finishing_stepdowns: None,
+            finish_at_final_depth: false,
+            order_by_depth: false,
         },
         &t1,
     )
@@ -423,6 +426,9 @@ fn plate_of_many_ways() -> Program {
             finish_feed: None,
             repeat_finishing: false,
             finishing_overlap: 0.0,
+            finishing_stepdowns: None,
+            finish_at_final_depth: false,
+            order_by_depth: false,
         },
         &t1,
     )
