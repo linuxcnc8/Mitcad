@@ -3974,8 +3974,9 @@ void MainWindow::previewCamSetupWorkZero(const QJsonObject& fields) {
 void MainWindow::drawCamScene() {
   using Look = cam::ToolpathScene::Look;
   cam::ToolpathScene scene;
-  for (const Look look :
-       {Look::Rapid, Look::Feed, Look::Entry, Look::Stale, Look::Current, Look::CurrentRapid, Look::Profile}) {
+  // One group per look, in the enum's order (group() indexes by it).
+  for (const Look look : {Look::Rapid, Look::Feed, Look::Entry, Look::Ramp, Look::Stale, Look::Current,
+                          Look::CurrentRapid, Look::Profile}) {
     scene.groups.push_back({look, {}});
   }
   const auto group = [&scene](Look look) -> std::vector<float>& {
