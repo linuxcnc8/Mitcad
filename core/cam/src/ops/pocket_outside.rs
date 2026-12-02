@@ -148,6 +148,9 @@ pub(crate) fn outside_in(
         })
     };
     let fits = |c: [f64; 2], radius: f64| distance_to(islands, c) >= wall + radius - 1e-6;
+    // The islands' distance on a grid over the box, made when a link
+    // first needs a way round.
+    let mut field: Option<Field> = None;
     let space = EntrySpace {
         helix_fits: &fits,
         min_ramp: tool.radius(),
@@ -208,6 +211,18 @@ pub(crate) fn outside_in(
                 for q in way {
                     b.line([q[0], q[1], z], feed);
                 }
+            } else if let Some(way) = level
+                .then(|| {
+                    field
+                        .get_or_insert_with(|| Field::new(islands, bl, bh))
+                        .route(from, start, piece.offset, &clear_way)
+                })
+                .flatten()
+            {
+                // Round the islands through what is cut at this depth.
+                for q in way {
+                    b.line([q[0], q[1], z], feed);
+                }
             } else {
                 let hop = if entered {
                     op.heights.retract
@@ -250,6 +265,138 @@ pub(crate) fn outside_in(
     let end = b.at().expect("the tool is placed");
     b.rapid([end[0], end[1], op.heights.clearance]);
     Ok(b.finish())
+}
+
+/// The distance from the islands at the nodes of a grid over the box.
+struct Field {
+    lo: [f64; 2],
+    step: f64,
+    nx: usize,
+    ny: usize,
+    dist: Vec<f64>,
+}
+
+impl Field {
+    /// At most this many nodes: the step grows on a big box.
+    const MAX_NODES: f64 = 400_000.0;
+
+    fn new(islands: &[Contour], lo: [f64; 2], hi: [f64; 2]) -> Field {
+        let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+        let step = 0.5_f64.max((w * h / Self::MAX_NODES).sqrt());
+        let nx = (w / step).ceil() as usize + 1;
+        let ny = (h / step).ceil() as usize + 1;
+        let mut dist = Vec::with_capacity(nx * ny);
+        for j in 0..ny {
+            for i in 0..nx {
+                let p = [lo[0] + i as f64 * step, lo[1] + j as f64 * step];
+                dist.push(distance_to(islands, p));
+            }
+        }
+        Field {
+            lo,
+            step,
+            nx,
+            ny,
+            dist,
+        }
+    }
+
+    fn at(&self, n: usize) -> [f64; 2] {
+        [
+            self.lo[0] + (n % self.nx) as f64 * self.step,
+            self.lo[1] + (n / self.nx) as f64 * self.step,
+        ]
+    }
+
+    /// A way at the depth from `a` to `b` keeping `offset` from every
+    /// island (`clear` checks a straight stretch): through the nodes far
+    /// enough from them that the moves between neighbours keep it too,
+    /// then straightened. None when there is none.
+    fn route(
+        &self,
+        a: [f64; 2],
+        b: [f64; 2],
+        offset: f64,
+        clear: &dyn Fn([f64; 2], [f64; 2], f64) -> bool,
+    ) -> Option<Vec<[f64; 2]>> {
+        let free = |n: usize| self.dist[n] >= offset + 0.75 * self.step;
+        // A free node near `p` reached straight from it.
+        let near = |p: [f64; 2]| -> Option<usize> {
+            let ci = ((p[0] - self.lo[0]) / self.step).round() as i64;
+            let cj = ((p[1] - self.lo[1]) / self.step).round() as i64;
+            let mut best: Option<(f64, usize)> = None;
+            for dj in -3..=3 {
+                for di in -3..=3 {
+                    let (i, j) = (ci + di, cj + dj);
+                    if i < 0 || j < 0 || i >= self.nx as i64 || j >= self.ny as i64 {
+                        continue;
+                    }
+                    let n = j as usize * self.nx + i as usize;
+                    let q = self.at(n);
+                    let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+                    if free(n) && best.is_none_or(|(bd, _)| d < bd) && clear(p, q, offset) {
+                        best = Some((d, n));
+                    }
+                }
+            }
+            best.map(|(_, n)| n)
+        };
+        let (from, to) = (near(a)?, near(b)?);
+        // Breadth first over the free nodes, eight neighbours each.
+        let mut came: Vec<usize> = vec![usize::MAX; self.dist.len()];
+        let mut queue = std::collections::VecDeque::from([from]);
+        came[from] = from;
+        while let Some(n) = queue.pop_front() {
+            if n == to {
+                break;
+            }
+            let (i, j) = ((n % self.nx) as i64, (n / self.nx) as i64);
+            for (di, dj) in [
+                (1, 0),
+                (-1, 0),
+                (0, 1),
+                (0, -1),
+                (1, 1),
+                (1, -1),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                let (x, y) = (i + di, j + dj);
+                if x < 0 || y < 0 || x >= self.nx as i64 || y >= self.ny as i64 {
+                    continue;
+                }
+                let m = y as usize * self.nx + x as usize;
+                if came[m] == usize::MAX && free(m) {
+                    came[m] = n;
+                    queue.push_back(m);
+                }
+            }
+        }
+        if came[to] == usize::MAX {
+            return None;
+        }
+        let mut nodes = vec![to];
+        while *nodes.last().expect("a node") != from {
+            nodes.push(came[*nodes.last().expect("a node")]);
+        }
+        nodes.reverse();
+        let mut points = vec![a];
+        points.extend(nodes.into_iter().map(|n| self.at(n)));
+        points.push(b);
+        // Straightened: from each point on to the farthest of the next
+        // ones reached straight.
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + 1 < points.len() {
+            let mut j = i + 1;
+            while j + 1 < points.len() && clear(points[i], points[j + 1], offset) {
+                j += 1;
+            }
+            out.push(points[j]);
+            i = j;
+        }
+        Some(out)
+    }
 }
 
 /// The shorter way round the edge of the box (`lo`, `hi`) from `a` to
@@ -511,15 +658,17 @@ mod tests {
             }
             at = m.to();
         }
-        // Down only outside the stock, or by the entry beside a loop cut
-        // round already (never at the start of a depth).
-        let first_downs: Vec<[f64; 3]> = moves(&p)
+        // Down once a depth, outside the stock: between the bosses the
+        // tool stays down, round them through what is cut.
+        let downs: Vec<[f64; 3]> = moves(&p)
             .into_iter()
             .filter(|(from, m)| !matches!(m, Move::Rapid { .. }) && m.to()[2] < from[2] - 1e-9)
             .map(|(_, m)| m.to())
             .collect();
-        assert!(!first_downs.is_empty());
-        assert!(outside_stock(first_downs[0], r - 1e-6), "{first_downs:?}");
+        assert_eq!(downs.len(), 2, "{downs:?}");
+        for d in &downs {
+            assert!(outside_stock(*d, r - 1e-6), "{downs:?}");
+        }
     }
 
     #[test]

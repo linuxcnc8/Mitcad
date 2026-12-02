@@ -1106,21 +1106,20 @@ impl<K: Kernel> Document<K> {
         Ok(out)
     }
 
-    /// The surfaces a 3-axis operation machines, in the work coordinates:
-    /// its bodies' meshes (the setup's bodies when it picked none), each
-    /// within [`CAM_SURFACE_DEVIATION`] and placed by its occurrence.
-    /// Refuses Stock Contours where the setup's part stands above `bottom`
-    /// outside the region's islands, within the reach of the tool cutting
-    /// round out to the stock (`radius` and the engine's margin beyond
-    /// it): the tool would cut into it.
-    fn cam_stock_contours_clear(
+    /// Stock Contours' islands: those of `region` the setup's part stands
+    /// in above `bottom` (bosses); the others (a hole going down from the
+    /// floor) are cut over. Refused where the part stands above the bottom
+    /// outside every island, within the reach of the tool cutting round
+    /// out to the stock (`radius` and the engine's margin beyond it): the
+    /// tool would cut into it; and with no boss at all.
+    fn cam_stock_contours_kept(
         &self,
         setup: &CamSetup,
         sf: &SetupFrame,
         region: &Region,
         bottom: f64,
         radius: f64,
-    ) -> Result<(), String> {
+    ) -> Result<Region, String> {
         let grow = radius * 2.0 + engine::ops::pocket_outside::OUTSIDE;
         let (lo, hi) = (
             [sf.stock_min[0] - grow, sf.stock_min[1] - grow],
@@ -1132,6 +1131,8 @@ impl<K: Kernel> Document<K> {
             face_triangles: 0,
             max_edge: 0.0,
         };
+        // The part's points above the bottom within the tool's reach.
+        let mut standing: Vec<[f64; 2]> = Vec::new();
         for (body, placement) in self.cam_setup_bodies(setup)? {
             let shape = self.body_shape(body).ok_or_else(|| {
                 "A body the operation reads is not in the design at the timeline marker.".to_owned()
@@ -1144,27 +1145,42 @@ impl<K: Kernel> Document<K> {
                 let w = sf.frame.to_work(placement.apply_point(*p));
                 let q = [w[0], w[1]];
                 let near = q[0] > lo[0] && q[0] < hi[0] && q[1] > lo[1] && q[1] < hi[1];
-                if w[2] <= bottom + 1e-4 || !near {
-                    continue;
-                }
-                let on_island = region
-                    .islands
-                    .iter()
-                    .any(|i| i.contains(q) || i.distance_to(q) < 1e-3);
-                if !on_island {
-                    return Err(format!(
-                        "The part stands above the bottom at X{:.1} Y{:.1}, outside the islands \
-                         of the picked area: Stock Contours would cut into it. Pick the floor \
-                         round the bosses where the part drops away outside it, or set the \
-                         bottom higher.",
-                        q[0], q[1]
-                    ));
+                if w[2] > bottom + 1e-4 && near {
+                    standing.push(q);
                 }
             }
         }
-        Ok(())
+        let on = |i: &Contour, q: [f64; 2]| i.contains(q) || i.distance_to(q) < 1e-3;
+        let islands: Vec<Contour> = region
+            .islands
+            .iter()
+            .filter(|i| standing.iter().any(|&q| on(i, q)))
+            .cloned()
+            .collect();
+        if let Some(q) = standing
+            .iter()
+            .find(|&&q| !islands.iter().any(|i| on(i, q)))
+        {
+            return Err(format!(
+                "The part stands above the bottom at X{:.1} Y{:.1}, outside the islands of the \
+                 picked area: Stock Contours would cut into it. Pick the floor round the bosses \
+                 where the part drops away outside it, or set the bottom higher.",
+                q[0], q[1]
+            ));
+        }
+        if islands.is_empty() {
+            return Err(
+                "Nothing of the part stands above the bottom in the picked area's islands: \
+                 Stock Contours clears round bosses; use Facing to clear the stock flat."
+                    .to_owned(),
+            );
+        }
+        Ok(Region::new(region.outer.clone(), islands))
     }
 
+    /// The surfaces a 3-axis operation machines, in the work coordinates:
+    /// its bodies' meshes (the setup's bodies when it picked none), each
+    /// within [`CAM_SURFACE_DEVIATION`] and placed by its occurrence.
     fn cam_surface(
         &self,
         setup: &CamSetup,
@@ -1838,15 +1854,19 @@ impl<K: Kernel> Document<K> {
                         }
                     };
                     let bottom = floor(bottom)?;
-                    if stock_contours {
-                        self.cam_stock_contours_clear(
+                    let kept;
+                    let region = if stock_contours {
+                        kept = self.cam_stock_contours_kept(
                             setup,
                             sf,
                             region,
                             bottom,
                             tool.diameter / 2.0,
                         )?;
-                    }
+                        &kept
+                    } else {
+                        region
+                    };
                     // The stepover only spaces a pocket's offset loops:
                     // adaptive clearing and rest machining have none, and
                     // one an older design saved with them is not used

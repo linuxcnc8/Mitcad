@@ -591,7 +591,8 @@ fn axial_stock_to_leave_is_refused_below_0_up_to_the_top_and_off_a_2d_operation(
 /// A 40 x 30 base 6 high with a 12 x 10 boss 10 high standing on it at
 /// (14, 10) (a body of its own), the stock round both (its top the boss's,
 /// so the base's top is at Z-4), and a sketch (F5) of the base's outline
-/// with the boss's inside it: its region R is the floor round the boss.
+/// with the boss's inside it and a 6 x 5 rectangle at (30, 3) where
+/// nothing stands: its region R is the floor round the boss.
 fn boss_part() -> Document<MockKernel> {
     let mut doc = Document::new(MockKernel::default());
     let extrude = |sketch: &str, height: f64| {
@@ -611,6 +612,7 @@ fn boss_part() -> Document<MockKernel> {
             {"cmd": "sketch.create"},
             {"cmd": "sketch.add_rectangle", "sketch": "F5", "corner": [0, 0], "width": 40, "height": 30},
             {"cmd": "sketch.add_rectangle", "sketch": "F5", "corner": [14, 10], "width": 12, "height": 10},
+            {"cmd": "sketch.add_rectangle", "sketch": "F5", "corner": [30, 3], "width": 6, "height": 5},
         ]),
     );
     tools_and_setup(&mut doc);
@@ -659,6 +661,43 @@ fn stock_contours_clears_round_a_boss_from_outside_the_stock_in() {
         at = to;
     }
     assert!(downs >= 1, "{downs}");
+    // The hole in the pick where the part does not stand is cut over:
+    // a cut at the floor crosses its middle.
+    let mut over = false;
+    let mut prev: [f64; 3] = [0.0, 0.0, 100.0];
+    for m in &moves {
+        let to = [
+            number(&m["to"][0]),
+            number(&m["to"][1]),
+            number(&m["to"][2]),
+        ];
+        let floor = (to[2] + 4.0).abs() < 1e-9 && (prev[2] + 4.0).abs() < 1e-9;
+        for k in 0..=100 {
+            let t = f64::from(k) / 100.0;
+            let (x, y) = if m["kind"] == json!("arc") {
+                let c = [number(&m["center"][0]), number(&m["center"][1])];
+                let a0 = (prev[1] - c[1]).atan2(prev[0] - c[0]);
+                let mut a1 = (to[1] - c[1]).atan2(to[0] - c[0]);
+                let ccw = m["ccw"] == json!(true);
+                if ccw && a1 <= a0 {
+                    a1 += std::f64::consts::TAU;
+                } else if !ccw && a1 >= a0 {
+                    a1 -= std::f64::consts::TAU;
+                }
+                let r = (prev[0] - c[0]).hypot(prev[1] - c[1]);
+                let a = a0 + (a1 - a0) * t;
+                (c[0] + r * a.cos(), c[1] + r * a.sin())
+            } else {
+                (
+                    prev[0] + (to[0] - prev[0]) * t,
+                    prev[1] + (to[1] - prev[1]) * t,
+                )
+            };
+            over |= floor && (31.0..35.0).contains(&x) && (4.0..7.0).contains(&y);
+        }
+        prev = to;
+    }
+    assert!(over, "the empty hole is kept as an island");
     let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
     assert_eq!(sim["rapid_cuts"], json!([]), "{}", sim["rapid_cuts"]);
 
