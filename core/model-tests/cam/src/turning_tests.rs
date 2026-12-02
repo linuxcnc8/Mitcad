@@ -1303,8 +1303,8 @@ fn a_lathe_on_linuxcnc_with_a_remapped_t_word() {
 
 /// A lathe tool's own offset number in the design's machine tools
 /// (mitcad#2828): the thread tool on station 3 given offset 13 by
-/// `cam_tool_put`, saved and opened again, posts `T0313 M6` with the
-/// station-first remap and `T1303 M6` with the offset-first one; the stock
+/// `cam_tool_put`, saved and opened again, posts `T0313` with the
+/// station-first remap and `T1303` with the offset-first one; the stock
 /// dialects write the offset as their own words do (Fanuc `T0313`,
 /// LinuxCNC `T3 M6 G43 H13`), and a tool without an offset as before. An
 /// offset outside 1 to 99, or on a tool that is not a lathe tool, is
@@ -1393,12 +1393,9 @@ fn a_lathe_tool_posts_its_own_offset_number() {
         let post = query(&reopened, json!({"query": "cam_post", "setup": 1}));
         assert_eq!(post["dialect"], json!(id));
         let text = post["text"].as_str().unwrap();
-        assert!(
-            text.contains(&format!("{word} M6\nG97 S796 M3\n")),
-            "{text}"
-        );
+        assert!(text.contains(&format!("{word}\nG97 S796 M3\n")), "{text}");
         assert!(text.contains(&format!("({word} THREAD)\n")), "{text}");
-        assert!(text.contains("T0101 M6\n"), "{text}");
+        assert!(text.contains("T0101\n"), "{text}");
         assert!(!text.contains("T0303"), "{text}");
         assert!(!text.contains("G43"), "{text}");
     }
