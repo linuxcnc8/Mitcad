@@ -397,11 +397,6 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
                 "Holding tabs need passes at set depths: cut without the ramp down the contour.",
             ));
         }
-        if op.contours.iter().any(|c| !c.closed) {
-            return Err(CamError::new(
-                "A ramp down the contour runs round closed outlines: ramp in at the start instead (Entry: Ramp).",
-            ));
-        }
     }
     let d = tool.radius() + op.stock_to_leave;
     let feed = op.cutting.feed;
@@ -517,13 +512,22 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
                     lead_in.cut(&mut b, top, top, feed);
                 }
                 // The turns round the outline once each; the lap at the
-                // bottom the finishing cut (its repeat and overlap).
+                // bottom the finishing cut (its repeat and overlap). An open
+                // outline zig-zags along itself going down, an even number of
+                // laps, so that the flat lap at the bottom runs its own way.
                 let lap = Path::of(&c);
-                let (turns, drop) = r.turns(lap.length(), top - bottom, op.depths.step_down);
+                let back = lap.reversed();
+                let (mut turns, mut drop) =
+                    r.turns(lap.length(), top - bottom, op.depths.step_down);
+                if !c.closed && turns % 2 == 1 {
+                    turns += 1;
+                    drop = (top - bottom) / turns as f64;
+                }
                 for k in 0..turns {
                     let from = top - drop * k as f64;
                     let to = if k + 1 == turns { bottom } else { from - drop };
-                    lap.cut(&mut b, from, to, feed);
+                    let way = if !c.closed && k % 2 == 1 { &back } else { &lap };
+                    way.cut(&mut b, from, to, feed);
                 }
                 cut.cut(&mut b, bottom, bottom, feed);
                 if let Some((_, lead_out)) = &lead {
@@ -1562,10 +1566,26 @@ mod ramp_tests {
             Vertex::line(0.0, 0.0),
             Vertex::line(20.0, 0.0),
         ])];
-        let e = contour(&open, &tool).unwrap_err();
+        // An open outline zig-zags down: an even number of laps, each
+        // going down, back at its start, then flat along it at the bottom.
+        let p = contour(&open, &tool).unwrap();
+        let cuts: Vec<[f64; 3]> = p
+            .moves
+            .iter()
+            .filter(|m| !matches!(m, crate::toolpath::Move::Rapid { .. }))
+            .map(|m| m.to())
+            .collect();
+        let last = cuts[cuts.len() - 1];
+        let before = cuts[cuts.len() - 2];
+        let start = cuts[0];
         assert!(
-            e.message
-                .starts_with("A ramp down the contour runs round closed outlines")
+            (before[0] - start[0]).abs() < 1e-9 && (last[0] - start[0]).abs() == 20.0,
+            "{cuts:?}"
+        );
+        assert!(last[2] == open.depths.bottom && before[2] == open.depths.bottom);
+        assert!(
+            cuts.windows(2).all(|w| w[1][2] <= w[0][2] + 1e-9),
+            "{cuts:?}"
         );
         for (angle, max) in [(0.0, None), (90.0, None), (2.0, Some(0.0))] {
             let bad = op(ContourRamp {

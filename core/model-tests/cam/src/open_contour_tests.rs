@@ -160,18 +160,15 @@ fn a_contour_ramps_down_round_a_closed_outline() {
         json!({"angle": "2 deg", "max_stepdown": "1 mm"}),
         "{operations} {b:?}"
     );
-    // An open outline with the ramp: the engine's words.
-    let e = cut_bounds(
+    // An open outline with the ramp: zig-zags down to the bottom.
+    let b = cut_bounds(
         &mut doc,
         json!({"kind": {"type": "contour", "side": "outside"}, "tool": 1,
             "inputs": [{"kind": "edges", "body": "F1.b0", "edges": [EDGE]}],
             "depths": {"bottom": -10}, "contour_ramp": {"angle": 2}}),
     )
-    .unwrap_err();
-    assert!(
-        e.starts_with("A ramp down the contour runs round closed outlines"),
-        "{e}"
-    );
+    .unwrap();
+    assert!((b[0][2] + 10.0).abs() < 1e-9, "{b:?}");
     let pocket = json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
         "kind": {"type": "pocket"}, "tool": 1, "contour_ramp": {"angle": 2},
         "inputs": [{"kind": "face", "body": "F1.b0", "face": "F1:top"}]}});
