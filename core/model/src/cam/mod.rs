@@ -1468,6 +1468,10 @@ pub struct ContourRamp {
     pub angle: CamValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_stepdown: Option<CamValue>,
+    /// Fusion's Ramp Feedrate: the feed of the turns going down; the
+    /// cutting feed when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed: Option<CamValue>,
 }
 
 /// Fusion's Multiple Finishing Passes on a Contour: `count` passes in all
@@ -2021,6 +2025,9 @@ impl CamOperation {
             if let Some(stepdown) = &ramp.max_stepdown {
                 out.push((stepdown, Length));
             }
+            if let Some(feed) = &ramp.feed {
+                out.push((feed, Length));
+            }
         }
         if let Some(passes) = &self.finishing_passes {
             out.push((&passes.stepover, Length));
@@ -2144,6 +2151,9 @@ impl CamOperation {
             out.push((&mut ramp.angle, Angle));
             if let Some(stepdown) = &mut ramp.max_stepdown {
                 out.push((stepdown, Length));
+            }
+            if let Some(feed) = &mut ramp.feed {
+                out.push((feed, Length));
             }
         }
         if let Some(passes) = &mut self.finishing_passes {

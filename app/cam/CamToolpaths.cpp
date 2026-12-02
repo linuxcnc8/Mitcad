@@ -87,7 +87,13 @@ MoveStyle styleOf(const QString& kind, const Point3& from, const Point3& to) {
   if (kind == QStringLiteral("rapid")) {
     return MoveStyle::Rapid;
   }
-  return to[2] < from[2] - 1e-6 ? MoveStyle::Entry : MoveStyle::Feed;
+  if (!(to[2] < from[2] - 1e-6)) {
+    return MoveStyle::Feed;
+  }
+  // Along the way as it goes down (or round, a helix: its end may be
+  // where it started): a ramp; else straight down, a plunge.
+  const bool along = std::hypot(to[0] - from[0], to[1] - from[1]) > 1e-6 || kind == QStringLiteral("arc");
+  return along ? MoveStyle::Ramp : MoveStyle::Entry;
 }
 
 std::vector<Point3> arcPoints(const Point3& from, const Point3& to, const std::array<double, 2>& center, bool ccw) {
@@ -148,6 +154,7 @@ PathLines pathLines(const QJsonArray& moves, const WorkFrame& frame, std::option
     const MoveStyle style = styleOf(kind, from, to);
     std::vector<float>& out = style == MoveStyle::Rapid  ? lines.rapids
                               : style == MoveStyle::Entry ? lines.entries
+                              : style == MoveStyle::Ramp  ? lines.ramps
                                                           : lines.feeds;
     switch (style) {
     case MoveStyle::Rapid:
@@ -155,6 +162,9 @@ PathLines pathLines(const QJsonArray& moves, const WorkFrame& frame, std::option
       break;
     case MoveStyle::Entry:
       ++lines.entryMoves;
+      break;
+    case MoveStyle::Ramp:
+      ++lines.rampMoves;
       break;
     case MoveStyle::Feed:
       ++lines.feedMoves;
@@ -219,6 +229,7 @@ QString ToolpathScene::log() const {
       feed += count;
       break;
     case Look::Entry:
+    case Look::Ramp:
       entry += count;
       break;
     case Look::Stale:
@@ -252,7 +263,7 @@ QString pathLinesLog(const QString& name, const PathLines& lines) {
       .arg(lines.moves)
       .arg(lines.rapidMoves)
       .arg(lines.feedMoves)
-      .arg(lines.entryMoves)
+      .arg(lines.entryMoves + lines.rampMoves)
       .arg(lines.segments());
 }
 

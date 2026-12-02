@@ -21,6 +21,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "cam_operation_edit",
     "cam_operation_delete",
     "cam_operation_move",
+    "cam_operation_duplicate",
     "cam_machine_put",
     "cam_machine_delete",
     "cam_tool_put",
@@ -197,6 +198,12 @@ pub(super) fn spec(name: &str) -> Option<Value> {
             },
             "required": ["operation", "index"],
             "examples": [{"cmd": "cam_operation_move", "operation": 4, "index": 0}, {"cmd": "cam_operation_move", "operation": 4, "setup": 2, "index": 1}]
+        }),
+        "cam_operation_duplicate" => json!({
+            "description": "Copies a CAM operation right after it in its setup (Fusion's Duplicate), named with \" (2)\". Result: operation (the copy's id).",
+            "properties": {"operation": operation_id("The operation's id")},
+            "required": ["operation"],
+            "examples": [{"cmd": "cam_operation_duplicate", "operation": 4}]
         }),
         "cam_machine_put" => json!({
             "description": "Puts a machine with its tool library into the design, replacing the machine of its id. Result: machine (its id).",

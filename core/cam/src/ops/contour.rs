@@ -117,6 +117,10 @@ pub struct ContourRamp {
     /// operation's step down when left out.
     #[serde(default)]
     pub max_stepdown: Option<f64>,
+    /// Fusion's Ramp Feedrate: the feed of the turns going down (mm/min);
+    /// the cutting feed when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed: Option<f64>,
 }
 
 impl ContourRamp {
@@ -133,6 +137,9 @@ impl ContourRamp {
             return Err(CamError::new(
                 "The maximum ramp stepdown must be more than zero.",
             ));
+        }
+        if self.feed.is_some_and(|f| !(f.is_finite() && f > 0.0)) {
+            return Err(CamError::new("The ramp feedrate must be more than zero."));
         }
         Ok(())
     }
@@ -527,7 +534,7 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
                     let from = top - drop * k as f64;
                     let to = if k + 1 == turns { bottom } else { from - drop };
                     let way = if !c.closed && k % 2 == 1 { &back } else { &lap };
-                    way.cut(&mut b, from, to, feed);
+                    way.cut(&mut b, from, to, r.feed.unwrap_or(feed));
                 }
                 cut.cut(&mut b, bottom, bottom, feed);
                 if let Some((_, lead_out)) = &lead {
@@ -1498,6 +1505,7 @@ mod ramp_tests {
             &op(ContourRamp {
                 angle: 2.0,
                 max_stepdown: None,
+                feed: None,
             }),
             &tool,
         )
@@ -1531,6 +1539,7 @@ mod ramp_tests {
         let ramp = ContourRamp {
             angle: 45.0,
             max_stepdown: Some(1.0),
+            feed: None,
         };
         let (turns, drop) = ramp.turns(100.0, 6.0, 3.0);
         assert_eq!((turns, drop), (6, 1.0));
@@ -1538,6 +1547,7 @@ mod ramp_tests {
         let ramp = ContourRamp {
             angle: 45.0,
             max_stepdown: None,
+            feed: None,
         };
         assert_eq!(ramp.turns(100.0, 6.0, 3.0), (2, 3.0));
         assert!(contour(&op(ramp), &tool).is_ok());
@@ -1549,6 +1559,7 @@ mod ramp_tests {
         let good = ContourRamp {
             angle: 2.0,
             max_stepdown: None,
+            feed: None,
         };
         let mut tabs = op(good);
         tabs.tabs = Some(Tabs {
@@ -1591,6 +1602,7 @@ mod ramp_tests {
             let bad = op(ContourRamp {
                 angle,
                 max_stepdown: max,
+                feed: None,
             });
             assert!(contour(&bad, &tool).is_err(), "{angle} {max:?}");
         }

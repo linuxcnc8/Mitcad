@@ -74,8 +74,8 @@ void styleTests() {
   using mitcad::cam::styleOf;
   CHECK(styleOf(QStringLiteral("rapid"), {0, 0, 5}, {0, 0, -5}) == MoveStyle::Rapid);
   CHECK(styleOf(QStringLiteral("line"), {0, 0, 5}, {0, 0, -1}) == MoveStyle::Entry);  // a plunge
-  CHECK(styleOf(QStringLiteral("line"), {0, 0, 0}, {10, 0, -1}) == MoveStyle::Entry); // a ramp
-  CHECK(styleOf(QStringLiteral("arc"), {5, 0, 0}, {5, 0, -1}) == MoveStyle::Entry);   // a helix
+  CHECK(styleOf(QStringLiteral("line"), {0, 0, 0}, {10, 0, -1}) == MoveStyle::Ramp); // a ramp
+  CHECK(styleOf(QStringLiteral("arc"), {5, 0, 0}, {5, 0, -1}) == MoveStyle::Ramp);   // a helix
   CHECK(styleOf(QStringLiteral("line"), {0, 0, -1}, {10, 0, -1}) == MoveStyle::Feed);
   CHECK(styleOf(QStringLiteral("line"), {0, 0, -1}, {0, 0, 2}) == MoveStyle::Feed); // up at the feed
 }

@@ -87,6 +87,11 @@ pub struct PostSettings {
     /// by the dialects that have no such command.
     #[serde(default)]
     pub probe_work_zero: bool,
+    /// The next tool selected (a T word alone) on the line after a tool
+    /// change, so that the changer gets it ready while this one cuts;
+    /// `None`: the dialect's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preload_next_tool: Option<bool>,
 }
 
 impl Default for PostSettings {
@@ -100,6 +105,7 @@ impl Default for PostSettings {
             tool_length_offset: None,
             canned_cycles: false,
             probe_work_zero: false,
+            preload_next_tool: None,
         }
     }
 }
@@ -211,6 +217,15 @@ pub trait PostProcessor {
     /// The canned drilling cycles the controller has.
     fn canned_cycles(&self) -> CycleStyle {
         CycleStyle::None
+    }
+    /// Whether the next tool is selected after a tool change unless the
+    /// settings say otherwise.
+    fn preloads_next_tool(&self) -> bool {
+        false
+    }
+    /// The next tool selected ahead of its change.
+    fn preload(&self, out: &mut Output, tool: &Tool) {
+        out.line(format!("T{}", tool.number));
     }
     /// Whether the header probes the work zero when the settings ask.
     fn probes_work_zero(&self) -> bool {
@@ -1007,6 +1022,9 @@ fn write(
     let tlo = settings
         .tool_length_offset
         .unwrap_or(dialect.tool_length_offset());
+    let preload = settings
+        .preload_next_tool
+        .unwrap_or(dialect.preloads_next_tool());
     let changer = machine.map(|m| &m.tool_changer);
     let spin_up = machine.map(|m| m.spindle.spin_up_seconds).unwrap_or(0.0);
     let mut out = Output::new(settings, dialect.comment_style());
@@ -1033,7 +1051,7 @@ fn write(
     let mut tool: Option<&Tool> = None;
     let mut spindle: Option<(f64, SpindleDirection)> = None;
     let mut coolant = Coolant::Off;
-    for op in &program.operations {
+    for (index, op) in program.operations.iter().enumerate() {
         out.comment(&op.name);
         let mut change_lines = None;
         if tool.is_none_or(|t| t.number != op.tool.number) {
@@ -1105,6 +1123,18 @@ fn write(
             });
             if tlo {
                 dialect.length_offset(&mut out, &op.tool)?;
+            }
+            // The next tool made ready (not where the program's macro
+            // loads the tools itself).
+            let next = program.operations[index + 1..]
+                .iter()
+                .map(|o| &o.tool)
+                .find(|t| t.number != op.tool.number);
+            if preload
+                && !by_program
+                && let Some(next) = next
+            {
+                dialect.preload(&mut out, next);
             }
             out.rapid_z(program.safe_z);
             tool = Some(&op.tool);

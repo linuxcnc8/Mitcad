@@ -44,7 +44,8 @@ struct WorkFrame {
 enum class MoveStyle {
   Rapid, // through the air at the rapid rate (drawn dashed)
   Feed,  // a cut
-  Entry, // a cut going down: a plunge, a ramp or a helix
+  Entry, // a cut going straight down: a plunge
+  Ramp,  // a cut going down along the way: a ramp, a helix, a ramp down the contour
 };
 
 // A toolpath's moves as segments (six numbers each: from x, y, z, to x, y,
@@ -53,12 +54,16 @@ struct PathLines {
   std::vector<float> rapids;
   std::vector<float> feeds;
   std::vector<float> entries;
+  std::vector<float> ramps;
   int moves = 0;
   int rapidMoves = 0;
   int feedMoves = 0;
   int entryMoves = 0;
+  int rampMoves = 0;
 
-  int segments() const { return static_cast<int>((rapids.size() + feeds.size() + entries.size()) / 6); }
+  int segments() const {
+    return static_cast<int>((rapids.size() + feeds.size() + entries.size() + ramps.size()) / 6);
+  }
 };
 
 // The style of a move from `from` to `to` (work coordinates): a rapid
@@ -100,7 +105,8 @@ struct ToolpathScene {
   enum class Look {
     Rapid,        // dashed, thin
     Feed,         // solid
-    Entry,        // solid, the entries' colour
+    Entry,        // solid, the plunges' colour
+    Ramp,         // solid, red: ramps and helices
     Stale,        // an operation out of date: dotted, muted
     Current,      // the current operation's cuts: thicker, the selection's colour
     CurrentRapid, // its rapids

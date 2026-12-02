@@ -250,6 +250,7 @@ fn with_the_ramp_down_the_contour_each_pass_ramps_and_the_last_repeats_at_the_bo
     let ramp = ContourRamp {
         angle: 2.0,
         max_stepdown: None,
+        feed: None,
     };
     let mut plain = op(Side::Outside);
     plain.ramp = Some(ramp);
@@ -310,4 +311,36 @@ fn an_open_outline_on_the_line_is_still_cut_back_and_forth() {
         "{:?}",
         p.moves
     );
+}
+
+#[test]
+fn the_ramp_feedrate_runs_the_turns_going_down_and_the_bottom_lap_cuts_at_the_feed() {
+    let mut o = op(Side::Outside);
+    o.ramp = Some(ContourRamp {
+        angle: 2.0,
+        max_stepdown: None,
+        feed: Some(250.0),
+    });
+    let p = contour(&o, &tool()).unwrap();
+    let mut at = [0.0, 0.0, 100.0];
+    let (mut down, mut flat) = (0, 0);
+    for m in &p.moves {
+        let to = m.to();
+        let feed = match m {
+            Move::Line { feed, .. } | Move::Arc { feed, .. } => *feed,
+            Move::Rapid { .. } => {
+                at = to;
+                continue;
+            }
+        };
+        if to[2] < at[2] - 1e-9 && at[2] <= 0.0 {
+            assert_eq!(feed, 250.0, "{m:?}");
+            down += 1;
+        } else if (to[2] + 6.0).abs() < 1e-9 && (at[2] + 6.0).abs() < 1e-9 {
+            assert_eq!(feed, 1000.0, "{m:?}");
+            flat += 1;
+        }
+        at = to;
+    }
+    assert!(down > 0 && flat > 0, "{down} {flat}");
 }

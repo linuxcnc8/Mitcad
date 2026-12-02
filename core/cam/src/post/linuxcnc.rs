@@ -48,4 +48,8 @@ impl PostProcessor for LinuxCnc {
         out.line(format!("T{} M6", change.tool.number));
         Ok(())
     }
+    /// T2 M6, G43 H2, then T3: the next tool ready in the changer.
+    fn preloads_next_tool(&self) -> bool {
+        true
+    }
 }

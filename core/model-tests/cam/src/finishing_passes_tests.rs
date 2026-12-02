@@ -178,3 +178,55 @@ fn finishing_is_refused_off_a_contour_and_without_passes() {
         assert!(refused.is_err(), "{refused:?}");
     }
 }
+
+#[test]
+fn duplicate_puts_a_copy_right_after_the_operation_to_change() {
+    let mut doc = block();
+    let first = command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": outside(json!({
+            "finishing_passes": {"count": 2, "stepover": 0.5}}))}),
+    )["operation"]
+        .clone();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": outside(json!({}))}),
+    );
+    let copy = command(
+        &mut doc,
+        json!({"cmd": "cam_operation_duplicate", "operation": first}),
+    )["operation"]
+        .clone();
+    let again = command(
+        &mut doc,
+        json!({"cmd": "cam_operation_duplicate", "operation": first}),
+    )["operation"]
+        .clone();
+    let ops = query(&doc, json!({"query": "cam_operations", "setup": 1}))["operations"].clone();
+    let names: Vec<&str> = ops
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Contour 1", "Contour 1 (3)", "Contour 1 (2)", "Contour 2"],
+        "{ops}"
+    );
+    assert_eq!(ops[2]["id"], copy);
+    assert_eq!(ops[1]["id"], again);
+    assert_eq!(ops[2]["finishing_passes"], ops[0]["finishing_passes"]);
+    // The copy changed alone.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": copy, "changes": {"finishing_passes": null}}),
+    );
+    let ops = query(&doc, json!({"query": "cam_operations", "setup": 1}))["operations"].clone();
+    assert!(ops[2].get("finishing_passes").is_none(), "{}", ops[2]);
+    assert!(ops[0].get("finishing_passes").is_some());
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    for op in generated["setups"][0]["operations"].as_array().unwrap() {
+        assert_eq!(op["state"], json!("up_to_date"), "{op}");
+    }
+}

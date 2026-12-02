@@ -278,6 +278,12 @@ M0
 }
 
 fn mach_like(header: &str, footer: &str) -> String {
+    mach_like_with(header, footer, "")
+}
+
+/// As [`mach_like`], with `next` (the next tool made ready, its line and
+/// a line break) after the first tool change.
+fn mach_like_with(header: &str, footer: &str, next: &str) -> String {
     format!(
         "\
 {header}
@@ -285,7 +291,7 @@ G0 Z15
 (Contour 1)
 T1 M6
 G43 H1
-G0 Z15
+{next}G0 Z15
 S18000 M3
 {CIRCLE}
 (Drill)
@@ -334,7 +340,8 @@ G21
 G64 P0.01
 G54"
     );
-    assert_eq!(run("linuxcnc"), mach_like(&header, "M2\n%"));
+    // T1 M6, G43 H1, then T2: the next tool made ready.
+    assert_eq!(run("linuxcnc"), mach_like_with(&header, "M2\n%", "T2\n"));
     assert_eq!(dialect("linuxcnc").unwrap().extension(), "ngc");
 }
 

@@ -1166,7 +1166,8 @@ impl<K: Kernel> Document<K> {
             let max_stepdown = ramp.max_stepdown.as_ref().map(length).transpose()?;
             out.insert(
                 "ramp".to_owned(),
-                json!({"angle": angle(&ramp.angle)?, "max_stepdown": max_stepdown}),
+                json!({"angle": angle(&ramp.angle)?, "max_stepdown": max_stepdown,
+                       "feed": ramp.feed.as_ref().map(length).transpose()?}),
             );
         }
         // A Contour's finishing (Fusion's Passes tab); left out unused, so
@@ -2771,6 +2772,36 @@ impl<K: Kernel> Document<K> {
         let to = index.min(operations.len());
         operations.insert(to, moved);
         self.commit_cam(cam, "Move CAM Operation", ())
+    }
+
+    /// A copy of an operation right after it in its setup
+    /// (`cam_operation_duplicate`, Fusion's Duplicate): a new id, its name
+    /// with " (2)" (the next free number), not generated yet.
+    pub fn duplicate_cam_operation(&mut self, operation: u32) -> Result<u32, ModelError> {
+        let (s, o) = self.cam_operation_index(operation)?;
+        let mut cam = self.state.cam.clone();
+        if cam.setups[s].operations.len() >= MAX_OPERATIONS {
+            return Err(invalid(format!(
+                "A setup has at most {MAX_OPERATIONS} operations."
+            )));
+        }
+        let id = cam.take_id();
+        let mut op = cam.setups[s].operations[o].clone();
+        let taken = |name: &str| {
+            cam.setups
+                .iter()
+                .flat_map(|s| &s.operations)
+                .any(|o| o.name == name)
+        };
+        let name = (2..)
+            .map(|n| format!("{} ({n})", op.name))
+            .find(|name| !taken(name))
+            .expect("a free name");
+        op.id = id;
+        op.name = name;
+        op.generated = None;
+        cam.setups[s].operations.insert(o + 1, op);
+        self.commit_cam(cam, "Duplicate CAM Operation", id)
     }
 
     /// Puts a machine with its tool library into the design
