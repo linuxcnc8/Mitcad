@@ -20399,7 +20399,16 @@ step that recomputes nothing (none when nothing changes).
   contour."), an open outline ("A ramp down the contour runs round closed
   outlines: ramp in at the start instead (Entry: Ramp)."), an angle not
   between 0 and 90 degrees, another operation ("Only a Contour ramps down
-  its outlines.")), `suppressed`. A
+  its outlines.")), a Contour's finishing (Fusion's Passes tab):
+  `finishing_passes` `{count, stepover}` (Multiple Finishing Passes:
+  `count` passes in all, 1 to 100, `stepover` apart from the outermost in,
+  the last at the wall; an inside pass with no room is left out; not on
+  the line, nor with holding tabs and more than one pass),
+  `finish_feedrate` (the last pass's feed; the cutting feed when left
+  out), `repeat_finishing_pass` (the last pass round a closed outline
+  twice; with the ramp down the contour, twice round at the bottom),
+  `finishing_overlap` (how far the last pass runs on past its start round
+  a closed outline), `suppressed`. A
   Contour outside or inside an open outline (an open chain of edges or
   sketch curves) cuts beside it: outside is the side away from the part,
   inside the part's side, whichever way the outline runs; the part's side

@@ -1290,6 +1290,27 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       op.insert(QStringLiteral("tangential_extension"), QJsonValue(QJsonValue::Null));
     }
   }
+  // A Contour's finishing (Fusion's Passes tab).
+  if (contour && state.checked(QStringLiteral("finishing"))) {
+    const QJsonValue count = value("finishing_count", ValueKind::Unitless, MainWindow::tr("Number of Finishing Passes"));
+    op.insert(QStringLiteral("finishing_passes"),
+              QJsonObject{{QStringLiteral("count"), std::max(1, static_cast<int>(std::lround(count.toDouble(2))))},
+                          {QStringLiteral("stepover"),
+                           value("finishing_stepover", ValueKind::Length, MainWindow::tr("Stepover"))}});
+  } else if (edit) {
+    op.insert(QStringLiteral("finishing_passes"), QJsonValue(QJsonValue::Null));
+  }
+  if (contour) {
+    const QJsonValue feed = value("finish_feedrate", ValueKind::Length, MainWindow::tr("Finish Feedrate"));
+    const QJsonValue overlap = value("finishing_overlap", ValueKind::Length, MainWindow::tr("Finishing Overlap"));
+    if (!feed.isNull() || edit) {
+      op.insert(QStringLiteral("finish_feedrate"), feed);
+    }
+    if (!overlap.isNull() || edit) {
+      op.insert(QStringLiteral("finishing_overlap"), overlap);
+    }
+    op.insert(QStringLiteral("repeat_finishing_pass"), state.checked(QStringLiteral("repeat_finishing_pass")));
+  }
   // Where a live tool cuts on a lathe with a C axis (mitcad#2067): the
   // face, or the diameter (its top, bottom and heights diameters there).
   if (cutsLive(type) && setupMills(state)) {
@@ -3331,6 +3352,22 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withVisible(checked("tabs")));
     def.inputs.append(valueInput(QStringLiteral("tab_height"), tr("Tab Height"), ValueKind::Length, QStringLiteral("2 mm"))
                           .withVisible(checked("tabs")));
+    def.inputs.append(checkInput(QStringLiteral("finishing"), tr("Multiple Finishing Passes"))
+                          .withHeading(tr("Passes"))
+                          .withTooltip(tr("Steps in to the wall in several passes, the last at the wall")));
+    def.inputs.append(
+        valueInput(QStringLiteral("finishing_count"), tr("Number of Finishing Passes"), ValueKind::Unitless, QStringLiteral("2"))
+            .withTooltip(tr("The passes in all, the last at the wall"))
+            .withVisible(checked("finishing")));
+    def.inputs.append(valueInput(QStringLiteral("finishing_stepover"), tr("Stepover"), ValueKind::Length, QStringLiteral("0.5 mm"))
+                          .withTooltip(tr("The distance between the finishing passes"))
+                          .withVisible(checked("finishing")));
+    def.inputs.append(valueInput(QStringLiteral("finish_feedrate"), tr("Finish Feedrate"), ValueKind::Length, QString())
+                          .withTooltip(tr("The last pass's feed per minute; empty: the cutting feed")));
+    def.inputs.append(checkInput(QStringLiteral("repeat_finishing_pass"), tr("Repeat Finishing Pass"))
+                          .withTooltip(tr("Runs the last pass round a closed outline twice (a spring pass)")));
+    def.inputs.append(valueInput(QStringLiteral("finishing_overlap"), tr("Finishing Overlap"), ValueKind::Length, QString())
+                          .withTooltip(tr("How far the last pass runs on past its start round a closed outline; empty: none")));
   }
   if (drill) {
     def.inputs.append(checkInput(QStringLiteral("peck"), tr("Peck drilling"))
@@ -3475,6 +3512,18 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       loadCamValue(state, QStringLiteral("contour_ramp_stepdown"), ramp.value(QStringLiteral("max_stepdown")),
                    ValueKind::Length, context);
     }
+    const QJsonObject finishing = op.value(QStringLiteral("finishing_passes")).toObject();
+    state.setChecked(QStringLiteral("finishing"), !finishing.isEmpty());
+    if (!finishing.isEmpty()) {
+      loadCamValue(state, QStringLiteral("finishing_count"), finishing.value(QStringLiteral("count")), ValueKind::Unitless,
+                   context);
+      loadCamValue(state, QStringLiteral("finishing_stepover"), finishing.value(QStringLiteral("stepover")), ValueKind::Length,
+                   context);
+    }
+    loadCamValue(state, QStringLiteral("finish_feedrate"), op.value(QStringLiteral("finish_feedrate")), ValueKind::Length, context);
+    loadCamValue(state, QStringLiteral("finishing_overlap"), op.value(QStringLiteral("finishing_overlap")), ValueKind::Length,
+                 context);
+    state.setChecked(QStringLiteral("repeat_finishing_pass"), op.value(QStringLiteral("repeat_finishing_pass")).toBool());
   };
   def.build = [type](const CommandState& state, const CommandContext&) -> Built {
     if (setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).isEmpty()) {

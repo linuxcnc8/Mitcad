@@ -1470,6 +1470,15 @@ pub struct ContourRamp {
     pub max_stepdown: Option<CamValue>,
 }
 
+/// Fusion's Multiple Finishing Passes on a Contour: `count` passes in all
+/// (Number of Finishing Passes), `stepover` apart (Stepover), the last at
+/// the wall.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FinishingPasses {
+    pub count: u32,
+    pub stepover: CamValue,
+}
+
 /// What an operation does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1869,6 +1878,21 @@ pub struct CamOperation {
     /// `cam_contour_outlines` gives them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flipped_outlines: Vec<u32>,
+    /// A Contour's Multiple Finishing Passes (Fusion's name); none: one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finishing_passes: Option<FinishingPasses>,
+    /// A Contour's Finish Feedrate (Fusion's name): the final pass's feed
+    /// at the wall; none: the cutting feed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_feedrate: Option<CamValue>,
+    /// A Contour's Repeat Finishing Pass (Fusion's name): the final pass
+    /// round a closed outline twice (a spring pass).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeat_finishing_pass: bool,
+    /// A Contour's Finishing Overlap (Fusion's name): how far the final
+    /// pass runs on past its start round a closed outline; none: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finishing_overlap: Option<CamValue>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -1998,6 +2022,16 @@ impl CamOperation {
                 out.push((stepdown, Length));
             }
         }
+        if let Some(passes) = &self.finishing_passes {
+            out.push((&passes.stepover, Length));
+        }
+        // A feed: millimetres per minute.
+        if let Some(feed) = &self.finish_feedrate {
+            out.push((feed, Length));
+        }
+        if let Some(overlap) = &self.finishing_overlap {
+            out.push((overlap, Length));
+        }
         // The 3-axis operations' angles.
         match &self.kind {
             OperationKind::RasterFinish { angle, slope } => {
@@ -2111,6 +2145,15 @@ impl CamOperation {
             if let Some(stepdown) = &mut ramp.max_stepdown {
                 out.push((stepdown, Length));
             }
+        }
+        if let Some(passes) = &mut self.finishing_passes {
+            out.push((&mut passes.stepover, Length));
+        }
+        if let Some(feed) = &mut self.finish_feedrate {
+            out.push((feed, Length));
+        }
+        if let Some(overlap) = &mut self.finishing_overlap {
+            out.push((overlap, Length));
         }
         match &mut self.kind {
             OperationKind::RasterFinish { angle, slope } => {
@@ -2887,6 +2930,14 @@ pub struct CamOperationInput {
     pub contour_ramp: Option<Option<ContourRamp>>,
     #[serde(default)]
     pub flipped_outlines: Option<Vec<u32>>,
+    #[serde(default, deserialize_with = "double")]
+    pub finishing_passes: Option<Option<FinishingPasses>>,
+    #[serde(default, deserialize_with = "double")]
+    pub finish_feedrate: Option<Option<CamValue>>,
+    #[serde(default)]
+    pub repeat_finishing_pass: Option<bool>,
+    #[serde(default, deserialize_with = "double")]
+    pub finishing_overlap: Option<Option<CamValue>>,
     #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
@@ -2965,6 +3016,18 @@ impl CamOperationInput {
             flipped.sort_unstable();
             flipped.dedup();
             op.flipped_outlines = flipped;
+        }
+        if let Some(passes) = self.finishing_passes {
+            op.finishing_passes = passes;
+        }
+        if let Some(feed) = self.finish_feedrate {
+            op.finish_feedrate = feed;
+        }
+        if let Some(repeat) = self.repeat_finishing_pass {
+            op.repeat_finishing_pass = repeat;
+        }
+        if let Some(overlap) = self.finishing_overlap {
+            op.finishing_overlap = overlap;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;

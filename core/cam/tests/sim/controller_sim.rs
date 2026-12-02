@@ -224,6 +224,10 @@ fn plate() -> Program {
             extension: 0.0,
             sides: Vec::new(),
             ramp: None,
+            finishing: None,
+            finish_feed: None,
+            repeat_finishing: false,
+            finishing_overlap: 0.0,
         },
         &t1,
     )
@@ -415,6 +419,10 @@ fn plate_of_many_ways() -> Program {
             extension: 0.0,
             sides: Vec::new(),
             ramp: None,
+            finishing: None,
+            finish_feed: None,
+            repeat_finishing: false,
+            finishing_overlap: 0.0,
         },
         &t1,
     )

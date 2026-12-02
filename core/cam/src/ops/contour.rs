@@ -76,6 +76,23 @@ pub struct ContourOp {
     /// `side`. With `side` On every outline is cut on its line.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sides: Vec<Side>,
+    /// Fusion's Multiple Finishing Passes: more passes beside each closed
+    /// outline, `stepover` apart, outermost first; none: one pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finishing: Option<FinishingPasses>,
+    /// Fusion's Finish Feedrate: the feed of the final pass at the wall
+    /// (mm/min); none: the cutting feed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_feed: Option<f64>,
+    /// Fusion's Repeat Finishing Pass: round each closed outline's final
+    /// pass a second time without moving out (a spring pass).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeat_finishing: bool,
+    /// Fusion's Finishing Overlap: how far the final pass runs on past its
+    /// start round a closed outline before it leaves the wall (mm), so the
+    /// start leaves no mark; it stops short of the first holding tab.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub finishing_overlap: f64,
 }
 
 impl ContourOp {
@@ -130,6 +147,22 @@ impl ContourRamp {
         let n = ((depth - super::LEVEL_SLACK) / most).ceil().max(1.0) as usize;
         (n, depth / n as f64)
     }
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Fusion's Multiple Finishing Passes on a contour: `passes` passes in
+/// all beside each closed outline, the final one at the wall (the tool's
+/// radius plus the stock to leave), the others each `stepover` further out
+/// into the waste, cut outermost first.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FinishingPasses {
+    /// Fusion's Number of Finishing Passes (1 or more).
+    pub passes: u32,
+    /// Fusion's Stepover between the finishing passes (mm).
+    pub stepover: f64,
 }
 
 /// Where the tabs go along each outline.
@@ -349,7 +382,7 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
     check_cutter(tool, &op.cutting, &op.depths, op.side == Side::On)?;
     op.heights.validate(op.depths.top)?;
     let levels = op.depths.levels()?;
-    let loops = contour_loops(op, tool)?;
+    let passes = finishing_passes(op, tool)?;
     op.entry.validate()?;
     if let Some(t) = &op.tabs {
         t.validate(&op.depths)?;
@@ -382,145 +415,244 @@ pub fn contour(op: &ContourOp, tool: &Tool) -> Result<Toolpath, CamError> {
     };
     let tab_top = op.tabs.map(|t| op.depths.bottom + t.height);
     let mut b = PathBuilder::new();
-    let mut remaining: Vec<Contour> = loops;
     let mut at = [0.0, 0.0];
-    while !remaining.is_empty() {
-        // The nearest outline next, started where it is nearest.
-        let (i, _) = remaining
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (i, distance_to(c, at)))
-            .fold(
-                (0, f64::INFINITY),
-                |best, x| if x.1 < best.1 { x } else { best },
-            );
-        let c = remaining.remove(i);
-        let c = if c.closed {
-            c.started_near(at)
-        } else if op.side == Side::On {
-            nearer_end_first(c, at)
+    let count = passes.len();
+    for (pass, loops) in passes.into_iter().enumerate() {
+        // The final pass (at the wall) at the finish feed, its laps and its
+        // overlap; the passes before it at the cutting feed.
+        let last = pass + 1 == count;
+        let feed = if last {
+            op.finish_feed.unwrap_or(feed)
         } else {
-            // Beside an open outline its direction is the cut's (climb or
-            // conventional): from its start.
-            c
+            feed
         };
-        let (c, lead) = match op.lead {
-            Some(l) if c.closed && op.side != Side::On => {
-                // Where the tool is nearest, or else at the middle of the
-                // longest side where the leads fit (not into a corner).
-                let step = (d * 0.05).clamp(0.005, 0.1);
-                let clear = |p: &Path| p.samples(step).iter().all(|&q| fits(q, 0.0));
-                let whole = Path::of(&c);
-                let mut middles: Vec<(f64, [f64; 2])> = Vec::new();
-                let mut along = 0.0;
-                for &len in &whole.lens {
-                    if let Some(m) = whole.point_at(along + len / 2.0) {
-                        middles.push((len, m));
+        let mut remaining: Vec<Contour> = loops;
+        while !remaining.is_empty() {
+            // The nearest outline next, started where it is nearest.
+            let (i, _) = remaining
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (i, distance_to(c, at)))
+                .fold(
+                    (0, f64::INFINITY),
+                    |best, x| if x.1 < best.1 { x } else { best },
+                );
+            let c = remaining.remove(i);
+            let c = if c.closed {
+                c.started_near(at)
+            } else if op.side == Side::On {
+                nearer_end_first(c, at)
+            } else {
+                // Beside an open outline its direction is the cut's (climb or
+                // conventional): from its start.
+                c
+            };
+            let (c, lead) = match op.lead {
+                Some(l) if c.closed && op.side != Side::On => {
+                    // Where the tool is nearest, or else at the middle of the
+                    // longest side where the leads fit (not into a corner).
+                    let step = (d * 0.05).clamp(0.005, 0.1);
+                    let clear = |p: &Path| p.samples(step).iter().all(|&q| fits(q, 0.0));
+                    let whole = Path::of(&c);
+                    let mut middles: Vec<(f64, [f64; 2])> = Vec::new();
+                    let mut along = 0.0;
+                    for &len in &whole.lens {
+                        if let Some(m) = whole.point_at(along + len / 2.0) {
+                            middles.push((len, m));
+                        }
+                        along += len;
                     }
-                    along += len;
-                }
-                middles.sort_by(|a, b| b.0.total_cmp(&a.0));
-                let found = std::iter::once(c.clone())
-                    .chain(middles.iter().map(|(_, m)| c.started_near(*m)))
-                    .find_map(|cand| {
-                        let (lead_in, lead_out) = leads(
-                            &Path::of(&cand),
-                            &l,
-                            op.direction == Direction::Conventional,
-                        );
-                        (clear(&lead_in) && clear(&lead_out)).then_some((cand, lead_in, lead_out))
-                    });
-                match found {
-                    Some((cand, lead_in, lead_out)) => (cand, Some((lead_in, lead_out))),
-                    None => {
-                        return Err(CamError::new(
-                            "A lead in or out runs into the part; make its radius or length smaller.",
-                        ));
+                    middles.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    let found = std::iter::once(c.clone())
+                        .chain(middles.iter().map(|(_, m)| c.started_near(*m)))
+                        .find_map(|cand| {
+                            let (whole, _) = finishing_cut(op, &cand, last, tool.diameter).ok()?;
+                            let (lead_in, lead_out) =
+                                leads(&whole, &l, op.direction == Direction::Conventional);
+                            (clear(&lead_in) && clear(&lead_out))
+                                .then_some((cand, lead_in, lead_out))
+                        });
+                    match found {
+                        Some((cand, lead_in, lead_out)) => (cand, Some((lead_in, lead_out))),
+                        None => {
+                            return Err(CamError::new(
+                                "A lead in or out runs into the part; make its radius or length smaller.",
+                            ));
+                        }
                     }
                 }
+                _ => (c, None),
+            };
+            let (mut cut, spans) = finishing_cut(op, &c, last, tool.diameter)?;
+            // A closed outline's cut that ends away from its start (an
+            // overlap): back up between depths. An open outline keeps its own
+            // way between depths.
+            let off_start = c.closed
+                && match (cut.start(), cut.end()) {
+                    (Some(s), Some(e)) => (s[0] - e[0]).hypot(s[1] - e[1]) > 1e-6,
+                    _ => false,
+                };
+            let start = match &lead {
+                Some((lead_in, _)) => lead_in.start().unwrap_or(c.vertices[0].pos()),
+                None => c.vertices[0].pos(),
+            };
+            b.retract_to(start, op.heights.clearance);
+            b.rapid([start[0], start[1], op.heights.retract]);
+            if let Some(r) = &op.ramp {
+                // Down to the top at the plunge feed (the material starts
+                // there), in along the lead at the top, round and round going
+                // down to the bottom, once round there, and out.
+                let top = op.depths.top;
+                let bottom = op.depths.bottom;
+                b.line([start[0], start[1], top], plunge);
+                if let Some((lead_in, _)) = &lead {
+                    lead_in.cut(&mut b, top, top, feed);
+                }
+                // The turns round the outline once each; the lap at the
+                // bottom the finishing cut (its repeat and overlap).
+                let lap = Path::of(&c);
+                let (turns, drop) = r.turns(lap.length(), top - bottom, op.depths.step_down);
+                for k in 0..turns {
+                    let from = top - drop * k as f64;
+                    let to = if k + 1 == turns { bottom } else { from - drop };
+                    lap.cut(&mut b, from, to, feed);
+                }
+                cut.cut(&mut b, bottom, bottom, feed);
+                if let Some((_, lead_out)) = &lead {
+                    lead_out.cut(&mut b, bottom, bottom, feed);
+                }
+                let end = b.at().expect("the tool is placed");
+                b.rapid([end[0], end[1], op.heights.clearance]);
+                at = [end[0], end[1]];
+                continue;
             }
-            _ => (c, None),
-        };
-        let mut cut = Path::of(&c);
-        let spans = match &op.tabs {
-            Some(t) => tab_spans(&cut, t, tool.diameter)?,
-            None => Vec::new(),
-        };
-        let start = match &lead {
-            Some((lead_in, _)) => lead_in.start().unwrap_or(c.vertices[0].pos()),
-            None => c.vertices[0].pos(),
-        };
-        b.retract_to(start, op.heights.clearance);
-        b.rapid([start[0], start[1], op.heights.retract]);
-        if let Some(r) = &op.ramp {
-            // Down to the top at the plunge feed (the material starts
-            // there), in along the lead at the top, round and round going
-            // down to the bottom, once round there, and out.
-            let top = op.depths.top;
-            let bottom = op.depths.bottom;
-            b.line([start[0], start[1], top], plunge);
-            if let Some((lead_in, _)) = &lead {
-                lead_in.cut(&mut b, top, top, feed);
-            }
-            let (turns, drop) = r.turns(cut.length(), top - bottom, op.depths.step_down);
-            for k in 0..turns {
-                let from = top - drop * k as f64;
-                let to = if k + 1 == turns { bottom } else { from - drop };
-                cut.cut(&mut b, from, to, feed);
-            }
-            cut.cut(&mut b, bottom, bottom, feed);
-            if let Some((_, lead_out)) = &lead {
-                lead_out.cut(&mut b, bottom, bottom, feed);
+            let mut top = op.depths.top;
+            for (k, &z) in levels.iter().enumerate() {
+                if k > 0 && (lead.is_some() || off_start) {
+                    // Back to the start of the lead in (or of the cut) through
+                    // the air.
+                    b.retract_to(start, op.heights.retract);
+                }
+                let with_tabs = tab_top.is_some_and(|t| z < t - 1e-9) && !spans.is_empty();
+                // A ramp stops short of the first tab.
+                let ramp_along = if with_tabs {
+                    cut.slice(0.0, spans[0].0)
+                } else {
+                    cut.clone()
+                };
+                let entry_path = match &lead {
+                    Some((lead_in, _)) => lead_in.joined(&ramp_along),
+                    None => ramp_along,
+                };
+                enter(&mut b, &op.entry, &entry_path, top, z, plunge, &space);
+                if let Some((lead_in, _)) = &lead {
+                    lead_in.cut(&mut b, z, z, feed);
+                }
+                match tab_top {
+                    Some(t) if with_tabs => cut_with_tabs(&mut b, &cut, &spans, z, t, feed, plunge),
+                    _ => cut.cut(&mut b, z, z, feed),
+                }
+                if let Some((_, lead_out)) = &lead {
+                    lead_out.cut(&mut b, z, z, feed);
+                }
+                if !c.closed && op.side == Side::On {
+                    // An open outline on the line is cut back and forth (its
+                    // tabs lie the same both ways).
+                    cut = cut.reversed();
+                } else if !c.closed && k + 1 < levels.len() {
+                    // Beside it always the same way (climb or conventional):
+                    // up, and back to its start over the part.
+                    b.retract_to(start, op.heights.retract);
+                }
+                top = z;
             }
             let end = b.at().expect("the tool is placed");
             b.rapid([end[0], end[1], op.heights.clearance]);
             at = [end[0], end[1]];
-            continue;
         }
-        let mut top = op.depths.top;
-        for (k, &z) in levels.iter().enumerate() {
-            if k > 0 && lead.is_some() {
-                // Back to the start of the lead in through the air.
-                b.retract_to(start, op.heights.retract);
-            }
-            let with_tabs = tab_top.is_some_and(|t| z < t - 1e-9) && !spans.is_empty();
-            // A ramp stops short of the first tab.
-            let ramp_along = if with_tabs {
-                cut.slice(0.0, spans[0].0)
-            } else {
-                cut.clone()
-            };
-            let entry_path = match &lead {
-                Some((lead_in, _)) => lead_in.joined(&ramp_along),
-                None => ramp_along,
-            };
-            enter(&mut b, &op.entry, &entry_path, top, z, plunge, &space);
-            if let Some((lead_in, _)) = &lead {
-                lead_in.cut(&mut b, z, z, feed);
-            }
-            match tab_top {
-                Some(t) if with_tabs => cut_with_tabs(&mut b, &cut, &spans, z, t, feed, plunge),
-                _ => cut.cut(&mut b, z, z, feed),
-            }
-            if let Some((_, lead_out)) = &lead {
-                lead_out.cut(&mut b, z, z, feed);
-            }
-            if !c.closed && op.side == Side::On {
-                // An open outline on the line is cut back and forth (its
-                // tabs lie the same both ways).
-                cut = cut.reversed();
-            } else if !c.closed && k + 1 < levels.len() {
-                // Beside it always the same way (climb or conventional):
-                // up, and back to its start over the part.
-                b.retract_to(start, op.heights.retract);
-            }
-            top = z;
-        }
-        let end = b.at().expect("the tool is placed");
-        b.rapid([end[0], end[1], op.heights.clearance]);
-        at = [end[0], end[1]];
     }
     Ok(b.finish())
+}
+
+/// The tool center's loops of each pass, outermost first (Multiple
+/// Finishing Passes), the final one at the wall; one pass without.
+fn finishing_passes(op: &ContourOp, tool: &Tool) -> Result<Vec<Vec<Contour>>, CamError> {
+    if !op.finish_feed.is_none_or(|f| f.is_finite() && f > 0.0) {
+        return Err(CamError::new("The finish feedrate must be more than zero."));
+    }
+    if !(op.finishing_overlap.is_finite() && op.finishing_overlap >= 0.0) {
+        return Err(CamError::new("The finishing overlap must be zero or more."));
+    }
+    let Some(f) = op.finishing.filter(|f| f.passes > 1) else {
+        return Ok(vec![contour_loops(op, tool)?]);
+    };
+    if op.side == Side::On {
+        return Err(CamError::new(
+            "Finishing passes run beside the outline: choose Outside or Inside.",
+        ));
+    }
+    if f.passes > 100 {
+        return Err(CamError::new("A contour has 1 to 100 finishing passes."));
+    }
+    if !(f.stepover.is_finite() && f.stepover > 0.0) {
+        return Err(CamError::new(
+            "The finishing passes' stepover must be more than zero.",
+        ));
+    }
+    if op.tabs.is_some() {
+        return Err(CamError::new(
+            "Holding tabs and multiple finishing passes do not go together yet: use one finishing pass with tabs.",
+        ));
+    }
+    let mut out = Vec::new();
+    for k in (0..f.passes).rev() {
+        let mut moved = op.clone();
+        moved.stock_to_leave = op.stock_to_leave + f.stepover * f64::from(k);
+        // A pass the outlines have no room for (inside a small hole) is
+        // left out; the final pass must fit.
+        if k == 0 {
+            out.push(contour_loops(&moved, tool)?);
+        } else if let Ok(loops) = contour_loops(&moved, tool)
+            && !loops.is_empty()
+        {
+            out.push(loops);
+        }
+    }
+    Ok(out)
+}
+
+/// The cut round one loop: the final pass of a closed outline a second
+/// lap (Repeat Finishing Pass) and on past its start by the overlap,
+/// short of the first tab; with the holding tabs' spans along it.
+fn finishing_cut(
+    op: &ContourOp,
+    c: &Contour,
+    last: bool,
+    diameter: f64,
+) -> Result<(Path, Vec<(f64, f64)>), CamError> {
+    let base = Path::of(c);
+    let base_spans = match &op.tabs {
+        Some(t) => tab_spans(&base, t, diameter)?,
+        None => Vec::new(),
+    };
+    if !(last && c.closed) {
+        return Ok((base, base_spans));
+    }
+    let length = base.length();
+    let mut cut = base.clone();
+    let mut spans = base_spans.clone();
+    if op.repeat_finishing {
+        cut = cut.joined(&base);
+        spans.extend(base_spans.iter().map(|&(a, e)| (a + length, e + length)));
+    }
+    let mut overlap = op.finishing_overlap.min(length);
+    if let Some(&(first, _)) = base_spans.first() {
+        overlap = overlap.min(first);
+    }
+    if overlap > 1e-9 {
+        cut = cut.joined(&base.slice(0.0, overlap));
+    }
+    Ok((cut, spans))
 }
 
 /// Whether the tool center at `p` with a circle of `radius` round it
@@ -697,6 +829,10 @@ mod tests {
             entry: Entry::Plunge,
             tabs: None,
             lead: None,
+            finishing: None,
+            finish_feed: None,
+            repeat_finishing: false,
+            finishing_overlap: 0.0,
             extension: 0.0,
             sides: Vec::new(),
             ramp: None,
@@ -1105,6 +1241,10 @@ mod open_beside_tests {
             entry: Entry::Plunge,
             tabs: None,
             lead: None,
+            finishing: None,
+            finish_feed: None,
+            repeat_finishing: false,
+            finishing_overlap: 0.0,
             extension,
             ramp: None,
             sides: Vec::new(),
@@ -1280,6 +1420,10 @@ mod ramp_tests {
             entry: Entry::Plunge,
             tabs: None,
             lead: None,
+            finishing: None,
+            finish_feed: None,
+            repeat_finishing: false,
+            finishing_overlap: 0.0,
             extension: 0.0,
             sides: Vec::new(),
             ramp: Some(ramp),
@@ -1393,3 +1537,6 @@ mod ramp_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod finishing_tests;
