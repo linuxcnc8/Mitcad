@@ -1704,6 +1704,9 @@ named_enum! {
         // What a CAM operation's empty fields work out to, for its panel's
         // Auto values (mitcad#2813, `cam.rs`).
         "cam_operation_auto" => CamOperationAuto(cam::OperationAutoQuery),
+        // A Contour's outlines with their arrows, for flipping one to its
+        // other side (Fusion's contour arrow).
+        "cam_contour_outlines" => CamContourOutlines(cam::ContourOutlinesQuery),
         // The post Save as My Post starts from (mitcad#2838, `cam.rs`).
         "cam_my_post_template" => CamMyPostTemplate(cam::MyPostTemplateQuery),
         // Trace Image's preview: the curves a trace of an image reference
@@ -2659,6 +2662,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamTurnFace(query) => cam::turn_face(self, &query)?,
             // A CAM operation panel's Auto values (mitcad#2813).
             Query::CamOperationAuto(query) => cam::operation_auto(self, query)?,
+            Query::CamContourOutlines(query) => cam::contour_outlines(self, query)?,
             // Save as My Post's start (mitcad#2838).
             Query::CamMyPostTemplate(query) => cam::my_post_template(self, &query)?,
             // Trace Image's preview (mitcad#2674).

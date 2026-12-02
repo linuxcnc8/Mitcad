@@ -1013,6 +1013,8 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_turn_face", Model),
     // What a CAM operation's empty fields work out to (mitcad#2813).
     ("cam_operation_auto", Model),
+    // A Contour's outlines with their arrows (flip to the other side).
+    ("cam_contour_outlines", Model),
     // The post Save as My Post starts from (mitcad#2838).
     ("cam_my_post_template", Model),
     // Trace Image's preview (mitcad#2674).

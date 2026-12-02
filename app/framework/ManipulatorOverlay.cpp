@@ -73,6 +73,10 @@ const double kEdgeOnSine = std::sin(15.0 * kPi / 180.0);
 const double kEdgeOnCosine = std::cos(15.0 * kPi / 180.0);
 constexpr double kFaintOpacity = 0.4; // a handle seen edge-on, not hovered
 constexpr double kPointerLength = 30.0; // a pointing marker's arrow (mitcad#2048)
+// A pointing toggle's arrow (a Contour's outline, Fusion's contour arrow):
+// longer, and grabbed along its length.
+constexpr double kTogglePointerLength = 40.0;
+constexpr double kTogglePointerReach = 9.0;
 
 // An arrow kept clear of its origin (Manipulator::clearOfOrigin,
 // mitcad#2481, mitcad#2508): how far beyond the origin its knob is drawn at
@@ -289,6 +293,10 @@ void ManipulatorOverlay::publishBoxes() {
     knob.line.append(drawn.handle);
     if (handle.manipulator.kind == Manipulator::Kind::Toggle) {
       knob.reach = kToggleReach;
+      if (drawn.tip != drawn.handle) {
+        knob.line.append(drawn.tip); // a pointing toggle's whole arrow
+        knob.reach = kTogglePointerReach;
+      }
       areas.push_back(knob);
     } else if (handle.manipulator.kind == Manipulator::Kind::Arrow) {
       knob.line.append(drawn.tip); // the whole arrow
@@ -473,14 +481,15 @@ ManipulatorOverlay::Drawn ManipulatorOverlay::draw(const Handle& handle) const {
     drawn.origin = m_viewer.toWidgetF(m.origin);
     drawn.handle = drawn.origin;
     drawn.tip = drawn.origin;
-    if (m.kind == Manipulator::Kind::Marker && m.pointing) {
+    if (m.pointing) {
       // A short arrow the way it points on the screen; seen end-on (within
       // about 15 degrees of the view direction), none: a dot or a cross
       // where it starts (paintEvent).
       const double along = gp_Vec(m.direction).Dot(gp_Vec(m_viewer.viewDirection()));
       if (std::abs(along) < kEdgeOnCosine) {
         const QPointF way = m_viewer.toWidgetF(m.origin.Translated(gp_Vec(m.direction))) - drawn.origin;
-        drawn.tip = drawn.origin + unit(way) * kPointerLength;
+        drawn.tip = drawn.origin +
+                    unit(way) * (m.kind == Manipulator::Kind::Toggle ? kTogglePointerLength : kPointerLength);
       }
     }
     drawn.valid = onScreen(drawn.origin) && onScreen(drawn.handle) && onScreen(drawn.tip);
@@ -596,7 +605,9 @@ int ManipulatorOverlay::handleAt(const QPointF& position) const {
     }
     const HandleSize size = sizeOf(m);
     double beyond = 0.0; // the distance less the reach
-    if (m.kind == Manipulator::Kind::Toggle) {
+    if (m.kind == Manipulator::Kind::Toggle && drawn.tip != drawn.handle) {
+      beyond = distanceToSegment(position, drawn.handle, drawn.tip) - kTogglePointerReach;
+    } else if (m.kind == Manipulator::Kind::Toggle) {
       const QPointF d = position - drawn.handle;
       beyond = std::hypot(d.x(), d.y()) - kToggleReach;
     } else if (m.kind == Manipulator::Kind::Arrow) {
@@ -1059,6 +1070,20 @@ void ManipulatorOverlay::paintEvent(QPaintEvent*) {
       painter.drawRoundedRect(box, 3, 3);
       painter.setPen(kInk);
       painter.drawText(box, Qt::AlignCenter, m_handles[i].label);
+    } else if (m_handles[i].manipulator.kind == Manipulator::Kind::Toggle && drawn.tip != drawn.handle) {
+      // A pointing toggle (a Contour's outline, Fusion's contour arrow):
+      // an arrow from a dot on the line to the side it stands for, which a
+      // click turns over.
+      haloed(painter, QPen(color, 3.0, Qt::SolidLine, Qt::RoundCap),
+             [&painter, &drawn] { painter.drawLine(drawn.handle, drawn.tip); });
+      const QPointF along = unit(drawn.tip - drawn.handle);
+      const QPointF across(-along.y(), along.x());
+      QPolygonF head;
+      head << drawn.tip + along * 11.0 << drawn.tip + across * 6.5 << drawn.tip - across * 6.5;
+      painter.setPen(QPen(kHalo, 1.5));
+      painter.setBrush(color);
+      painter.drawPolygon(head);
+      painter.drawEllipse(drawn.handle, 3.5, 3.5);
     } else if (m_handles[i].manipulator.kind == Manipulator::Kind::Toggle) {
       // A pattern's instance (P9): filled while it is made, hollow when
       // suppressed.
@@ -1223,7 +1248,8 @@ void ManipulatorOverlay::logPlaces() {
       key = QStringLiteral("%1.%2").arg(handle.key).arg(handle.manipulator.element);
     }
     lines << QStringLiteral("Manipulator %1 %2 at %3,%4").arg(m_command, key).arg(at.x()).arg(at.y());
-    if (handle.manipulator.kind == Manipulator::Kind::Arrow) {
+    if (handle.manipulator.kind == Manipulator::Kind::Arrow ||
+        (handle.manipulator.kind == Manipulator::Kind::Toggle && handle.manipulator.pointing)) {
       // Which way the arrow points in the design, for UI tests (mitcad#958:
       // a sketch in a turned occurrence). Its own prefix, so that the
       // lines above stay the newest "Manipulator ..." of the handle.

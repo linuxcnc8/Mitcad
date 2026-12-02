@@ -20382,7 +20382,13 @@ step that recomputes nothing (none when nothing changes).
   `{radius}`, `tangential_extension` (a Contour's: how far the tool runs on
   past each end of an open outline cut beside it, straight along it, as
   Fusion's tangential extension; none: 0; on another operation "Only a
-  Contour runs on past the ends of an open outline."), `contour_ramp`
+  Contour runs on past the ends of an open outline."), `flipped_outlines`
+  (a Contour's: the numbers, from 1 in the order `cam_contour_outlines`
+  gives, of the outlines cut on the other side of the line from its Side,
+  as Fusion's contour arrow flipped: Inside where the Side is Outside and
+  the other way round; not on the line; on another operation "Only a
+  Contour's outlines are flipped to their other side."; 0 "Flipped outlines
+  are numbered from 1."), `contour_ramp`
   `{angle, max_stepdown}` (a Contour's ramp down the contour, Fusion's
   ramp: round each closed outline going down steadily at `angle` from the
   top to the bottom, at most `max_stepdown` a turn, the step down when
@@ -32112,6 +32118,7 @@ post cut with them. The design is unchanged.
 | Query | Fields | Result |
 |---|---|---|
 | `cam_operation_auto` | `setup` (id or name), `operation` (the id of the operation edited; a new one when left out), `changes` (the fields of `cam_operation_add`'s `operation`, a new one's with `kind` and `tool`; of `cam_operation_edit` for an edited one) | `values`: `{field: entry}` for the fields that can be worked out now |
+| `cam_contour_outlines` | `setup` (id or name), `operation` (the id of the operation edited; a new one when left out), `changes` (the fields of `cam_operation_add`'s `operation`, a new one's with `kind`; of `cam_operation_edit` for an edited one) | `outlines`: `[{number, closed, flipped, side, at, toward}]`, a Contour's outlines in order (numbered from 1, as `flipped_outlines` takes them), each with `at` the point halfway along it and `toward` a unit direction from there to the side of the line the tool runs on (`side`, after its flip), in model coordinates: the Contour panel draws an arrow there that a click flips; empty on the line and for another operation, with `error` in words when the outlines cannot be read. The design is unchanged |
 
 ```json
 {"query": "cam_operation_auto", "setup": 1,

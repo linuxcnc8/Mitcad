@@ -49,6 +49,7 @@ fn op(contours: Vec<Contour>, side: Side, bottom: f64, step_down: f64) -> Contou
         tabs: None,
         lead: None,
         extension: 0.0,
+        sides: Vec::new(),
         ramp: None,
     }
 }

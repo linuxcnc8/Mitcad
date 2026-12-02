@@ -1172,6 +1172,164 @@ impl<K: Kernel> Document<K> {
         Ok(out)
     }
 
+    /// A Contour's outlines as the engine takes them, in order, with the
+    /// side each is cut on: beside the line an open outline runs with the
+    /// part on its left (the engine's rule), as the part lies beside it;
+    /// those of `flipped_outlines` (numbered from 1) on the other side from
+    /// the operation's Side. No sides on the line or with none flipped.
+    fn cam_contour_sides(
+        &self,
+        op: &CamOperation,
+        setup: &CamSetup,
+        sf: &SetupFrame,
+        source: &[(Contour, f64)],
+        side: Side,
+    ) -> Result<(Vec<Contour>, Vec<Side>), String> {
+        let mut contours: Vec<Contour> = Vec::new();
+        let mut sides: Vec<Side> = Vec::new();
+        for (k, (c, z)) in source.iter().enumerate() {
+            let keep = c.closed || side == Side::On || self.cam_part_on_left(setup, sf, c, *z)?;
+            contours.push(if keep { c.clone() } else { c.reversed() });
+            sides.push(match (side, Self::cam_outline_flipped(op, k)) {
+                (Side::Outside, true) => Side::Inside,
+                (Side::Inside, true) => Side::Outside,
+                (s, _) => s,
+            });
+        }
+        if side == Side::On || op.flipped_outlines.is_empty() {
+            sides.clear();
+        }
+        Ok((contours, sides))
+    }
+
+    /// Whether a Contour's outline `k` (from 0) is flipped.
+    fn cam_outline_flipped(op: &CamOperation, k: usize) -> bool {
+        u32::try_from(k + 1).is_ok_and(|n| op.flipped_outlines.contains(&n))
+    }
+
+    /// The `cam_contour_outlines` query: a new or edited Contour's outlines
+    /// with an arrow each, halfway along it, pointing to
+    /// the side the tool runs on (Fusion's contour arrow), in model
+    /// coordinates: `{outlines: [{number, closed, flipped, side, at,
+    /// toward}]}`; none on the line or for another operation; with
+    /// `error` when the outlines cannot be read. The design is unchanged.
+    pub fn cam_contour_outlines_json(
+        &self,
+        setup: &SetupRef,
+        operation: Option<u32>,
+        input: CamOperationInput,
+    ) -> Result<Value, ModelError> {
+        let setup = &self.state.cam.setups[self.cam_setup_index(setup)?];
+        let mut op = match operation {
+            Some(id) => {
+                let (s, o) = self.cam_operation_index(id)?;
+                self.state.cam.setups[s].operations[o].clone()
+            }
+            None => {
+                let kind = input
+                    .kind
+                    .clone()
+                    .ok_or_else(|| invalid("A new operation needs its kind."))?;
+                let tool = input.tool.unwrap_or(0);
+                self.new_cam_operation(setup, 0, String::new(), kind, tool)
+            }
+        };
+        input.apply(&mut op);
+        let side = match op.kind {
+            OperationKind::Contour { side } if side != Side::On => side,
+            _ => return Ok(json!({"outlines": []})),
+        };
+        let found = (|| -> Result<Vec<Value>, String> {
+            let sf = self.cam_setup_frame(setup)?;
+            let outlines = self.cam_outlines(&op, &sf)?;
+            let (contours, sides) =
+                self.cam_contour_sides(&op, setup, &sf, &outlines.contours, side)?;
+            let mut out = Vec::new();
+            for (k, (c, (_, z))) in contours.iter().zip(&outlines.contours).enumerate() {
+                let own = sides.get(k).copied().unwrap_or(side);
+                // A closed outline counter-clockwise, an open one with the
+                // part on its left: outside is on the right of its travel.
+                let c = if c.closed {
+                    c.oriented(true)
+                } else {
+                    c.clone()
+                };
+                let Some((middle, tangent)) = Self::cam_outline_middle(&c) else {
+                    continue;
+                };
+                let right = [tangent[1], -tangent[0]];
+                let toward = if own == Side::Outside {
+                    right
+                } else {
+                    [-right[0], -right[1]]
+                };
+                let at = sf.frame.to_model([middle[0], middle[1], *z]);
+                let tip = sf
+                    .frame
+                    .to_model([middle[0] + toward[0], middle[1] + toward[1], *z]);
+                out.push(json!({
+                    "number": k + 1,
+                    "closed": c.closed,
+                    "flipped": Self::cam_outline_flipped(&op, k),
+                    "side": own,
+                    "at": at,
+                    "toward": [tip[0] - at[0], tip[1] - at[1], tip[2] - at[2]],
+                }));
+            }
+            Ok(out)
+        })();
+        Ok(match found {
+            Ok(outlines) => json!({"outlines": outlines}),
+            Err(error) => json!({"outlines": [], "error": error}),
+        })
+    }
+
+    /// The point halfway along an outline and the unit direction of travel
+    /// there (a spline's many short pieces, an arc's sweep followed).
+    fn cam_outline_middle(c: &Contour) -> Option<([f64; 2], [f64; 2])> {
+        let pieces = c.segments();
+        let length_of = |s: &engine::geom::Segment| match s.arc {
+            None => (s.end[0] - s.start[0]).hypot(s.end[1] - s.start[1]),
+            Some((center, ccw)) => {
+                let radius = (s.start[0] - center[0]).hypot(s.start[1] - center[1]);
+                radius * engine::toolpath::arc_sweep(s.start, s.end, center, ccw).abs()
+            }
+        };
+        let total: f64 = pieces.iter().map(length_of).sum();
+        let mut left = total / 2.0;
+        for piece in &pieces {
+            let len = length_of(piece);
+            if len < 1e-12 || left > len {
+                left -= len;
+                continue;
+            }
+            let t = left / len;
+            let (point, tangent) = match piece.arc {
+                None => (
+                    [
+                        piece.start[0] + (piece.end[0] - piece.start[0]) * t,
+                        piece.start[1] + (piece.end[1] - piece.start[1]) * t,
+                    ],
+                    [piece.end[0] - piece.start[0], piece.end[1] - piece.start[1]],
+                ),
+                Some((center, ccw)) => {
+                    let sweep = engine::toolpath::arc_sweep(piece.start, piece.end, center, ccw);
+                    let start = (piece.start[1] - center[1]).atan2(piece.start[0] - center[0]);
+                    let radius = (piece.start[0] - center[0]).hypot(piece.start[1] - center[1]);
+                    let a = start + sweep * t;
+                    let turn = if sweep >= 0.0 { 1.0 } else { -1.0 };
+                    (
+                        [center[0] + radius * a.cos(), center[1] + radius * a.sin()],
+                        [-a.sin() * turn, a.cos() * turn],
+                    )
+                }
+            };
+            let norm = tangent[0].hypot(tangent[1]);
+            return (norm > 1e-12).then(|| (point, [tangent[0] / norm, tangent[1] / norm]));
+        }
+        None
+    }
+
     /// Whether the part lies on the left of an open outline at work height
     /// `z` (else on its right): beside the middle of its longest piece,
     /// just above it, straight down one side meets the setup's bodies at
@@ -1491,18 +1649,11 @@ impl<K: Kernel> Document<K> {
                 if source.is_empty() {
                     return Err(NO_OUTLINES.to_owned());
                 }
-                // Beside the line an open outline runs with the part on its
-                // left (the engine's rule), as the part lies beside it.
-                let mut contours: Vec<Contour> = Vec::new();
-                for (c, z) in source {
-                    let keep =
-                        c.closed || *side == Side::On || self.cam_part_on_left(setup, sf, c, *z)?;
-                    contours.push(if keep { c.clone() } else { c.reversed() });
-                }
+                let (contours, sides) = self.cam_contour_sides(op, setup, sf, source, *side)?;
                 let bottom =
                     resolve_bottom(&|| self.cam_contour_bottom(op, sf, source, *side, top))?;
                 run::<ContourOp>(
-                    json!({"contours": contours, "side": side, "direction": op.direction,
+                    json!({"contours": contours, "side": side, "sides": sides, "direction": op.direction,
                            "depths": depths(bottom), "heights": heights,
                            "stock_to_leave": stock_to_leave, "cutting": cutting}),
                     &extra,
@@ -2508,6 +2659,7 @@ impl<K: Kernel> Document<K> {
             lead: None,
             tangential_extension: None,
             contour_ramp: None,
+            flipped_outlines: Vec::new(),
             suppressed: false,
             generated: None,
             turning: None,
