@@ -1208,7 +1208,15 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
            surface ? MainWindow::tr("Stock to Leave") : MainWindow::tr("Radial (wall) Stock to Leave"));
   optional("axial_stock_to_leave", contour || clears(type), MainWindow::tr("Axial (floor) Stock to Leave"));
   if (type == QStringLiteral("pocket")) {
-    op.insert(QStringLiteral("stock_contours"), state.checked(QStringLiteral("stock_contours")));
+    const bool stockContours = state.checked(QStringLiteral("stock_contours"));
+    op.insert(QStringLiteral("stock_contours"), stockContours);
+    // Tangent, the default, is left out of the file.
+    const QString method = state.choice(QStringLiteral("extension_method"));
+    if (stockContours && !method.isEmpty() && method != QStringLiteral("tangent")) {
+      op.insert(QStringLiteral("extension_method"), method);
+    } else if (edit) {
+      op.insert(QStringLiteral("extension_method"), QJsonValue(QJsonValue::Null));
+    }
   }
   if (!drill && !raster) {
     op.insert(QStringLiteral("direction"), state.choice(QStringLiteral("direction")));
@@ -3080,8 +3088,19 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     // Fusion's Stock Contours: the picked area's outer outline open, the
     // ground round its islands cleared out to the stock from outside it.
     def.inputs.append(checkInput(QStringLiteral("stock_contours"), tr("Stock Contours"))
-                          .withTooltip(tr("Clear round the islands of the picked area (pick the floor round the "
-                                          "bosses) out to the stock, coming in from outside it")));
+                          .withTooltip(tr("Clear the picked area out to the stock where the part drops away: round "
+                                          "bosses (pick the floor round them) and into open pockets, coming in from "
+                                          "outside the stock")));
+    def.inputs.append(choiceInput(QStringLiteral("extension_method"), tr("Extension Method"),
+                                  {{QStringLiteral("tangent"), QStringLiteral("Tangent")},
+                                   {QStringLiteral("closest_boundary"), QStringLiteral("Closest boundary")},
+                                   {QStringLiteral("parallel"), QStringLiteral("Parallel")}},
+                                  QStringLiteral("tangent"))
+                          .withTooltip(tr("How an open pocket's open side runs out past the stock: along the walls' "
+                                          "ends, straight to the nearest side of the stock, or square to the open side"))
+                          .withVisible([](const CommandState& state) {
+                            return state.checked(QStringLiteral("stock_contours"));
+                          }));
   }
   // A sketch text selected before Contour (mitcad#2588) is left out of the
   // picks, the rest taken: this note says so and what to do instead.
@@ -3650,6 +3669,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     state.setChecked(QStringLiteral("order_by_depth"), op.value(QStringLiteral("order_by_depth")).toBool());
     state.setChecked(QStringLiteral("order_by_step"), op.value(QStringLiteral("order_by_step")).toBool());
     state.setChecked(QStringLiteral("stock_contours"), op.value(QStringLiteral("stock_contours")).toBool());
+    {
+      const QString method = op.value(QStringLiteral("extension_method")).toString();
+      state.setChoice(QStringLiteral("extension_method"), method.isEmpty() ? QStringLiteral("tangent") : method);
+    }
   };
   def.build = [type](const CommandState& state, const CommandContext&) -> Built {
     if (setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).isEmpty()) {

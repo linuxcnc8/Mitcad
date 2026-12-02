@@ -20380,14 +20380,26 @@ step that recomputes nothing (none when nothing changes).
   this much higher, the floor left for a finishing pass; not below 0, and
   refused when it reaches the top; none: 0, the bottom as it is),
   `stock_contours` (Fusion's Stock Contours, a Pocket's, true or left
-  out: the picked areas' outer outlines are open and the ground round
-  their islands, the bosses, is cleared out to the setup's stock box at
-  one depth: loops round the islands from the farthest in, cut off a
-  millimetre and the tool's radius outside the stock, every depth
-  starting with a plunge in the air outside it and the walls last;
-  refused without islands, with the areas at different heights and no
-  bottom, and where the setup's part stands above the bottom outside the
-  islands within the tool's reach),
+  out: each picked area is cleared out to the setup's stock box where the
+  part drops away beside it. Its outline is read against the setup's
+  part: a stretch the part rises beside is a wall, one where it drops
+  away is open. Open all round, it is the floor round bosses: the islands
+  the part stands in (a hole going down is cut over) are cleared round out
+  to the stock, every such area's in one; with walls and open stretches it
+  is an open pocket, its open side run out past the stock by
+  `extension_method`; with no open stretch an ordinary pocket. Cleared
+  from the outside in: loops at the offsets from the walls and islands,
+  the farthest first, cut off a millimetre and the tool's radius outside
+  the stock and joined round that edge; every depth starts with a plunge
+  in the air outside the stock, the tool staying down between loops
+  through what is cut, the walls last. Refused with the boss areas at
+  different heights and no bottom, with no boss nor wall at all, where the
+  part stands above the bottom inside an open area but its islands, and
+  where an extension runs back into the pocket, crosses its walls or the
+  other end's), `extension_method` (Fusion's Extension Method, with
+  `stock_contours`: `tangent` (left out) runs the open side's ends on
+  along the walls' ends, `closest_boundary` straight to the nearest side of
+  the stock, `parallel` square to the open side),
   `direction` (`climb`, `conventional`), `spindle`
   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",

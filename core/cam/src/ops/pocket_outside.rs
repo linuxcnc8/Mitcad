@@ -1,25 +1,30 @@
 // SPDX-License-Identifier: MIT
-//! Fusion's Stock Contours on a pocket: the area round the region's
-//! islands (the bosses) out to the stock's outline is cleared from the
-//! outside in, the region's own outer outline being open.
+//! Fusion's Stock Contours on a pocket: an area open to the outside of
+//! the stock is cleared from the outside in. The region's outlines are
+//! what is kept (its walls and islands); where it is open, its outer
+//! outline runs out beyond the stock ([`far_box`]): round a boss it is
+//! that box all round (step 4), for an open pocket its walls and the
+//! extensions of its open side out to it (step 5).
 //!
-//! The loops are the outlines of the islands grown by equal offsets, the
-//! farthest first, each cut off where it leaves the stock by more than
-//! the tool's radius (and [`OUTSIDE`]). Every depth starts with a plunge
-//! in the air beside the stock, never in it; each loop then cuts at most
-//! the stepover, with the material on the island's side of it; the
-//! islands' walls come last (the finishing passes, the finish feed). The
-//! tool stays down between loops only where the straight way keeps at
-//! least the next loop's offset from every island: everything farther
-//! than that is cut already at that depth. Elsewhere it goes up and over
-//! and comes down by the entry, beside a loop already cut round.
+//! The loops are the region's offsets, the farthest from its outlines
+//! first, each cut off where it leaves the stock by more than the tool's
+//! radius (and [`OUTSIDE`]). Where the area is open, every loop reaches
+//! the outside: every depth starts with a plunge in the air beside the
+//! stock, never in it; each loop then cuts at most the stepover, with the
+//! material on the walls' side of it; the walls come last (the finishing
+//! passes, the finish feed). The tool stays down between loops where the
+//! way keeps at least the next loop's offset from every outline (straight,
+//! round the box's edge, or round the islands through what is cut):
+//! everything farther than that is cut already at that depth. Elsewhere
+//! (a closed spot) it goes up and over and comes down by the entry,
+//! beside a loop already cut round.
 
-use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
+use cavalier_contours::shape_algorithms::ShapeOffsetOptions;
 
 use super::contour::{finer_levels, shape_loops};
 use super::entry::{Entry, EntrySpace, enter};
 use super::path::{Path, distance_to};
-use super::pocket::{PocketOp, checked_stepover};
+use super::pocket::{PocketOp, checked_stepover, region_shape};
 use super::{Direction, check_mill};
 use crate::CamError;
 use crate::geom::Contour;
@@ -30,8 +35,19 @@ use crate::toolpath::{PathBuilder, Toolpath};
 /// off (mm): where every depth starts, clear of the stock.
 pub const OUTSIDE: f64 = 1.0;
 
+/// The box an open region's outer outline runs out to round `stock` (its
+/// lowest and highest corner) for a tool of `radius`: so far out that no
+/// loop offset from it reaches the cut-off box.
+pub fn far_box(stock: [[f64; 2]; 2], radius: f64) -> [[f64; 2]; 2] {
+    let [lo, hi] = stock;
+    let grow = radius + OUTSIDE;
+    let diagonal = (hi[0] - lo[0] + 2.0 * grow).hypot(hi[1] - lo[1] + 2.0 * grow);
+    let far = grow + diagonal + 2.0 * radius + 10.0;
+    [[lo[0] - far, lo[1] - far], [hi[0] + far, hi[1] + far]]
+}
+
 /// A loop, or the part of one inside the cut-off box, with its offset
-/// from the islands.
+/// from the outlines.
 struct Piece {
     /// A whole loop inside the box: started where the tool is.
     closed: Option<Contour>,
@@ -39,8 +55,8 @@ struct Piece {
     offset: f64,
 }
 
-/// The toolpath of a pocket with Stock Contours: the region's islands
-/// cleared round out to `stock` (its lowest and highest corner).
+/// The toolpath of a pocket with Stock Contours: the region cleared from
+/// outside `stock` (its lowest and highest corner) in.
 pub(crate) fn outside_in(
     op: &PocketOp,
     tool: &Tool,
@@ -50,12 +66,9 @@ pub(crate) fn outside_in(
     op.heights.validate(op.depths.top)?;
     op.entry.validate()?;
     op.region.validate().map_err(CamError::new)?;
-    let islands = &op.region.islands;
-    if islands.is_empty() {
-        return Err(CamError::new(
-            "Stock Contours clears round the islands out to the stock: the area has none.",
-        ));
-    }
+    // What the tool keeps off: the walls and the islands.
+    let mut bounds = vec![op.region.outer.clone()];
+    bounds.extend(op.region.islands.iter().cloned());
     let [lo, hi] = stock;
     if !(lo[0] < hi[0] && lo[1] < hi[1]) {
         return Err(CamError::new("The stock's outline is empty."));
@@ -68,8 +81,23 @@ pub(crate) fn outside_in(
     let (bl, bh) = ([lo[0] - grow, lo[1] - grow], [hi[0] + grow, hi[1] + grow]);
     let inside = |p: [f64; 2]| p[0] > bl[0] && p[0] < bh[0] && p[1] > bl[1] && p[1] < bh[1];
 
-    // The farthest any point of the box is from the islands: loops beyond
-    // it are all outside the box.
+    // Something kept must be in the box: else the loops would come in
+    // from the far outline only.
+    let kept_inside = bounds.iter().any(|c| {
+        let p = Path::of(c);
+        let n = (p.length() / 1.0).ceil().max(4.0) as usize;
+        (0..n).any(|k| {
+            p.point_at(p.length() * k as f64 / n as f64)
+                .is_some_and(inside)
+        })
+    });
+    if !kept_inside {
+        return Err(CamError::new(
+            "Nothing stands in the stock: Stock Contours has nothing to clear round.",
+        ));
+    }
+    // The farthest any point of the box's edge is from the outlines:
+    // loops beyond it (and the radius) are all outside the box.
     let corners = [bl, [bh[0], bl[1]], bh, [bl[0], bh[1]]];
     let mut far = 0.0_f64;
     for i in 0..4 {
@@ -80,7 +108,7 @@ pub(crate) fn outside_in(
         for k in 0..=n {
             let t = k as f64 / n as f64;
             let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            far = far.max(distance_to(islands, p));
+            far = far.max(distance_to(&bounds, p));
         }
     }
 
@@ -94,21 +122,22 @@ pub(crate) fn outside_in(
         offsets.push(d);
         d += stepover;
     }
-    let bosses = Shape::from_plines(islands.iter().map(|i| i.oriented(true).to_pline()));
+    let shape = region_shape(&op.region);
     let options = ShapeOffsetOptions::default();
-    // The material is on the islands' side of each loop: on its right
-    // (climb) with the loops turned against the grown shape's own way.
-    let reverse = op.direction == Direction::Climb;
+    // The material is on the walls' side of each loop, as a pocket's:
+    // the shape's own orientations put it on the right (climb).
+    let reverse = op.direction == Direction::Conventional;
     let mut pieces: Vec<Piece> = Vec::new();
     for &offset in offsets.iter().rev() {
-        let grown = bosses.parallel_offset(-offset, &options);
-        for c in shape_loops(&grown, reverse) {
+        let s = shape.parallel_offset(offset, &options);
+        for c in shape_loops(&s, reverse) {
             pieces.extend(clipped(&c, &inside, offset));
         }
     }
     if !pieces.iter().any(|p| (p.offset - wall).abs() < 1e-9) {
         return Err(CamError::new(
-            "The islands are outside the stock: Stock Contours has nothing to clear round.",
+            "The area is outside the stock or too narrow for the tool: Stock Contours has \
+             nothing to clear.",
         ));
     }
 
@@ -144,11 +173,11 @@ pub(crate) fn outside_in(
         (0..=n).all(|k| {
             let t = k as f64 / n as f64;
             let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            distance_to(islands, p) >= offset - 1e-3
+            distance_to(&bounds, p) >= offset - 1e-3
         })
     };
-    let fits = |c: [f64; 2], radius: f64| distance_to(islands, c) >= wall + radius - 1e-6;
-    // The islands' distance on a grid over the box, made when a link
+    let fits = |c: [f64; 2], radius: f64| distance_to(&bounds, c) >= wall + radius - 1e-6;
+    // The outlines' distance on a grid over the box, made when a link
     // first needs a way round.
     let mut field: Option<Field> = None;
     let space = EntrySpace {
@@ -214,12 +243,12 @@ pub(crate) fn outside_in(
             } else if let Some(way) = level
                 .then(|| {
                     field
-                        .get_or_insert_with(|| Field::new(islands, bl, bh))
+                        .get_or_insert_with(|| Field::new(&bounds, bl, bh))
                         .route(from, start, piece.offset, &clear_way)
                 })
                 .flatten()
             {
-                // Round the islands through what is cut at this depth.
+                // Round the outlines through what is cut at this depth.
                 for q in way {
                     b.line([q[0], q[1], z], feed);
                 }
@@ -267,7 +296,7 @@ pub(crate) fn outside_in(
     Ok(b.finish())
 }
 
-/// The distance from the islands at the nodes of a grid over the box.
+/// The distance from the outlines at the nodes of a grid over the box.
 struct Field {
     lo: [f64; 2],
     step: f64,
@@ -280,7 +309,7 @@ impl Field {
     /// At most this many nodes: the step grows on a big box.
     const MAX_NODES: f64 = 400_000.0;
 
-    fn new(islands: &[Contour], lo: [f64; 2], hi: [f64; 2]) -> Field {
+    fn new(outlines: &[Contour], lo: [f64; 2], hi: [f64; 2]) -> Field {
         let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
         let step = 0.5_f64.max((w * h / Self::MAX_NODES).sqrt());
         let nx = (w / step).ceil() as usize + 1;
@@ -289,7 +318,7 @@ impl Field {
         for j in 0..ny {
             for i in 0..nx {
                 let p = [lo[0] + i as f64 * step, lo[1] + j as f64 * step];
-                dist.push(distance_to(islands, p));
+                dist.push(distance_to(outlines, p));
             }
         }
         Field {
@@ -523,13 +552,19 @@ mod tests {
     /// A 60 x 40 stock with a 20 x 10 boss in its middle.
     const STOCK: [[f64; 2]; 2] = [[0.0, 0.0], [60.0, 40.0]];
 
+    /// The outer outline round the stock for a 6 mm tool.
+    fn far() -> Contour {
+        let [lo, hi] = far_box(STOCK, 3.0);
+        Contour::rectangle(lo, hi)
+    }
+
     fn boss() -> Contour {
         Contour::rectangle([20.0, 15.0], [40.0, 25.0])
     }
 
     fn op(islands: Vec<Contour>) -> PocketOp {
         let mut o = PocketOp {
-            region: Region::new(Contour::rectangle(STOCK[0], STOCK[1]), islands),
+            region: Region::new(far(), islands),
             stepover: None,
             direction: Direction::Climb,
             depths: Depths {
@@ -668,6 +703,38 @@ mod tests {
         assert_eq!(downs.len(), 2, "{downs:?}");
         for d in &downs {
             assert!(outside_stock(*d, r - 1e-6), "{downs:?}");
+        }
+    }
+
+    #[test]
+    fn an_open_pocket_is_cut_from_its_open_side_in_to_its_walls() {
+        // Walls at X10, X40 and Y25; open at the front (Y0), its sides
+        // run on out to the far box.
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let low = far_box(STOCK, 3.0)[0][1];
+        let outer = Contour::polygon(&[[10.0, low], [40.0, low], [40.0, 25.0], [10.0, 25.0]]);
+        let mut o = op(vec![]);
+        o.region = Region::new(outer, vec![]);
+        let p = pocket(&o, &tool).unwrap();
+        let r = tool.radius();
+        let downs: Vec<[f64; 3]> = moves(&p)
+            .into_iter()
+            .filter(|(from, m)| !matches!(m, Move::Rapid { .. }) && m.to()[2] < from[2] - 1e-9)
+            .map(|(_, m)| m.to())
+            .collect();
+        assert_eq!(downs.len(), 2, "{downs:?}");
+        for d in &downs {
+            assert!(d[1] <= -r + 1e-6, "down in the stock at {d:?}");
+        }
+        for z in [-2.0, -4.0] {
+            for q in floor_points(&p, z) {
+                assert!(
+                    q[0] >= 13.0 - 1e-6 && q[0] <= 37.0 + 1e-6 && q[1] <= 22.0 + 1e-6,
+                    "into a wall at {q:?}"
+                );
+                assert!(q[1] >= -r - OUTSIDE - 1e-6, "{q:?}");
+            }
+            assert_cleared(&o.region, &tool, &p, z);
         }
     }
 

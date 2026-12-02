@@ -763,7 +763,13 @@ fn stock_contours_is_refused_where_the_part_stands_without_islands_and_off_a_poc
     let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
     let op = &generated["setups"][0]["operations"][0];
     assert_eq!(op["state"], json!("failed"), "{op}");
-    assert!(op["error"].as_str().unwrap().contains("islands"), "{op}");
+    assert!(
+        op["error"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing of the part stands"),
+        "{op}"
+    );
 
     let refused = doc.command(
         &json!({"cmd": "cam_operation_add", "setup": 1,
@@ -771,4 +777,88 @@ fn stock_contours_is_refused_where_the_part_stands_without_islands_and_off_a_poc
         .to_string(),
     );
     assert!(refused.is_err(), "{refused:?}");
+}
+
+/// A 40 x 30 base 6 high with walls 10 high standing on it (bodies of
+/// their own) at the left (X0 to 8), the right (X32 to 40) and the back
+/// (Y22 to 30): an open pocket X8 to 32 by Y0 to 22, open at the front;
+/// its floor (the base's top) at Z-4. Sketch F9 is that floor.
+fn open_pocket_part() -> Document<MockKernel> {
+    let mut doc = Document::new(MockKernel::default());
+    let body = |sketch: &str, corner: [f64; 2], size: [f64; 2], height: f64| {
+        json!([
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": sketch, "corner": corner,
+             "width": size[0], "height": size[1]},
+            {"cmd": "add_feature", "def": {"type": "extrude",
+                "profiles": [{"sketch": sketch, "region": R}],
+                "extent": {"type": "distance", "distance": height}, "operation": "new_body"}}
+        ])
+    };
+    command(&mut doc, body("F1", [0.0, 0.0], [40.0, 30.0], 6.0));
+    command(&mut doc, body("F3", [0.0, 0.0], [8.0, 30.0], 10.0));
+    command(&mut doc, body("F5", [32.0, 0.0], [8.0, 30.0], 10.0));
+    command(&mut doc, body("F7", [8.0, 22.0], [24.0, 8.0], 10.0));
+    command(
+        &mut doc,
+        json!([
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": "F9", "corner": [8, 0], "width": 24, "height": 22},
+        ]),
+    );
+    tools_and_setup(&mut doc);
+    doc
+}
+
+#[test]
+fn stock_contours_cuts_an_open_pocket_from_its_open_side_by_each_extension_method() {
+    for method in ["tangent", "closest_boundary", "parallel"] {
+        let mut doc = open_pocket_part();
+        command(
+            &mut doc,
+            json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+                "kind": {"type": "pocket"}, "tool": 1, "stock_contours": true,
+                "extension_method": method,
+                "inputs": [{"kind": "region", "sketch": "F9", "region": R}],
+                "depths": {"bottom": -4, "step_down": 2}}}),
+        );
+        let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+        let op = &generated["setups"][0]["operations"][0];
+        assert_eq!(op["state"], json!("up_to_date"), "{method}: {op}");
+        let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+        let mut at = [0.0, 0.0, 100.0];
+        let mut downs = 0;
+        for m in paths["operations"][0]["toolpath"]["moves"]
+            .as_array()
+            .unwrap()
+        {
+            let to = [
+                number(&m["to"][0]),
+                number(&m["to"][1]),
+                number(&m["to"][2]),
+            ];
+            if m["kind"] != json!("rapid") && to[2] < at[2] - 1e-9 {
+                downs += 1;
+                assert!(
+                    to[1] <= -3.0 + 1e-6,
+                    "{method}: down in the stock at {to:?}"
+                );
+            }
+            if to[2] < -1e-9 {
+                assert!(
+                    to[0] >= 11.0 - 1e-6 && to[0] <= 29.0 + 1e-6 && to[1] <= 19.0 + 1e-6,
+                    "{method}: into a wall at {to:?}"
+                );
+            }
+            at = to;
+        }
+        assert_eq!(downs, 2, "{method}: one way down a depth");
+        let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+        assert_eq!(
+            sim["rapid_cuts"],
+            json!([]),
+            "{method}: {}",
+            sim["rapid_cuts"]
+        );
+    }
 }

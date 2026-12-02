@@ -60,6 +60,7 @@ use mitcad_vec3::{cross, scale, sub};
 mod depths;
 // The chain of an edge for a contour's picks.
 mod chain;
+mod stock_contours;
 use depths::{BottomSource, ResolvedBottom};
 // The values of an operation's empty fields for its panel (mitcad#2813).
 mod auto_values;
@@ -435,41 +436,6 @@ fn facing_auto_bottom(sf: &SetupFrame, top: f64) -> Option<f64> {
 
 /// A clearing region's bottom when none is set: its floor, when that is
 /// below the cut's top.
-/// Stock Contours' one region (Fusion's Stock Contours on a Pocket): the
-/// stock's outline with the islands of every picked area, at their
-/// height; refused without islands, or with the areas at different
-/// heights and no bottom set.
-fn stock_contours_region(
-    sf: &SetupFrame,
-    regions: &[(Region, f64)],
-    bottom_given: Option<f64>,
-) -> Result<(Region, f64), String> {
-    let islands: Vec<Contour> = regions
-        .iter()
-        .flat_map(|(r, _)| r.islands.iter().cloned())
-        .collect();
-    if islands.is_empty() {
-        return Err(
-            "Stock Contours clears round the islands of the picked area out to the stock: \
-                    pick the floor round the bosses (a face or profile with them as holes)."
-                .to_owned(),
-        );
-    }
-    let z = regions.first().map(|(_, z)| *z).unwrap_or(sf.stock_max[2]);
-    if bottom_given.is_none() && regions.iter().any(|(_, h)| (h - z).abs() > 1e-6) {
-        return Err(
-            "Stock Contours cuts round every picked area at one depth: they are at different \
-             heights, so set the bottom."
-                .to_owned(),
-        );
-    }
-    let outer = Contour::rectangle(
-        [sf.stock_min[0], sf.stock_min[1]],
-        [sf.stock_max[0], sf.stock_max[1]],
-    );
-    Ok((Region::new(outer, islands), z))
-}
-
 fn region_auto_bottom(z: f64, top: f64) -> Option<f64> {
     (z < top - 1e-6).then_some(z)
 }
@@ -1104,78 +1070,6 @@ impl<K: Kernel> Document<K> {
             }
         }
         Ok(out)
-    }
-
-    /// Stock Contours' islands: those of `region` the setup's part stands
-    /// in above `bottom` (bosses); the others (a hole going down from the
-    /// floor) are cut over. Refused where the part stands above the bottom
-    /// outside every island, within the reach of the tool cutting round
-    /// out to the stock (`radius` and the engine's margin beyond it): the
-    /// tool would cut into it; and with no boss at all.
-    fn cam_stock_contours_kept(
-        &self,
-        setup: &CamSetup,
-        sf: &SetupFrame,
-        region: &Region,
-        bottom: f64,
-        radius: f64,
-    ) -> Result<Region, String> {
-        let grow = radius * 2.0 + engine::ops::pocket_outside::OUTSIDE;
-        let (lo, hi) = (
-            [sf.stock_min[0] - grow, sf.stock_min[1] - grow],
-            [sf.stock_max[0] + grow, sf.stock_max[1] + grow],
-        );
-        let tolerance = MeshTolerance {
-            deviation: CAM_SURFACE_DEVIATION,
-            angle: 10.0_f64.to_radians(),
-            face_triangles: 0,
-            max_edge: 0.0,
-        };
-        // The part's points above the bottom within the tool's reach.
-        let mut standing: Vec<[f64; 2]> = Vec::new();
-        for (body, placement) in self.cam_setup_bodies(setup)? {
-            let shape = self.body_shape(body).ok_or_else(|| {
-                "A body the operation reads is not in the design at the timeline marker.".to_owned()
-            })?;
-            let part = self
-                .kernel()
-                .triangle_mesh(shape, &tolerance)
-                .map_err(|_| "A body of the setup cannot be meshed.".to_owned())?;
-            for p in &part.vertices {
-                let w = sf.frame.to_work(placement.apply_point(*p));
-                let q = [w[0], w[1]];
-                let near = q[0] > lo[0] && q[0] < hi[0] && q[1] > lo[1] && q[1] < hi[1];
-                if w[2] > bottom + 1e-4 && near {
-                    standing.push(q);
-                }
-            }
-        }
-        let on = |i: &Contour, q: [f64; 2]| i.contains(q) || i.distance_to(q) < 1e-3;
-        let islands: Vec<Contour> = region
-            .islands
-            .iter()
-            .filter(|i| standing.iter().any(|&q| on(i, q)))
-            .cloned()
-            .collect();
-        if let Some(q) = standing
-            .iter()
-            .find(|&&q| !islands.iter().any(|i| on(i, q)))
-        {
-            return Err(format!(
-                "The part stands above the bottom at X{:.1} Y{:.1}, outside the islands of the \
-                 picked area: Stock Contours would cut into it. Pick the floor round the bosses \
-                 where the part drops away outside it, or set the bottom higher.",
-                q[0], q[1]
-            ));
-        }
-        if islands.is_empty() {
-            return Err(
-                "Nothing of the part stands above the bottom in the picked area's islands: \
-                 Stock Contours clears round bosses; use Facing to clear the stock flat."
-                    .to_owned(),
-            );
-        }
-        Ok(Region::new(region.outer.clone(), islands))
     }
 
     /// The surfaces a 3-axis operation machines, in the work coordinates:
@@ -1838,35 +1732,35 @@ impl<K: Kernel> Document<K> {
                 let mut by_depth: Vec<PocketOp> = Vec::new();
                 // A Pocket's Stock Contours: the islands of every picked
                 // area in one region, cleared round out to the stock.
-                let stock_contours = matches!(op.kind, OperationKind::Pocket) && op.stock_contours;
-                let merged;
-                let regions: &[(Region, f64)] = if stock_contours {
-                    merged = [stock_contours_region(sf, &outlines.regions, bottom_given)?];
-                    &merged
-                } else {
-                    &outlines.regions
+                let bottom_of = |z: f64| -> Result<f64, String> {
+                    match bottom_given.or_else(|| region_auto_bottom(z, top)) {
+                        Some(bottom) => floor(bottom),
+                        None => Err("The operation has no depth: set its bottom.".to_owned()),
+                    }
                 };
-                for (region, z) in regions {
-                    let bottom = match bottom_given.or_else(|| region_auto_bottom(*z, top)) {
-                        Some(bottom) => bottom,
-                        None => {
-                            return Err("The operation has no depth: set its bottom.".to_owned());
-                        }
-                    };
-                    let bottom = floor(bottom)?;
-                    let kept;
-                    let region = if stock_contours {
-                        kept = self.cam_stock_contours_kept(
+                let areas: Vec<(Region, f64, bool)> =
+                    if matches!(op.kind, OperationKind::Pocket) && op.stock_contours {
+                        self.stock_contours_areas(
                             setup,
                             sf,
-                            region,
-                            bottom,
+                            &outlines.regions,
+                            &bottom_of,
                             tool.diameter / 2.0,
-                        )?;
-                        &kept
+                            op.extension_method.unwrap_or_default(),
+                        )?
+                        .into_iter()
+                        .map(|a| (a.region, a.z, a.open))
+                        .collect()
                     } else {
-                        region
+                        outlines
+                            .regions
+                            .iter()
+                            .map(|(r, z)| (r.clone(), *z, false))
+                            .collect()
                     };
+                for (region, z, stock_contours) in &areas {
+                    let (z, stock_contours) = (*z, *stock_contours);
+                    let bottom = bottom_of(z)?;
                     // The stepover only spaces a pocket's offset loops:
                     // adaptive clearing and rest machining have none, and
                     // one an older design saved with them is not used
@@ -2688,7 +2582,9 @@ impl<K: Kernel> Document<K> {
         if op.order_by_step && !matches!(op.kind, OperationKind::Pocket) {
             return Err(invalid("Order by Step is a Pocket's."));
         }
-        if op.stock_contours && !matches!(op.kind, OperationKind::Pocket) {
+        if (op.stock_contours || op.extension_method.is_some())
+            && !matches!(op.kind, OperationKind::Pocket)
+        {
             return Err(invalid("Stock Contours is a Pocket's."));
         }
         if op.axial_stock_to_leave.is_some()
@@ -2941,6 +2837,7 @@ impl<K: Kernel> Document<K> {
             order_by_depth: false,
             order_by_step: false,
             stock_contours: false,
+            extension_method: None,
             suppressed: false,
             generated: None,
             turning: None,

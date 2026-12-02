@@ -1841,6 +1841,19 @@ impl CamInput {
     }
 }
 
+/// Fusion's Extension Method for an open pocket (Stock Contours): its
+/// open side's ends run out past the stock along the walls' ends
+/// (`tangent`), straight to the nearest side of the stock
+/// (`closest_boundary`), or square to the open side (`parallel`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionMethod {
+    #[default]
+    Tangent,
+    ClosestBoundary,
+    Parallel,
+}
+
 /// An operation of a setup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CamOperation {
@@ -1931,6 +1944,10 @@ pub struct CamOperation {
     /// setup's stock from outside it in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stock_contours: bool,
+    /// Stock Contours' Extension Method (Fusion's name): how an open
+    /// pocket's open side runs out past the stock; Tangent when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_method: Option<ExtensionMethod>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -3002,6 +3019,8 @@ pub struct CamOperationInput {
     pub order_by_step: Option<bool>,
     #[serde(default)]
     pub stock_contours: Option<bool>,
+    #[serde(default, deserialize_with = "double")]
+    pub extension_method: Option<Option<ExtensionMethod>>,
     #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
@@ -3110,6 +3129,9 @@ impl CamOperationInput {
         }
         if let Some(stock_contours) = self.stock_contours {
             op.stock_contours = stock_contours;
+        }
+        if let Some(method) = self.extension_method {
+            op.extension_method = method;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;
