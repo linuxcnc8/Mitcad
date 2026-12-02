@@ -167,7 +167,7 @@ fn finishing_passes_step_in_to_the_wall_and_the_last_runs_at_the_finish_feed() {
 fn finishing_is_refused_off_a_contour_and_without_passes() {
     let mut doc = block();
     for operation in [
-        json!({"kind": {"type": "pocket"}, "tool": 1,
+        json!({"kind": {"type": "adaptive"}, "tool": 1,
                "inputs": [{"kind": "region", "sketch": "F3", "region": R}],
                "depths": {"bottom": -2}, "finish_feedrate": 400}),
         outside(json!({"finishing_passes": {"count": 0, "stepover": 0.5}})),
@@ -323,4 +323,75 @@ fn finishing_stepdowns_are_refused_off_a_contour_and_over_a_hundred() {
         );
         assert!(refused.is_err(), "{refused:?}");
     }
+}
+
+#[test]
+fn a_pockets_finishing_pass_cuts_its_wall_last_at_the_finish_feed() {
+    let mut doc = block();
+    let pocket = |changes: Value| {
+        let mut op = json!({"kind": {"type": "pocket"}, "tool": 1,
+            "inputs": [{"kind": "region", "sketch": "F3", "region": R}],
+            "depths": {"bottom": -2}});
+        for (k, v) in changes.as_object().unwrap() {
+            op[k] = v.clone();
+        }
+        op
+    };
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": pocket(json!({
+            "finishing_passes": {"count": 1, "stepover": 0.5},
+            "finish_feedrate": 400, "repeat_finishing_pass": true}))}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let op = &generated["setups"][0]["operations"][0];
+    assert_eq!(op["state"], json!("up_to_date"), "{op}");
+    let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    let moves = paths["operations"][0]["toolpath"]["moves"]
+        .as_array()
+        .unwrap()
+        .clone();
+    // The 12 x 10 pocket at (10, 10): the wall loop 3 in from it (13 to
+    // 19 by 13 to 17), at F400; the roughing loops at least 0.5 farther
+    // in, at the cutting feed.
+    let points = |feed: f64| -> Vec<(f64, f64)> {
+        moves
+            .iter()
+            .filter(|m| m["kind"] == json!("line") && number(&m["feed"]) == feed)
+            .filter(|m| (number(&m["to"][2]) + 2.0).abs() < 1e-9)
+            .map(|m| (number(&m["to"][0]), number(&m["to"][1])))
+            .collect()
+    };
+    let on = |v: f64, a: f64, b: f64| (v - a).abs() < 1e-6 || (v - b).abs() < 1e-6;
+    let slow = points(400.0);
+    assert!(!slow.is_empty());
+    for (x, y) in &slow {
+        assert!(on(*x, 13.0, 19.0) || on(*y, 13.0, 17.0), "{slow:?}");
+    }
+    let rough = points(1200.0);
+    assert!(!rough.is_empty());
+    // Only the link at the floor from the roughing to the wall loop's
+    // start reaches the wall at the cutting feed.
+    let (links, rough): (Vec<_>, Vec<_>) = rough
+        .into_iter()
+        .partition(|(x, y)| on(*x, 13.0, 19.0) || on(*y, 13.0, 17.0));
+    assert_eq!(links.len(), 1, "{links:?}");
+    for (x, y) in &rough {
+        assert!(
+            (13.5 - 1e-6..=18.5 + 1e-6).contains(x) && (13.5 - 1e-6..=16.5 + 1e-6).contains(y),
+            "{rough:?}"
+        );
+    }
+    let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+    assert_eq!(sim["rapid_cuts"], json!([]), "{}", sim["rapid_cuts"]);
+
+    // Adaptive clearing has no finishing passes yet.
+    let refused = doc.command(
+        &json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "kind": {"type": "adaptive"}, "tool": 1,
+            "inputs": [{"kind": "region", "sketch": "F3", "region": R}],
+            "depths": {"bottom": -2}, "finish_feedrate": 400}})
+        .to_string(),
+    );
+    assert!(refused.is_err(), "{refused:?}");
 }

@@ -253,6 +253,7 @@ fn plate() -> Program {
             cutting: cutting(20000.0, 900.0, 250.0),
             entry: Entry::Plunge,
             adaptive: None,
+            finish: Default::default(),
         },
         &t2,
     )
@@ -338,6 +339,7 @@ fn plate_of_many_ways() -> Program {
                 angle: 3.0,
             },
             adaptive: None,
+            finish: Default::default(),
         },
         &t2,
     )
@@ -371,6 +373,7 @@ fn plate_of_many_ways() -> Program {
                 angle: 3.0,
             },
             adaptive: Some(Adaptive::default()),
+            finish: Default::default(),
         },
         &t2,
     )

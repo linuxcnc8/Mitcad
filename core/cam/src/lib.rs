@@ -115,6 +115,7 @@ mod tests {
             cutting,
             entry: ops::Entry::Plunge,
             adaptive: None,
+            finish: Default::default(),
         };
         let outline = ContourOp {
             contours: vec![Contour::rectangle([0.0, 0.0], [80.0, 50.0])],

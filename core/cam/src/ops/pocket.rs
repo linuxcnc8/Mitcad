@@ -22,7 +22,7 @@ use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
 use serde::{Deserialize, Serialize};
 
 use super::adaptive::{Adaptive, adaptive_pocket_in};
-use super::contour::shape_loops;
+use super::contour::{FinishingPasses, shape_loops};
 use super::entry::{Entry, EntrySpace, enter};
 use super::path::{self, Path};
 use super::{Depths, Direction, Heights, check_mill};
@@ -59,6 +59,62 @@ pub struct PocketOp {
     /// loops (`stepover` is then not used).
     #[serde(default)]
     pub adaptive: Option<Adaptive>,
+    /// The walls as their own passes (Fusion's Finishing Passes, Finish
+    /// Feedrate, Repeat Finishing Pass, Finishing Overlap); none: the last
+    /// roughing loop is the wall's.
+    #[serde(flatten)]
+    pub finish: PocketFinishing,
+}
+
+/// A pocket's finishing: the walls' passes after the roughing loops, with
+/// the side of the tool. Left out, the toolpath is the one made before.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PocketFinishing {
+    /// Fusion's Finishing Passes: `passes` loops round the walls,
+    /// `stepover` apart, the last at the wall; the roughing loops stop
+    /// `passes × stepover` short of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finishing: Option<FinishingPasses>,
+    /// Fusion's Finish Feedrate: the wall loops' feed (mm/min); none: the
+    /// cutting feed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_feed: Option<f64>,
+    /// Fusion's Repeat Finishing Pass: round each wall a second time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repeat_finishing: bool,
+    /// Fusion's Finishing Overlap: how far each wall loop runs on past its
+    /// start (mm), so the start leaves no mark.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub finishing_overlap: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl PocketFinishing {
+    /// The finishing passes and their stepover, (0, 0) without; refused in
+    /// words when out of range.
+    fn passes(&self) -> Result<(u32, f64), CamError> {
+        if !self.finish_feed.is_none_or(|f| f.is_finite() && f > 0.0) {
+            return Err(CamError::new("The finish feedrate must be more than zero."));
+        }
+        if !(self.finishing_overlap.is_finite() && self.finishing_overlap >= 0.0) {
+            return Err(CamError::new("The finishing overlap must be zero or more."));
+        }
+        let Some(f) = self.finishing else {
+            return Ok((0, 0.0));
+        };
+        if !(1..=100).contains(&f.passes) {
+            return Err(CamError::new("A pocket has 1 to 100 finishing passes."));
+        }
+        if !(f.stepover.is_finite() && f.stepover > 0.0) {
+            return Err(CamError::new(
+                "The finishing passes' stepover must be more than zero.",
+            ));
+        }
+        Ok((f.passes, f.stepover))
+    }
 }
 
 impl PocketOp {
@@ -163,11 +219,23 @@ fn loops_in(op: &PocketOp, tool: &Tool, room: Room) -> Result<Vec<PocketLoop>, C
     if !(op.stock_to_leave.is_finite() && op.stock_to_leave >= 0.0) {
         return Err(CamError::new("The stock to leave must be zero or more."));
     }
+    let (passes, finish_step) = op.finish.passes()?;
     let shape = region_shape(room.region);
     let options = ShapeOffsetOptions::default();
     let first = room.clear;
     let mut rings: Vec<(f64, Shape<f64>)> = Vec::new();
-    let mut d = first;
+    // The finishing passes' loops, the wall's first; the roughing loops
+    // from beyond the last of them. A finishing loop with no room (a
+    // narrow pocket) ends them; the wall's must fit.
+    for k in 0..passes {
+        let d = first + finish_step * f64::from(k);
+        let s = shape.parallel_offset(d, &options);
+        if is_empty(&s) {
+            break;
+        }
+        rings.push((d, s));
+    }
+    let mut d = first + finish_step * f64::from(passes);
     // A quarter of the flat width: what is left round the middle is within
     // the flat of the last loop's end.
     let small = room.width * 0.25;
@@ -354,7 +422,29 @@ pub(crate) fn pocket_in(op: &PocketOp, tool: &Tool, room: Room) -> Result<Toolpa
                 enter(&mut b, &op.entry, &Path::of(&c), top, z, plunge, &space);
                 entered = true;
             }
-            b.follow(&c, z, feed);
+            // A wall's loop (the last finishing pass, or the last loop
+            // without them) at the finish feed, twice round with Repeat
+            // Finishing Pass and on past its start by the overlap.
+            if (l.offset - wall).abs() < 1e-9 {
+                let f = &op.finish;
+                let at_wall = f.finish_feed.unwrap_or(feed);
+                if f.repeat_finishing || f.finishing_overlap > 1e-9 {
+                    let base = Path::of(&c);
+                    let mut cut = base.clone();
+                    if f.repeat_finishing {
+                        cut = cut.joined(&base);
+                    }
+                    let overlap = f.finishing_overlap.min(base.length());
+                    if overlap > 1e-9 {
+                        cut = cut.joined(&base.slice(0.0, overlap));
+                    }
+                    cut.cut(&mut b, z, z, at_wall);
+                } else {
+                    b.follow(&c, z, at_wall);
+                }
+            } else {
+                b.follow(&c, z, feed);
+            }
             first = false;
         }
     }
@@ -390,6 +480,7 @@ pub(crate) mod tests {
             },
             entry: Entry::Plunge,
             adaptive: None,
+            finish: Default::default(),
         }
     }
 
@@ -907,5 +998,101 @@ pub(crate) mod tests {
             e.message,
             "The stepover must not be more than the tool's diameter."
         );
+    }
+
+    /// The length cut at the floor `z` at each feed, by the feed.
+    fn floor_lengths(p: &Toolpath, z: f64) -> Vec<(f64, f64)> {
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        let mut at = [0.0; 3];
+        for m in &p.moves {
+            if let Move::Line { feed, .. } | Move::Arc { feed, .. } = m {
+                let pts = move_points(at, m, 0.001);
+                let mut prev = at;
+                let mut len = 0.0;
+                for q in &pts {
+                    if (q[2] - z).abs() < 1e-9 && (prev[2] - z).abs() < 1e-9 {
+                        len += (q[0] - prev[0]).hypot(q[1] - prev[1]);
+                    }
+                    prev = *q;
+                }
+                match out.iter_mut().find(|(f, _)| f == feed) {
+                    Some(e) => e.1 += len,
+                    None => out.push((*feed, len)),
+                }
+            }
+            at = m.to();
+        }
+        out
+    }
+
+    #[test]
+    fn finishing_passes_cut_the_walls_last_and_the_wall_at_the_finish_feed() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [50.0, 30.0]), vec![]);
+        let mut o = op(region.clone());
+        o.finish.finishing = Some(FinishingPasses {
+            passes: 2,
+            stepover: 0.5,
+        });
+        o.finish.finish_feed = Some(400.0);
+        let loops = pocket_loops(&o, &tool).unwrap();
+        // The two finishing loops last, 0.5 apart, the wall's (3 off it)
+        // the very last; the roughing loops stop 1 mm short of it.
+        let n = loops.len();
+        assert!((loops[n - 1].offset - 3.0).abs() < 1e-12, "{loops:?}");
+        assert!((loops[n - 2].offset - 3.5).abs() < 1e-12, "{loops:?}");
+        assert!(loops[..n - 2].iter().all(|l| l.offset >= 4.0 - 1e-12));
+        assert!(loops.windows(2).all(|w| w[0].offset >= w[1].offset));
+        let p = pocket(&o, &tool).unwrap();
+        assert_cleared(&region, &tool, &p, -2.0);
+        assert_cleared(&region, &tool, &p, -4.0);
+        // At each depth the wall loop, 44 x 24, at F400; the rest at the
+        // cutting feed.
+        let at = floor_lengths(&p, -4.0);
+        let slow = at.iter().find(|(f, _)| *f == 400.0).unwrap().1;
+        assert!((slow - 136.0).abs() < 1e-6, "{at:?}");
+        assert!(at.iter().any(|(f, l)| *f == 1000.0 && *l > 136.0), "{at:?}");
+        let (min, max) = p.bounds().unwrap();
+        assert!(min[0] >= 3.0 - 1e-6 && max[0] <= 47.0 + 1e-6);
+    }
+
+    #[test]
+    fn the_repeat_and_the_overlap_run_round_the_wall_again() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [50.0, 30.0]), vec![]);
+        let mut o = op(region);
+        o.finish.finish_feed = Some(400.0);
+        o.finish.repeat_finishing = true;
+        o.finish.finishing_overlap = 5.0;
+        let p = pocket(&o, &tool).unwrap();
+        let at = floor_lengths(&p, -4.0);
+        let slow = at.iter().find(|(f, _)| *f == 400.0).unwrap().1;
+        assert!((slow - (2.0 * 136.0 + 5.0)).abs() < 1e-6, "{at:?}");
+    }
+
+    #[test]
+    fn left_out_the_pocket_is_as_before_and_bad_values_are_refused() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [50.0, 30.0]), vec![]);
+        let o = op(region);
+        let mut same = o.clone();
+        same.finish.finish_feed = None;
+        assert_eq!(pocket(&same, &tool).unwrap(), pocket(&o, &tool).unwrap());
+        for (passes, stepover, feed, overlap) in [
+            (0, 0.5, None, 0.0),
+            (101, 0.5, None, 0.0),
+            (2, 0.0, None, 0.0),
+            (2, 0.5, Some(0.0), 0.0),
+            (2, 0.5, None, -1.0),
+        ] {
+            let mut bad = o.clone();
+            bad.finish.finishing = Some(FinishingPasses { passes, stepover });
+            bad.finish.finish_feed = feed;
+            bad.finish.finishing_overlap = overlap;
+            assert!(
+                pocket(&bad, &tool).is_err(),
+                "{passes} {stepover} {feed:?} {overlap}"
+            );
+        }
     }
 }

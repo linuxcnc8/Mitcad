@@ -2476,9 +2476,14 @@ impl<K: Kernel> Document<K> {
             || op.finish_feedrate.is_some()
             || op.repeat_finishing_pass
             || op.finishing_overlap.is_some();
-        if finishing && !matches!(op.kind, OperationKind::Contour { .. }) {
+        if finishing
+            && !matches!(
+                op.kind,
+                OperationKind::Contour { .. } | OperationKind::Pocket
+            )
+        {
             return Err(invalid(
-                "Finishing passes, the finish feedrate, the repeat and the overlap are a Contour's.",
+                "Finishing passes, the finish feedrate, the repeat and the overlap are a Contour's or a Pocket's.",
             ));
         }
         if op
@@ -2486,7 +2491,7 @@ impl<K: Kernel> Document<K> {
             .as_ref()
             .is_some_and(|p| !(1..=100).contains(&p.count))
         {
-            return Err(invalid("A Contour has 1 to 100 finishing passes."));
+            return Err(invalid("There are 1 to 100 finishing passes."));
         }
         let depths =
             op.finishing_stepdowns.is_some() || op.finish_only_at_final_depth || op.order_by_depth;

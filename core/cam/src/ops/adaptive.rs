@@ -1655,6 +1655,7 @@ mod tests {
                 angle: 3.0,
             },
             adaptive: Some(Adaptive { max_engagement }),
+            finish: Default::default(),
         }
     }
 

@@ -1294,17 +1294,18 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       op.insert(QStringLiteral("tangential_extension"), QJsonValue(QJsonValue::Null));
     }
   }
-  // A Contour's finishing (Fusion's Passes tab).
-  if (contour && state.checked(QStringLiteral("finishing"))) {
+  // A Contour's or a Pocket's finishing (Fusion's Passes tab).
+  const bool finishes = contour || type == QStringLiteral("pocket");
+  if (finishes && state.checked(QStringLiteral("finishing"))) {
     const QJsonValue count = value("finishing_count", ValueKind::Unitless, MainWindow::tr("Number of Finishing Passes"));
     op.insert(QStringLiteral("finishing_passes"),
-              QJsonObject{{QStringLiteral("count"), std::max(1, static_cast<int>(std::lround(count.toDouble(2))))},
+              QJsonObject{{QStringLiteral("count"), std::max(1, static_cast<int>(std::lround(count.toDouble(contour ? 2 : 1))))},
                           {QStringLiteral("stepover"),
                            value("finishing_stepover", ValueKind::Length, MainWindow::tr("Stepover"))}});
   } else if (edit) {
     op.insert(QStringLiteral("finishing_passes"), QJsonValue(QJsonValue::Null));
   }
-  if (contour) {
+  if (finishes) {
     const QJsonValue feed = value("finish_feedrate", ValueKind::Length, MainWindow::tr("Finish Feedrate"));
     const QJsonValue overlap = value("finishing_overlap", ValueKind::Length, MainWindow::tr("Finishing Overlap"));
     if (!feed.isNull() || edit) {
@@ -1314,6 +1315,8 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       op.insert(QStringLiteral("finishing_overlap"), overlap);
     }
     op.insert(QStringLiteral("repeat_finishing_pass"), state.checked(QStringLiteral("repeat_finishing_pass")));
+  }
+  if (contour) {
     // Its depths (Fusion's Finishing Stepdowns): none when 0 or empty.
     const QJsonValue stepdowns = value("finishing_stepdowns", ValueKind::Unitless, MainWindow::tr("Finishing Stepdowns"));
     const int stepdownCount = static_cast<int>(std::lround(stepdowns.toDouble(0)));
@@ -2846,6 +2849,7 @@ bool MainWindow::acceptCamSetup(const CommandState& state) {
 CommandDef MainWindow::camOperationCommand(const QString& type) {
   const bool drill = type == QStringLiteral("drill");
   const bool contour = type == QStringLiteral("contour");
+  const bool pocket = type == QStringLiteral("pocket");
   const bool facing = type == QStringLiteral("facing");
   const bool clearing = clears(type);
   const bool surface = machinesSurfaces(type);
@@ -3393,13 +3397,23 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withVisible(checked("tabs")));
     def.inputs.append(valueInput(QStringLiteral("tab_height"), tr("Tab Height"), ValueKind::Length, QStringLiteral("2 mm"))
                           .withVisible(checked("tabs")));
-    def.inputs.append(checkInput(QStringLiteral("finishing"), tr("Multiple Finishing Passes"))
+  }
+  if (contour || pocket) {
+    const auto checked = [](const char* id) {
+      return [id](const CommandState& state) { return state.checked(QLatin1String(id)); };
+    };
+    // Fusion's names: a Contour's Multiple Finishing Passes count the
+    // passes in all; a Pocket's Finishing Passes come after its roughing.
+    def.inputs.append(checkInput(QStringLiteral("finishing"), contour ? tr("Multiple Finishing Passes") : tr("Finishing Passes"))
                           .withHeading(tr("Passes"))
-                          .withTooltip(tr("Steps in to the wall in several passes, the last at the wall")));
-    def.inputs.append(
-        valueInput(QStringLiteral("finishing_count"), tr("Number of Finishing Passes"), ValueKind::Unitless, QStringLiteral("2"))
-            .withTooltip(tr("The passes in all, the last at the wall"))
-            .withVisible(checked("finishing")));
+                          .withTooltip(contour ? tr("Steps in to the wall in several passes, the last at the wall")
+                                               : tr("Cuts the walls as their own passes with the side of the tool after the "
+                                                    "roughing, the last at the wall")));
+    def.inputs.append(valueInput(QStringLiteral("finishing_count"), tr("Number of Finishing Passes"), ValueKind::Unitless,
+                                 contour ? QStringLiteral("2") : QStringLiteral("1"))
+                          .withTooltip(contour ? tr("The passes in all, the last at the wall")
+                                               : tr("The finishing passes round the walls, the last at the wall"))
+                          .withVisible(checked("finishing")));
     def.inputs.append(valueInput(QStringLiteral("finishing_stepover"), tr("Stepover"), ValueKind::Length, QStringLiteral("0.5 mm"))
                           .withTooltip(tr("The distance between the finishing passes"))
                           .withVisible(checked("finishing")));
@@ -3412,18 +3426,20 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           })
                           .withTooltip(tr("The last pass's feed per minute; empty: the cutting feed")));
     def.inputs.append(checkInput(QStringLiteral("repeat_finishing_pass"), tr("Repeat Finishing Pass"))
-                          .withTooltip(tr("Runs the last pass round a closed outline twice (a spring pass)")));
+                          .withTooltip(tr("Runs the last pass round the wall twice (a spring pass)")));
     def.inputs.append(valueInput(QStringLiteral("finishing_overlap"), tr("Finishing Overlap"), ValueKind::Length, QString())
                           .withAutoFromModel([](const CommandState&, const CommandContext& context) {
                             return cmd::lengthText(0.0, context);
                           })
-                          .withTooltip(tr("How far the last pass runs on past its start round a closed outline; empty: none")));
-    def.inputs.append(checkInput(QStringLiteral("finish_only_at_final_depth"), tr("Finish Only at Final Depth"))
-                          .withTooltip(tr("The last finishing pass once, at the bottom; the passes before it at every depth"))
-                          .withVisible(checked("finishing")));
-    def.inputs.append(checkInput(QStringLiteral("order_by_depth"), tr("Order by Depth"))
-                          .withTooltip(tr("Every pass at one depth before the next depth; off: each pass down through all its depths"))
-                          .withVisible(checked("finishing")));
+                          .withTooltip(tr("How far the last pass runs on past its start round the wall; empty: none")));
+    if (contour) {
+      def.inputs.append(checkInput(QStringLiteral("finish_only_at_final_depth"), tr("Finish Only at Final Depth"))
+                            .withTooltip(tr("The last finishing pass once, at the bottom; the passes before it at every depth"))
+                            .withVisible(checked("finishing")));
+      def.inputs.append(checkInput(QStringLiteral("order_by_depth"), tr("Order by Depth"))
+                            .withTooltip(tr("Every pass at one depth before the next depth; off: each pass down through all its depths"))
+                            .withVisible(checked("finishing")));
+    }
   }
   if (drill) {
     def.inputs.append(checkInput(QStringLiteral("peck"), tr("Peck drilling"))
