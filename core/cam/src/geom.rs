@@ -208,6 +208,14 @@ impl Contour {
         }
     }
 
+    /// The distance from `at` to the nearest point of the outline.
+    pub fn distance_to(&self, at: [f64; 2]) -> f64 {
+        self.segments()
+            .into_iter()
+            .map(|s| crate::ops::path::seg_distance(&s, at))
+            .fold(f64::INFINITY, f64::min)
+    }
+
     /// Whether `at` is inside the closed outline (by its winding number).
     pub fn contains(&self, at: [f64; 2]) -> bool {
         self.closed && self.to_pline().winding_number(Vector2::new(at[0], at[1])) != 0

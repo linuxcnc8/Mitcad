@@ -1207,6 +1207,9 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   optional("stock_to_leave", contour || clears(type) || surface,
            surface ? MainWindow::tr("Stock to Leave") : MainWindow::tr("Radial (wall) Stock to Leave"));
   optional("axial_stock_to_leave", contour || clears(type), MainWindow::tr("Axial (floor) Stock to Leave"));
+  if (type == QStringLiteral("pocket")) {
+    op.insert(QStringLiteral("stock_contours"), state.checked(QStringLiteral("stock_contours")));
+  }
   if (!drill && !raster) {
     op.insert(QStringLiteral("direction"), state.choice(QStringLiteral("direction")));
   }
@@ -3073,6 +3076,13 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     });
   }
   def.inputs.append(geometry);
+  if (type == QStringLiteral("pocket")) {
+    // Fusion's Stock Contours: the picked area's outer outline open, the
+    // ground round its islands cleared out to the stock from outside it.
+    def.inputs.append(checkInput(QStringLiteral("stock_contours"), tr("Stock Contours"))
+                          .withTooltip(tr("Clear round the islands of the picked area (pick the floor round the "
+                                          "bosses) out to the stock, coming in from outside it")));
+  }
   // A sketch text selected before Contour (mitcad#2588) is left out of the
   // picks, the rest taken: this note says so and what to do instead.
   if (contour) {
@@ -3639,6 +3649,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                      op.value(QStringLiteral("finish_only_at_final_depth")).toBool());
     state.setChecked(QStringLiteral("order_by_depth"), op.value(QStringLiteral("order_by_depth")).toBool());
     state.setChecked(QStringLiteral("order_by_step"), op.value(QStringLiteral("order_by_step")).toBool());
+    state.setChecked(QStringLiteral("stock_contours"), op.value(QStringLiteral("stock_contours")).toBool());
   };
   def.build = [type](const CommandState& state, const CommandContext&) -> Built {
     if (setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).isEmpty()) {

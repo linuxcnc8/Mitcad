@@ -52,8 +52,15 @@ fn block() -> Document<MockKernel> {
             {"cmd": "sketch.add_rectangle", "sketch": "F3", "corner": [10, 10], "width": 12, "height": 10},
         ]),
     );
+    tools_and_setup(&mut doc);
+    doc
+}
+
+/// The router with its tools and a setup round the bodies, its stock's
+/// top theirs (see [`block`]).
+fn tools_and_setup(doc: &mut Document<MockKernel>) {
     command(
-        &mut doc,
+        doc,
         json!({"cmd": "cam_machine_put", "machine": {
             "id": "router",
             "machine": {
@@ -80,10 +87,9 @@ fn block() -> Document<MockKernel> {
         }}),
     );
     command(
-        &mut doc,
+        doc,
         json!({"cmd": "cam_setup_add", "setup": {"stock": {"kind": "around_bodies", "top": 0}}}),
     );
-    doc
 }
 
 /// The feeds of a toolpath's cuts at the bottom, by the X the left side
@@ -577,6 +583,152 @@ fn axial_stock_to_leave_is_refused_below_0_up_to_the_top_and_off_a_2d_operation(
         &json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
             "kind": {"type": "facing"}, "tool": 1, "depths": {"bottom": -1},
             "axial_stock_to_leave": 0.5}})
+        .to_string(),
+    );
+    assert!(refused.is_err(), "{refused:?}");
+}
+
+/// A 40 x 30 base 6 high with a 12 x 10 boss 10 high standing on it at
+/// (14, 10) (a body of its own), the stock round both (its top the boss's,
+/// so the base's top is at Z-4), and a sketch (F5) of the base's outline
+/// with the boss's inside it: its region R is the floor round the boss.
+fn boss_part() -> Document<MockKernel> {
+    let mut doc = Document::new(MockKernel::default());
+    let extrude = |sketch: &str, height: f64| {
+        json!({"cmd": "add_feature", "def": {"type": "extrude",
+            "profiles": [{"sketch": sketch, "region": R}],
+            "extent": {"type": "distance", "distance": height}, "operation": "new_body"}})
+    };
+    command(
+        &mut doc,
+        json!([
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": "F1", "corner": [0, 0], "width": 40, "height": 30},
+            extrude("F1", 6.0),
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": "F3", "corner": [14, 10], "width": 12, "height": 10},
+            extrude("F3", 10.0),
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": "F5", "corner": [0, 0], "width": 40, "height": 30},
+            {"cmd": "sketch.add_rectangle", "sketch": "F5", "corner": [14, 10], "width": 12, "height": 10},
+        ]),
+    );
+    tools_and_setup(&mut doc);
+    doc
+}
+
+#[test]
+fn stock_contours_clears_round_a_boss_from_outside_the_stock_in() {
+    let mut doc = boss_part();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "kind": {"type": "pocket"}, "tool": 1, "stock_contours": true,
+            "inputs": [{"kind": "region", "sketch": "F5", "region": R}],
+            "depths": {"bottom": -4}}}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let op = &generated["setups"][0]["operations"][0];
+    assert_eq!(op["state"], json!("up_to_date"), "{op}");
+    let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    let moves = paths["operations"][0]["toolpath"]["moves"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!((lowest(&doc, 0) + 4.0).abs() < 1e-9);
+    // Every way down is outside the stock (0 to 40 by 0 to 30) by more
+    // than the tool's radius; nothing comes nearer the boss than it.
+    let mut at = [0.0, 0.0, 100.0];
+    let mut downs = 0;
+    for m in &moves {
+        let to = [
+            number(&m["to"][0]),
+            number(&m["to"][1]),
+            number(&m["to"][2]),
+        ];
+        if m["kind"] != json!("rapid") && to[2] < at[2] - 1e-9 {
+            downs += 1;
+            let outside = to[0] <= -3.0 || to[0] >= 43.0 || to[1] <= -3.0 || to[1] >= 33.0;
+            assert!(outside, "down into the stock at {to:?}");
+        }
+        if to[2] < -1e-9 {
+            let dx = (14.0 - to[0]).max(to[0] - 26.0).max(0.0);
+            let dy = (10.0 - to[1]).max(to[1] - 20.0).max(0.0);
+            assert!(dx.hypot(dy) >= 3.0 - 1e-6, "into the boss at {to:?}");
+        }
+        at = to;
+    }
+    assert!(downs >= 1, "{downs}");
+    let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+    assert_eq!(sim["rapid_cuts"], json!([]), "{}", sim["rapid_cuts"]);
+
+    // Off, the same pick is an ordinary pocket inside the base's outline.
+    let id = op["id"].clone();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id, "changes": {"stock_contours": false}}),
+    );
+    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    for m in paths["operations"][0]["toolpath"]["moves"]
+        .as_array()
+        .unwrap()
+    {
+        let (x, y) = (number(&m["to"][0]), number(&m["to"][1]));
+        if number(&m["to"][2]) < -1e-9 {
+            assert!((3.0 - 1e-6..=37.0 + 1e-6).contains(&x), "{m}");
+            assert!((3.0 - 1e-6..=27.0 + 1e-6).contains(&y), "{m}");
+        }
+    }
+}
+
+#[test]
+fn stock_contours_is_refused_where_the_part_stands_without_islands_and_off_a_pocket() {
+    // The block stands to its top all round the sketched "boss".
+    let mut doc = block();
+    command(
+        &mut doc,
+        json!([
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": "F4", "corner": [0, 0], "width": 40, "height": 30},
+            {"cmd": "sketch.add_rectangle", "sketch": "F4", "corner": [14, 10], "width": 12, "height": 10},
+        ]),
+    );
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "kind": {"type": "pocket"}, "tool": 1, "stock_contours": true,
+            "inputs": [{"kind": "region", "sketch": "F4", "region": R}],
+            "depths": {"bottom": -2}}}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let op = &generated["setups"][0]["operations"][0];
+    assert_eq!(op["state"], json!("failed"), "{op}");
+    assert!(
+        op["error"]
+            .as_str()
+            .unwrap()
+            .contains("stands above the bottom"),
+        "{op}"
+    );
+
+    // No islands: the boss's own outline picked.
+    let mut doc = boss_part();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "kind": {"type": "pocket"}, "tool": 1, "stock_contours": true,
+            "inputs": [{"kind": "region", "sketch": "F3", "region": R}],
+            "depths": {"bottom": -4}}}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let op = &generated["setups"][0]["operations"][0];
+    assert_eq!(op["state"], json!("failed"), "{op}");
+    assert!(op["error"].as_str().unwrap().contains("islands"), "{op}");
+
+    let refused = doc.command(
+        &json!({"cmd": "cam_operation_add", "setup": 1,
+                "operation": outside(json!({"stock_contours": true}))})
         .to_string(),
     );
     assert!(refused.is_err(), "{refused:?}");

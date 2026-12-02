@@ -1926,6 +1926,11 @@ pub struct CamOperation {
     /// depth, then each finishing pass down through every depth.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub order_by_step: bool,
+    /// A Pocket's Stock Contours (Fusion's name): the picked areas' outer
+    /// outlines open, the ground round their islands cleared out to the
+    /// setup's stock from outside it in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stock_contours: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -2996,6 +3001,8 @@ pub struct CamOperationInput {
     #[serde(default)]
     pub order_by_step: Option<bool>,
     #[serde(default)]
+    pub stock_contours: Option<bool>,
+    #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
     #[serde(default, deserialize_with = "double")]
@@ -3100,6 +3107,9 @@ impl CamOperationInput {
         }
         if let Some(by_step) = self.order_by_step {
             op.order_by_step = by_step;
+        }
+        if let Some(stock_contours) = self.stock_contours {
+            op.stock_contours = stock_contours;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;

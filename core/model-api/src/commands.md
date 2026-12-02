@@ -20379,6 +20379,15 @@ step that recomputes nothing (none when nothing changes).
   to Leave, a Contour's, Pocket's, Adaptive's or Rest's: the bottom cut
   this much higher, the floor left for a finishing pass; not below 0, and
   refused when it reaches the top; none: 0, the bottom as it is),
+  `stock_contours` (Fusion's Stock Contours, a Pocket's, true or left
+  out: the picked areas' outer outlines are open and the ground round
+  their islands, the bosses, is cleared out to the setup's stock box at
+  one depth: loops round the islands from the farthest in, cut off a
+  millimetre and the tool's radius outside the stock, every depth
+  starting with a plunge in the air outside it and the walls last;
+  refused without islands, with the areas at different heights and no
+  bottom, and where the setup's part stands above the bottom outside the
+  islands within the tool's reach),
   `direction` (`climb`, `conventional`), `spindle`
   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",

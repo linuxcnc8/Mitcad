@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: MIT
+//! Fusion's Stock Contours on a pocket: the area round the region's
+//! islands (the bosses) out to the stock's outline is cleared from the
+//! outside in, the region's own outer outline being open.
+//!
+//! The loops are the outlines of the islands grown by equal offsets, the
+//! farthest first, each cut off where it leaves the stock by more than
+//! the tool's radius (and [`OUTSIDE`]). Every depth starts with a plunge
+//! in the air beside the stock, never in it; each loop then cuts at most
+//! the stepover, with the material on the island's side of it; the
+//! islands' walls come last (the finishing passes, the finish feed). The
+//! tool stays down between loops only where the straight way keeps at
+//! least the next loop's offset from every island: everything farther
+//! than that is cut already at that depth. Elsewhere it goes up and over
+//! and comes down by the entry, beside a loop already cut round.
+
+use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
+
+use super::contour::{finer_levels, shape_loops};
+use super::entry::{Entry, EntrySpace, enter};
+use super::path::{Path, distance_to};
+use super::pocket::{PocketOp, checked_stepover};
+use super::{Direction, check_mill};
+use crate::CamError;
+use crate::geom::Contour;
+use crate::tool::Tool;
+use crate::toolpath::{PathBuilder, Toolpath};
+
+/// How far beyond the tool's radius outside the stock the loops are cut
+/// off (mm): where every depth starts, clear of the stock.
+pub const OUTSIDE: f64 = 1.0;
+
+/// A loop, or the part of one inside the cut-off box, with its offset
+/// from the islands.
+struct Piece {
+    /// A whole loop inside the box: started where the tool is.
+    closed: Option<Contour>,
+    path: Path,
+    offset: f64,
+}
+
+/// The toolpath of a pocket with Stock Contours: the region's islands
+/// cleared round out to `stock` (its lowest and highest corner).
+pub(crate) fn outside_in(
+    op: &PocketOp,
+    tool: &Tool,
+    stock: [[f64; 2]; 2],
+) -> Result<Toolpath, CamError> {
+    check_mill(tool, &op.cutting, &op.depths)?;
+    op.heights.validate(op.depths.top)?;
+    op.entry.validate()?;
+    op.region.validate().map_err(CamError::new)?;
+    let islands = &op.region.islands;
+    if islands.is_empty() {
+        return Err(CamError::new(
+            "Stock Contours clears round the islands out to the stock: the area has none.",
+        ));
+    }
+    let [lo, hi] = stock;
+    if !(lo[0] < hi[0] && lo[1] < hi[1]) {
+        return Err(CamError::new("The stock's outline is empty."));
+    }
+    let stepover = checked_stepover(op, tool, tool.flat_width())?;
+    let (passes, finish_step) = op.finish.passes()?;
+    let levels = finer_levels(op.depths, op.finish.finishing_stepdowns)?;
+    let wall = tool.radius() + op.stock_to_leave;
+    let grow = tool.radius() + OUTSIDE;
+    let (bl, bh) = ([lo[0] - grow, lo[1] - grow], [hi[0] + grow, hi[1] + grow]);
+    let inside = |p: [f64; 2]| p[0] > bl[0] && p[0] < bh[0] && p[1] > bl[1] && p[1] < bh[1];
+
+    // The farthest any point of the box is from the islands: loops beyond
+    // it are all outside the box.
+    let corners = [bl, [bh[0], bl[1]], bh, [bl[0], bh[1]]];
+    let mut far = 0.0_f64;
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        let n = ((a[0] - b[0]).hypot(a[1] - b[1]) / stepover.min(1.0))
+            .ceil()
+            .max(1.0) as usize;
+        for k in 0..=n {
+            let t = k as f64 / n as f64;
+            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            far = far.max(distance_to(islands, p));
+        }
+    }
+
+    // The offsets: the finishing passes from the wall out, the roughing
+    // beyond them a stepover apart, on past the box by the radius.
+    let mut offsets: Vec<f64> = (0..passes)
+        .map(|k| wall + finish_step * f64::from(k))
+        .collect();
+    let mut d = wall + finish_step * f64::from(passes);
+    while d <= far + tool.radius() {
+        offsets.push(d);
+        d += stepover;
+    }
+    let bosses = Shape::from_plines(islands.iter().map(|i| i.oriented(true).to_pline()));
+    let options = ShapeOffsetOptions::default();
+    // The material is on the islands' side of each loop: on its right
+    // (climb) with the loops turned against the grown shape's own way.
+    let reverse = op.direction == Direction::Climb;
+    let mut pieces: Vec<Piece> = Vec::new();
+    for &offset in offsets.iter().rev() {
+        let grown = bosses.parallel_offset(-offset, &options);
+        for c in shape_loops(&grown, reverse) {
+            pieces.extend(clipped(&c, &inside, offset));
+        }
+    }
+    if !pieces.iter().any(|p| (p.offset - wall).abs() < 1e-9) {
+        return Err(CamError::new(
+            "The islands are outside the stock: Stock Contours has nothing to clear round.",
+        ));
+    }
+
+    // What is cut in turn, as a pocket orders it: each depth roughed and
+    // finished, or by step the roughing at every depth, then each
+    // finishing pass, the outermost first.
+    let pass_of = |p: &Piece| -> Option<u32> {
+        let k = ((p.offset - wall) / finish_step).round();
+        (passes > 0 && p.offset < wall + finish_step * f64::from(passes) - 1e-9).then_some(k as u32)
+    };
+    let mut steps: Vec<(usize, Vec<&Piece>)> = Vec::new();
+    if op.finish.order_by_step && passes > 0 {
+        for li in 0..levels.len() {
+            steps.push((li, pieces.iter().filter(|p| pass_of(p).is_none()).collect()));
+        }
+        for k in (0..passes).rev() {
+            for li in 0..levels.len() {
+                steps.push((
+                    li,
+                    pieces.iter().filter(|p| pass_of(p) == Some(k)).collect(),
+                ));
+            }
+        }
+    } else {
+        for li in 0..levels.len() {
+            steps.push((li, pieces.iter().collect()));
+        }
+    }
+
+    // The straight way from `a` to `b` keeps `offset` from every island.
+    let clear_way = |a: [f64; 2], b: [f64; 2], offset: f64| {
+        let n = ((a[0] - b[0]).hypot(a[1] - b[1]) / 0.25).ceil().max(1.0) as usize;
+        (0..=n).all(|k| {
+            let t = k as f64 / n as f64;
+            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            distance_to(islands, p) >= offset - 1e-3
+        })
+    };
+    let fits = |c: [f64; 2], radius: f64| distance_to(islands, c) >= wall + radius - 1e-6;
+    let space = EntrySpace {
+        helix_fits: &fits,
+        min_ramp: tool.radius(),
+    };
+    let (feed, plunge) = (op.cutting.feed, op.cutting.plunge_feed);
+    let mut b = PathBuilder::new();
+    let mut entered = false;
+    for (li, group) in steps {
+        let z = levels[li];
+        let top = if li == 0 {
+            op.depths.top
+        } else {
+            levels[li - 1]
+        };
+        // The farthest loops first; of one offset, the nearest next.
+        let mut left = group;
+        let mut first = true;
+        while !left.is_empty() {
+            let at = b.at().map(|p| [p[0], p[1]]);
+            let offset = left.iter().map(|p| p.offset).fold(f64::MIN, f64::max);
+            let near = |p: &Piece| match (at, &p.closed) {
+                (Some(a), Some(c)) => {
+                    let s = c.started_near(a).vertices[0].pos();
+                    (s[0] - a[0]).hypot(s[1] - a[1])
+                }
+                (Some(a), None) => {
+                    let s = p.path.start().unwrap_or(a);
+                    (s[0] - a[0]).hypot(s[1] - a[1])
+                }
+                _ => 0.0,
+            };
+            let i = (0..left.len())
+                .filter(|&i| (left[i].offset - offset).abs() < 1e-9)
+                .min_by(|&x, &y| near(left[x]).total_cmp(&near(left[y])))
+                .expect("a piece at the offset");
+            let piece = left.remove(i);
+            let path = match (&piece.closed, at) {
+                (Some(c), Some(a)) => Path::of(&c.started_near(a)),
+                (Some(c), None) => Path::of(c),
+                (None, _) => piece.path.clone(),
+            };
+            let Some(start) = path.start() else {
+                continue;
+            };
+            let here = b.at();
+            let level = !first && here.is_some_and(|h| (h[2] - z).abs() < 1e-9);
+            let from = here.map(|h| [h[0], h[1]]).unwrap_or(start);
+            // From the end of a cut-off loop to the start of the next,
+            // round the box's edge: in the air outside the stock.
+            let round = if level && piece.closed.is_none() {
+                box_way(bl, bh, from, start)
+            } else {
+                None
+            };
+            if level && clear_way(from, start, piece.offset) {
+                b.line([start[0], start[1], z], feed);
+            } else if let Some(way) = round {
+                for q in way {
+                    b.line([q[0], q[1], z], feed);
+                }
+            } else {
+                let hop = if entered {
+                    op.heights.retract
+                } else {
+                    op.heights.clearance
+                };
+                b.retract_to(start, hop);
+                b.rapid([start[0], start[1], op.heights.retract]);
+                // A cut-off loop starts outside the stock: straight down
+                // there in the air. A whole loop is beside the one cut
+                // round before it: down by the entry.
+                let entry = if piece.closed.is_none() {
+                    &Entry::Plunge
+                } else {
+                    &op.entry
+                };
+                enter(&mut b, entry, &path, top, z, plunge, &space);
+                entered = true;
+            }
+            if (piece.offset - wall).abs() < 1e-9 {
+                let f = &op.finish;
+                let at_wall = f.finish_feed.unwrap_or(feed);
+                let mut cut = path.clone();
+                if piece.closed.is_some() {
+                    if f.repeat_finishing {
+                        cut = cut.joined(&path);
+                    }
+                    let overlap = f.finishing_overlap.min(path.length());
+                    if overlap > 1e-9 {
+                        cut = cut.joined(&path.slice(0.0, overlap));
+                    }
+                }
+                cut.cut(&mut b, z, z, at_wall);
+            } else {
+                path.cut(&mut b, z, z, feed);
+            }
+            first = false;
+        }
+    }
+    let end = b.at().expect("the tool is placed");
+    b.rapid([end[0], end[1], op.heights.clearance]);
+    Ok(b.finish())
+}
+
+/// The shorter way round the edge of the box (`lo`, `hi`) from `a` to
+/// `b`, both on it: the corners passed and `b`. None when either is off
+/// the edge.
+fn box_way(lo: [f64; 2], hi: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option<Vec<[f64; 2]>> {
+    let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+    let perimeter = 2.0 * (w + h);
+    // The distance along the edge from the lowest corner, anticlockwise.
+    let along = |p: [f64; 2]| -> Option<f64> {
+        let tol = 1e-6;
+        if (p[1] - lo[1]).abs() < tol {
+            Some(p[0] - lo[0])
+        } else if (p[0] - hi[0]).abs() < tol {
+            Some(w + p[1] - lo[1])
+        } else if (p[1] - hi[1]).abs() < tol {
+            Some(w + h + hi[0] - p[0])
+        } else if (p[0] - lo[0]).abs() < tol {
+            Some(2.0 * w + h + hi[1] - p[1])
+        } else {
+            None
+        }
+    };
+    let (sa, sb) = (along(a)?, along(b)?);
+    let corners = [
+        (0.0, lo),
+        (w, [hi[0], lo[1]]),
+        (w + h, hi),
+        (2.0 * w + h, [lo[0], hi[1]]),
+    ];
+    let forward = (sb - sa).rem_euclid(perimeter);
+    let ahead = forward <= perimeter / 2.0;
+    let gone = if ahead { forward } else { perimeter - forward };
+    let distance = |s: f64| {
+        if ahead {
+            (s - sa).rem_euclid(perimeter)
+        } else {
+            (sa - s).rem_euclid(perimeter)
+        }
+    };
+    let mut passed: Vec<(f64, [f64; 2])> = corners
+        .iter()
+        .map(|&(s, c)| (distance(s), c))
+        .filter(|&(d, _)| d > 1e-9 && d < gone - 1e-9)
+        .collect();
+    passed.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out: Vec<[f64; 2]> = passed.into_iter().map(|(_, c)| c).collect();
+    out.push(b);
+    Some(out)
+}
+
+/// The parts of the closed loop `c` inside the box: the whole loop when
+/// it does not cross the box's edge and is inside it, none when outside.
+fn clipped(c: &Contour, inside: &dyn Fn([f64; 2]) -> bool, offset: f64) -> Vec<Piece> {
+    let path = Path::of(c);
+    let total = path.length();
+    if total <= 1e-6 {
+        return Vec::new();
+    }
+    let n = (total / 0.2).ceil().max(8.0) as usize;
+    let at = |t: f64| path.point_at(t.clamp(0.0, total)).unwrap_or([0.0, 0.0]);
+    let ts: Vec<f64> = (0..=n).map(|k| total * k as f64 / n as f64).collect();
+    let ins: Vec<bool> = ts.iter().map(|&t| inside(at(t))).collect();
+    // The crossings of the box's edge along the loop: (length, entering).
+    let mut crossings: Vec<(f64, bool)> = Vec::new();
+    for k in 0..n {
+        if ins[k] != ins[k + 1] {
+            let (mut a, mut b) = (ts[k], ts[k + 1]);
+            for _ in 0..48 {
+                let m = (a + b) / 2.0;
+                if inside(at(m)) == ins[k] {
+                    a = m;
+                } else {
+                    b = m;
+                }
+            }
+            crossings.push(((a + b) / 2.0, !ins[k]));
+        }
+    }
+    if crossings.is_empty() {
+        return if ins[0] {
+            vec![Piece {
+                closed: Some(c.clone()),
+                path,
+                offset,
+            }]
+        } else {
+            Vec::new()
+        };
+    }
+    let m = crossings.len();
+    let mut out = Vec::new();
+    for (i, &(t0, entering)) in crossings.iter().enumerate() {
+        if !entering {
+            continue;
+        }
+        let (t1, _) = crossings[(i + 1) % m];
+        let piece = if t1 > t0 {
+            path.slice(t0, t1)
+        } else {
+            path.slice(t0, total).joined(&path.slice(0.0, t1))
+        };
+        if piece.length() > 1e-3 {
+            out.push(Piece {
+                closed: None,
+                path: piece,
+                offset,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::Region;
+    use crate::ops::contour::FinishingPasses;
+    use crate::ops::pocket::tests::{assert_cleared, floor_points};
+    use crate::ops::{Depths, Heights, pocket};
+    use crate::tool::Cutting;
+    use crate::toolpath::Move;
+
+    /// A 60 x 40 stock with a 20 x 10 boss in its middle.
+    const STOCK: [[f64; 2]; 2] = [[0.0, 0.0], [60.0, 40.0]];
+
+    fn boss() -> Contour {
+        Contour::rectangle([20.0, 15.0], [40.0, 25.0])
+    }
+
+    fn op(islands: Vec<Contour>) -> PocketOp {
+        let mut o = PocketOp {
+            region: Region::new(Contour::rectangle(STOCK[0], STOCK[1]), islands),
+            stepover: None,
+            direction: Direction::Climb,
+            depths: Depths {
+                top: 0.0,
+                bottom: -4.0,
+                step_down: 2.0,
+            },
+            heights: Heights {
+                clearance: 10.0,
+                retract: 2.0,
+            },
+            stock_to_leave: 0.0,
+            cutting: Cutting {
+                spindle_rpm: 18000.0,
+                feed: 1000.0,
+                plunge_feed: 300.0,
+            },
+            entry: Entry::Plunge,
+            adaptive: None,
+            finish: Default::default(),
+        };
+        o.finish.stock_contours = Some(STOCK);
+        o
+    }
+
+    /// Whether the tool there is clear of the stock (by more than its
+    /// radius outside the stock's outline).
+    fn outside_stock(p: [f64; 3], radius: f64) -> bool {
+        p[0] <= STOCK[0][0] - radius
+            || p[0] >= STOCK[1][0] + radius
+            || p[1] <= STOCK[0][1] - radius
+            || p[1] >= STOCK[1][1] + radius
+    }
+
+    /// Each move with where it starts.
+    fn moves(p: &Toolpath) -> Vec<([f64; 3], Move)> {
+        let mut at = [0.0, 0.0, 100.0];
+        p.moves
+            .iter()
+            .map(|m| {
+                let from = at;
+                at = m.to();
+                (from, *m)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_boss_is_cleared_round_from_outside_the_stock_in_to_its_wall() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let o = op(vec![boss()]);
+        let p = pocket(&o, &tool).unwrap();
+        let r = tool.radius();
+        // Every way down to a depth is a straight plunge in the air
+        // outside the stock; the tool never rapids below the top inside it.
+        let mut plunges = 0;
+        for (from, m) in moves(&p) {
+            let to = m.to();
+            match m {
+                Move::Rapid { .. } => {
+                    assert!(
+                        to[2] >= 0.0 - 1e-9 || (outside_stock(from, r) && outside_stock(to, r)),
+                        "a rapid into the stock {from:?} -> {to:?}"
+                    );
+                }
+                _ if to[2] < from[2] - 1e-9 => {
+                    plunges += 1;
+                    assert!(
+                        outside_stock(to, r - 1e-6),
+                        "a plunge in the stock at {to:?}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(plunges, 2, "one plunge per depth");
+        // Nothing comes nearer the boss than the tool's radius, and the
+        // stock round it is cleared at each depth.
+        for z in [-2.0, -4.0] {
+            for q in floor_points(&p, z) {
+                assert!(
+                    distance_to(&[boss()], q) >= r - 0.02,
+                    "into the boss at {q:?}"
+                );
+                assert!(!boss().contains(q), "inside the boss at {q:?}");
+            }
+            assert_cleared(&o.region, &tool, &p, z);
+        }
+        // The boss's wall is the last loop of each depth.
+        let last_floor = floor_points(&p, -4.0);
+        let tail = &last_floor[last_floor.len() - 20..];
+        for q in tail {
+            assert!((distance_to(&[boss()], *q) - r).abs() < 0.02, "{q:?}");
+        }
+    }
+
+    #[test]
+    fn two_bosses_finishing_passes_and_the_finish_feed() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let second = Contour::rectangle([45.0, 5.0], [52.0, 12.0]);
+        let mut o = op(vec![boss(), second.clone()]);
+        o.finish.finishing = Some(FinishingPasses {
+            passes: 1,
+            stepover: 0.5,
+        });
+        o.finish.finish_feed = Some(400.0);
+        let p = pocket(&o, &tool).unwrap();
+        let r = tool.radius();
+        for z in [-2.0, -4.0] {
+            for q in floor_points(&p, z) {
+                assert!(
+                    distance_to(&[boss(), second.clone()], q) >= r - 0.02,
+                    "into a boss at {q:?}"
+                );
+            }
+            assert_cleared(&o.region, &tool, &p, z);
+        }
+        // The finish feed only on the walls' loops.
+        let mut at = [0.0; 3];
+        for m in &p.moves {
+            if let Move::Line { to, feed } | Move::Arc { to, feed, .. } = *m {
+                if (feed - 400.0).abs() < 1e-9 && (to[2] - at[2]).abs() < 1e-9 {
+                    let d = distance_to(&[boss(), second.clone()], [to[0], to[1]]);
+                    assert!((d - r).abs() < 1e-3, "finish feed off the wall at {to:?}");
+                }
+            }
+            at = m.to();
+        }
+        // Down only outside the stock, or by the entry beside a loop cut
+        // round already (never at the start of a depth).
+        let first_downs: Vec<[f64; 3]> = moves(&p)
+            .into_iter()
+            .filter(|(from, m)| !matches!(m, Move::Rapid { .. }) && m.to()[2] < from[2] - 1e-9)
+            .map(|(_, m)| m.to())
+            .collect();
+        assert!(!first_downs.is_empty());
+        assert!(outside_stock(first_downs[0], r - 1e-6), "{first_downs:?}");
+    }
+
+    #[test]
+    fn without_islands_or_with_adaptive_it_is_refused() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        assert!(pocket(&op(vec![]), &tool).is_err());
+        let mut o = op(vec![boss()]);
+        o.adaptive = Some(Default::default());
+        assert!(pocket(&o, &tool).is_err());
+    }
+}

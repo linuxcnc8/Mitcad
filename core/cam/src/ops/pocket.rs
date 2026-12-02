@@ -95,6 +95,12 @@ pub struct PocketFinishing {
     /// and finished before the next.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub order_by_step: bool,
+    /// Fusion's Stock Contours: the stock's outline in the work plane (its
+    /// lowest and highest corner). The region's outer outline is then
+    /// open: the area round its islands out to the stock is cleared from
+    /// the outside in ([`super::pocket_outside`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_contours: Option<[[f64; 2]; 2]>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -104,7 +110,7 @@ fn is_zero(v: &f64) -> bool {
 impl PocketFinishing {
     /// The finishing passes and their stepover, (0, 0) without; refused in
     /// words when out of range.
-    fn passes(&self) -> Result<(u32, f64), CamError> {
+    pub(crate) fn passes(&self) -> Result<(u32, f64), CamError> {
         if !self.finish_feed.is_none_or(|f| f.is_finite() && f > 0.0) {
             return Err(CamError::new("The finish feedrate must be more than zero."));
         }
@@ -203,11 +209,10 @@ pub fn pocket_loops(op: &PocketOp, tool: &Tool) -> Result<Vec<PocketLoop>, CamEr
     loops_in(op, tool, Room::of(op, tool))
 }
 
-/// The loops of a pocket whose tool center keeps inside `room`.
-fn loops_in(op: &PocketOp, tool: &Tool, room: Room) -> Result<Vec<PocketLoop>, CamError> {
-    op.region.validate().map_err(CamError::new)?;
-    room.region.validate().map_err(CamError::new)?;
-    let stepover = op.stepover_across(room.width);
+/// The pocket's stepover across a floor `width` wide, refused in words
+/// when out of range; with the stock to leave checked.
+pub(crate) fn checked_stepover(op: &PocketOp, tool: &Tool, width: f64) -> Result<f64, CamError> {
+    let stepover = op.stepover_across(width);
     if !(stepover.is_finite() && stepover > 0.0) {
         return Err(CamError::new("The stepover must be more than zero."));
     }
@@ -216,18 +221,26 @@ fn loops_in(op: &PocketOp, tool: &Tool, room: Room) -> Result<Vec<PocketLoop>, C
             "The stepover must not be more than the tool's diameter.",
         ));
     }
-    if stepover > room.width + 1e-9 {
+    if stepover > width + 1e-9 {
         // Loops farther apart than the flat of a bull nose's end leave
         // ridges on the floor between them (mitcad#2591).
         return Err(CamError::new(format!(
             "The stepover must not be more than the flat of the tool's end, {} mm (its diameter \
              less twice its corner radius): wider passes leave ridges on the floor between them.",
-            fmt_mm(room.width)
+            fmt_mm(width)
         )));
     }
     if !(op.stock_to_leave.is_finite() && op.stock_to_leave >= 0.0) {
         return Err(CamError::new("The stock to leave must be zero or more."));
     }
+    Ok(stepover)
+}
+
+/// The loops of a pocket whose tool center keeps inside `room`.
+fn loops_in(op: &PocketOp, tool: &Tool, room: Room) -> Result<Vec<PocketLoop>, CamError> {
+    op.region.validate().map_err(CamError::new)?;
+    room.region.validate().map_err(CamError::new)?;
+    let stepover = checked_stepover(op, tool, room.width)?;
     let (passes, finish_step) = op.finish.passes()?;
     let shape = region_shape(room.region);
     let options = ShapeOffsetOptions::default();
@@ -369,6 +382,14 @@ pub fn pocket(op: &PocketOp, tool: &Tool) -> Result<Toolpath, CamError> {
 /// The toolpath of a pocket whose tool center keeps inside `room`; the
 /// operation's region is the material it clears.
 pub(crate) fn pocket_in(op: &PocketOp, tool: &Tool, room: Room) -> Result<Toolpath, CamError> {
+    if let Some(stock) = op.finish.stock_contours {
+        if op.adaptive.is_some() {
+            return Err(CamError::new(
+                "Stock Contours is a Pocket's, not adaptive clearing's.",
+            ));
+        }
+        return super::pocket_outside::outside_in(op, tool, stock);
+    }
     if let Some(a) = &op.adaptive {
         return adaptive_pocket_in(op, tool, a, room);
     }

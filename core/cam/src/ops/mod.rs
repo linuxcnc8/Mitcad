@@ -7,6 +7,7 @@ pub mod contour;
 pub mod drill;
 pub mod face;
 pub mod pocket;
+pub mod pocket_outside;
 
 use serde::{Deserialize, Serialize};
 
