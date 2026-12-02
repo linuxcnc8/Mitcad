@@ -107,6 +107,11 @@ pub struct MillTemplate {
     pub change_position: MillChange,
     /// The tool length offset: `{tool}`, `{length}`.
     pub length_offset: Vec<String>,
+    /// The next tool made ready after a tool change: `{tool}` and the
+    /// tool change's values of the next tool; none when empty (copies
+    /// saved before it).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preload: Vec<String>,
     /// A stop for the operator (a tool without a slot in the rack):
     /// `{message}`, `{message_q}`.
     pub pause: Vec<String>,
@@ -246,6 +251,7 @@ impl MillTemplate {
         check_lines(&self.manual_first, TOOL, "first manual tool")?;
         check_lines(&self.manual_change, TOOL, "manual tool change")?;
         check_lines(&self.length_offset, LENGTH, "tool length offset")?;
+        check_lines(&self.preload, TOOL, "next tool")?;
         check_lines(&self.pause, MESSAGE, "pause")?;
         for line in self.spindle_cw.iter().chain(&self.spindle_ccw) {
             check_line(line, RPM, "spindle start")?;
@@ -302,6 +308,7 @@ impl MillTemplate {
             .chain(&self.manual_first)
             .chain(&self.manual_change)
             .chain(&self.length_offset)
+            .chain(&self.preload)
             .chain(&self.pause)
             .chain(&self.spindle_cw)
             .chain(&self.spindle_ccw)
@@ -584,6 +591,16 @@ impl PostProcessor for MillPost<'_> {
         };
         emit_all(out, &self.0.length_offset, &v)
     }
+    fn preloads_next_tool(&self) -> bool {
+        !self.0.preload.is_empty()
+    }
+    fn preload(&self, out: &mut Output, tool: &Tool) {
+        let v = Values {
+            tool: Some(tool),
+            ..Values::default()
+        };
+        let _ = emit_all(out, &self.0.preload, &v);
+    }
     fn pause(&self, out: &mut Output, message: &str) {
         let v = Values {
             message: Some(message),
@@ -678,6 +695,7 @@ fn defaults() -> MillTemplate {
         manual_change: lines(&["T{tool} M6"]),
         change_position: MillChange::None,
         length_offset: lines(&["G43 H{tool}"]),
+        preload: Vec::new(),
         pause: lines(&["({message})", "M0"]),
         spindle_cw: Some("S{rpm} M3".to_owned()),
         spindle_ccw: Some("S{rpm} M4".to_owned()),
@@ -776,6 +794,7 @@ pub(super) fn template_of(id: &str) -> Option<MillTemplate> {
             ]),
             program_end: lines(&["M2"]),
             footer: lines(&["%"]),
+            preload: lines(&["T{tool}"]),
             ..d
         },
         "reprapfirmware" => MillTemplate {

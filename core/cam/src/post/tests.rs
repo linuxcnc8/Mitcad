@@ -278,6 +278,12 @@ M0
 }
 
 fn mach_like(header: &str, footer: &str) -> String {
+    mach_like_with(header, footer, "")
+}
+
+/// As [`mach_like`], with `next` (the next tool made ready, its line and
+/// a line break) after the first tool change.
+fn mach_like_with(header: &str, footer: &str, next: &str) -> String {
     format!(
         "\
 {header}
@@ -285,7 +291,7 @@ G0 Z15
 (Contour 1)
 T1 M6
 G43 H1
-G0 Z15
+{next}G0 Z15
 S18000 M3
 {CIRCLE}
 (Drill)
@@ -334,7 +340,8 @@ G21
 G64 P0.01
 G54"
     );
-    assert_eq!(run("linuxcnc"), mach_like(&header, "M2\n%"));
+    // T1 M6, G43 H1, then T2: the next tool made ready.
+    assert_eq!(run("linuxcnc"), mach_like_with(&header, "M2\n%", "T2\n"));
     assert_eq!(dialect("linuxcnc").unwrap().extension(), "ngc");
 }
 
@@ -1587,4 +1594,34 @@ fn millenniumos_cycle_lines_stand_for_their_moves() {
         plain.contains("\nG0 Z15\nG0 X40 Y10\nG0 Z2\nG1 Z-5"),
         "{plain}"
     );
+}
+
+#[test]
+fn the_next_tool_preload_follows_the_change_and_the_setting_turns_it_off() {
+    let d = dialect("linuxcnc").unwrap();
+    let program = program_for("linuxcnc");
+    let on = post(&program, d.as_ref(), &PostSettings::default(), None).unwrap();
+    // T1 M6, G43 H1, then T2; none after the last tool's change.
+    assert!(on.contains("T1 M6\nG43 H1\nT2\n"), "{on}");
+    assert!(on.contains("T2 M6\nG43 H2\nG0"), "{on}");
+    let off = post(
+        &program,
+        d.as_ref(),
+        &PostSettings {
+            preload_next_tool: Some(false),
+            ..PostSettings::default()
+        },
+        None,
+    )
+    .unwrap();
+    assert!(off.contains("T1 M6\nG43 H1\nG0"), "{off}");
+    // A dialect without it (Mach3) writes none unless asked.
+    let mach = post(
+        &program,
+        dialect("mach3").unwrap().as_ref(),
+        &PostSettings::default(),
+        None,
+    )
+    .unwrap();
+    assert!(mach.contains("G43 H1\nG0"), "{mach}");
 }
