@@ -3258,6 +3258,19 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withAutoSource(source("step_down"))
                           .withTooltip(stepTip));
   }
+  // A Contour's bottom depths cut finer (Fusion's Finishing Stepdowns),
+  // beside the Step Down as in Fusion.
+  if (contour) {
+    def.inputs.append(valueInput(QStringLiteral("finishing_stepdowns"), tr("Finishing Stepdowns"), ValueKind::Unitless, QString())
+                          .withAutoFromModel([](const CommandState&, const CommandContext&) { return QStringLiteral("0"); })
+                          .withTooltip(tr("How many depths at the bottom are cut at the Finishing Stepdown; the depths above "
+                                          "them evenly at the Step Down; empty: none")));
+    def.inputs.append(valueInput(QStringLiteral("finishing_stepdown"), tr("Finishing Stepdown"), ValueKind::Length, QStringLiteral("0.5 mm"))
+                          .withTooltip(tr("How deep each of the bottom finishing depths is"))
+                          .withVisible([](const CommandState& state) {
+                            return state.text(QStringLiteral("finishing_stepdowns")).trimmed().toDouble() > 0;
+                          }));
+  }
   def.inputs.append(valueInput(QStringLiteral("clearance"), tr("Clearance Height"), ValueKind::Length, QString())
                         .withHeading(tr("Heights"))
                         .withAutoFromModel(worked("clearance"))
@@ -3405,14 +3418,6 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                             return cmd::lengthText(0.0, context);
                           })
                           .withTooltip(tr("How far the last pass runs on past its start round a closed outline; empty: none")));
-    def.inputs.append(valueInput(QStringLiteral("finishing_stepdowns"), tr("Finishing Stepdowns"), ValueKind::Unitless, QString())
-                          .withAutoFromModel([](const CommandState&, const CommandContext&) { return QStringLiteral("0"); })
-                          .withTooltip(tr("How many of the last depths are cut finer; empty: none")));
-    def.inputs.append(valueInput(QStringLiteral("finishing_stepdown"), tr("Finishing Stepdown"), ValueKind::Length, QStringLiteral("0.5 mm"))
-                          .withTooltip(tr("How deep each finishing stepdown is"))
-                          .withVisible([](const CommandState& state) {
-                            return state.text(QStringLiteral("finishing_stepdowns")).trimmed().toDouble() > 0;
-                          }));
     def.inputs.append(checkInput(QStringLiteral("finish_only_at_final_depth"), tr("Finish Only at Final Depth"))
                           .withTooltip(tr("The last finishing pass once, at the bottom; the passes before it at every depth"))
                           .withVisible(checked("finishing")));
