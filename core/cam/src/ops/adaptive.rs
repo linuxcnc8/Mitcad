@@ -384,7 +384,11 @@ impl Sim {
     /// Whether material is left under the tool (a little inside its
     /// edge) at `p`.
     fn material_under(&self, p: [f64; 2]) -> bool {
-        let reach = self.radius - 2.0 * self.hm;
+        self.material_within(p, self.radius - 2.0 * self.hm)
+    }
+
+    /// Whether any material is left within `reach` of `p`.
+    fn material_within(&self, p: [f64; 2], reach: f64) -> bool {
         let i0 = ((p[0] - reach - self.x0) / self.hm).floor().max(0.0) as usize;
         let j0 = ((p[1] - reach - self.y0) / self.hm).floor().max(0.0) as usize;
         let i1 = (((p[0] + reach - self.x0) / self.hm).ceil().max(0.0) as usize).min(self.nx);
@@ -526,10 +530,19 @@ fn emit_run(
             run.via.cut(b, z, z, link_feed);
             b.line([s[0], s[1], z], link_feed);
         }
-        Link::Lift => {
-            b.retract_to(s, c.heights.retract);
-            b.line([s[0], s[1], z], plunge);
-        }
+        Link::Lift => match run.via.start() {
+            // Down beside the start, on ground cut, and in at the feed.
+            Some(at) => {
+                b.retract_to(at, c.heights.retract);
+                b.line([at[0], at[1], z], plunge);
+                run.via.cut(b, z, z, c.cutting.feed);
+                b.line([s[0], s[1], z], c.cutting.feed);
+            }
+            None => {
+                b.retract_to(s, c.heights.retract);
+                b.line([s[0], s[1], z], plunge);
+            }
+        },
     }
     run.path.cut(b, z, z, c.cutting.feed);
 }
@@ -1156,6 +1169,37 @@ fn down_onto_material(path: &Toolpath, material: &Region, radius: f64, z: f64) -
             sim.feed(from, m);
         }
         at = Some(to);
+    }
+    None
+}
+
+/// The nearest point to `start` (within the tool's radius `r`) where the
+/// tool comes down clear of the material left on `sim`, inside the walls'
+/// room (`wall` from `region`'s outlines, the rounded area when given) and
+/// with the straight way from it to `start` inside it too.
+fn landing(
+    sim: &Sim,
+    start: [f64; 2],
+    r: f64,
+    region: &Region,
+    wall: f64,
+    round: Option<&Rounded>,
+    step: f64,
+) -> Option<[f64; 2]> {
+    for k in 1..=16 {
+        let d = r * f64::from(k) / 16.0;
+        for a in 0..32 {
+            let t = TAU * f64::from(a) / 32.0;
+            let p = [start[0] + d * t.cos(), start[1] + d * t.sin()];
+            if path::inside_region(region, p)
+                && path::region_distance(region, p) >= wall - 1e-6
+                && round.is_none_or(|rd| rd.room(p) >= -1e-6)
+                && !sim.material_within(p, r)
+                && way_clear(region, wall, round, p, start, step)
+            {
+                return Some(p);
+            }
+        }
     }
     None
 }
@@ -1901,6 +1945,27 @@ fn plan_pocket(
         runs.extend(ring);
         cur = cur_after;
         cut_to = offset;
+    }
+    // Where the tool would come down onto material left at the start of a
+    // run (a sliver the fronts left by a wall or an island, at the tool's
+    // edge), it comes down beside it on ground cut and goes in at the
+    // feed: replayed run by run, the nearest point within a radius whose
+    // tool is clear of material and from which the straight way in keeps
+    // inside the walls. Found none, it is left as it was (and refused).
+    if let Some(mut replay) = Sim::new(&op.region, r, floor.z, false) {
+        let mut pos: Option<[f64; 3]> = None;
+        for i in 0..runs.len() {
+            let start = runs[i].start;
+            if runs[i].link == Link::Lift
+                && replay.material_under(start)
+                && let Some(at) = landing(&replay, start, r, room.region, wall, round, h / 2.0)
+            {
+                let mut via = Path::default();
+                via.line(at, start);
+                runs[i].via = via;
+            }
+            pos = simulate(&mut replay, &runs[i..=i], pos, i > 0, floor);
+        }
     }
     Ok(runs)
 }
@@ -3117,6 +3182,68 @@ mod tests {
                 assert!(e <= limit, "slot {w} at {limit}: engagement {e}");
                 assert_no_gouge(&region, 3.0, &p, 0.0);
                 assert_cleared(&region, &tool, &p, -4.0);
+            }
+        }
+    }
+
+    /// The user's two-boss test (8 mm tool, Optimal Load 3 mm = 75
+    /// degrees, 0.2 mm to leave, Stock Contours): with 3 mm more stock at
+    /// the sides, or a 3 mm Stock Offset, a way down between fronts came
+    /// onto a sliver they left by a boss (2 grid cells at the tool's edge)
+    /// and the operation was refused. The tool now comes down beside it on
+    /// ground cut and goes in at the feed: replayed, nothing is under the
+    /// tool where it comes down to the floor, and the rest holds.
+    #[test]
+    fn a_way_down_onto_a_sliver_comes_down_beside_it() {
+        let tool = Tool::flat_end_mill(1, 8.0);
+        let r = tool.radius();
+        let bosses = [
+            Contour::circle([118.0, 63.0], 20.62),
+            Contour::circle([33.0, 63.0], 20.0),
+        ];
+        for (stock, offset) in [
+            ([[0.0, 0.0], [156.0, 106.0]], 0.0),
+            ([[3.0, 3.0], [153.0, 103.0]], 3.0),
+        ] {
+            let [flo, fhi] = super::super::pocket_outside::far_box(stock, r);
+            let mut o = pocket_op(
+                Region::new(Contour::rectangle(flo, fhi), bosses.to_vec()),
+                75.52,
+            );
+            o.entry = Entry::Plunge;
+            o.depths = Depths {
+                top: 0.0,
+                bottom: -10.0,
+                step_down: 10.0,
+            };
+            o.stock_to_leave = 0.2;
+            o.finish.stock_contours = Some(stock);
+            o.finish.stock_offset = Some(offset);
+            o.adaptive.as_mut().unwrap().transition_type = TransitionType::Smooth;
+            let p = super::super::pocket::pocket(&o, &tool)
+                .unwrap_or_else(|e| panic!("{stock:?} offset {offset}: {}", e.message));
+            let material = Region::new(Contour::rectangle(stock[0], stock[1]), bosses.to_vec());
+            let mut sim = Sim::new(&material, r, -10.0, false).unwrap();
+            let mut at: Option<[f64; 3]> = None;
+            for m in &p.moves {
+                if let Some(from) = at {
+                    let to = m.to();
+                    if to[2] < from[2] - 1e-9 && (to[2] + 10.0).abs() < 1e-9 {
+                        assert!(
+                            !sim.material_under([to[0], to[1]]),
+                            "{stock:?} offset {offset}: down onto material at {to:?}"
+                        );
+                    }
+                    sim.feed(from, m);
+                }
+                at = Some(m.to());
+            }
+            assert!(engagement(&p, &material, r, -10.0).unwrap() <= 75.52);
+            for b in &bosses {
+                assert!(p.moves.iter().all(|m| {
+                    let q = m.to();
+                    q[2] >= 0.0 || b.distance_to([q[0], q[1]]) >= r + 0.2 - 1e-6
+                }));
             }
         }
     }
