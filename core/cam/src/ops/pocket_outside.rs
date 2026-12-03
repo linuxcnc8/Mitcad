@@ -77,7 +77,11 @@ pub(crate) fn outside_in(
     let (passes, finish_step) = op.finish.passes()?;
     let levels = finer_levels(op.depths, op.finish.finishing_stepdowns)?;
     let wall = tool.radius() + op.stock_to_leave;
-    let grow = tool.radius() + OUTSIDE;
+    let offset = op.finish.stock_offset.unwrap_or(0.0);
+    if !(offset.is_finite() && offset >= 0.0) {
+        return Err(CamError::new("The stock offset must be zero or more."));
+    }
+    let grow = tool.radius() + OUTSIDE + offset;
     let (bl, bh) = ([lo[0] - grow, lo[1] - grow], [hi[0] + grow, hi[1] + grow]);
     let inside = |p: [f64; 2]| p[0] > bl[0] && p[0] < bh[0] && p[1] > bl[1] && p[1] < bh[1];
 

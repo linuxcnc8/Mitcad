@@ -880,7 +880,13 @@ fn stock_contours_with_adaptive_clearing_comes_in_from_outside_the_stock() {
     // (part, sketch, method, first way down outside, nowhere near).
     type Outside = fn([f64; 3]) -> bool;
     type Clear = fn([f64; 3]) -> bool;
-    let cases: [(fn() -> Document<MockKernel>, &str, Option<&str>, Outside, Clear); 4] = [
+    let cases: [(
+        fn() -> Document<MockKernel>,
+        &str,
+        Option<&str>,
+        Outside,
+        Clear,
+    ); 4] = [
         (
             boss_part,
             "F5",
@@ -892,9 +898,27 @@ fn stock_contours_with_adaptive_clearing_comes_in_from_outside_the_stock() {
                 dx.hypot(dy) >= 3.0 - 1e-6
             },
         ),
-        (open_pocket_part, "F9", Some("tangent"), |to| to[1] <= -3.0 + 1e-6, open_clear),
-        (open_pocket_part, "F9", Some("closest_boundary"), |to| to[1] <= -3.0 + 1e-6, open_clear),
-        (open_pocket_part, "F9", Some("parallel"), |to| to[1] <= -3.0 + 1e-6, open_clear),
+        (
+            open_pocket_part,
+            "F9",
+            Some("tangent"),
+            |to| to[1] <= -3.0 + 1e-6,
+            open_clear,
+        ),
+        (
+            open_pocket_part,
+            "F9",
+            Some("closest_boundary"),
+            |to| to[1] <= -3.0 + 1e-6,
+            open_clear,
+        ),
+        (
+            open_pocket_part,
+            "F9",
+            Some("parallel"),
+            |to| to[1] <= -3.0 + 1e-6,
+            open_clear,
+        ),
     ];
     fn open_clear(to: [f64; 3]) -> bool {
         to[0] >= 11.0 - 1e-6 && to[0] <= 29.0 + 1e-6 && to[1] <= 19.0 + 1e-6
@@ -941,6 +965,180 @@ fn stock_contours_with_adaptive_clearing_comes_in_from_outside_the_stock() {
         assert_eq!(floors.len(), 2, "{method:?}: two depths");
         assert_eq!(inside_downs, 0, "{method:?}: ways down inside the stock");
         let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
-        assert_eq!(sim["rapid_cuts"], json!([]), "{method:?}: {}", sim["rapid_cuts"]);
+        assert_eq!(
+            sim["rapid_cuts"],
+            json!([]),
+            "{method:?}: {}",
+            sim["rapid_cuts"]
+        );
+    }
+}
+
+/// Fusion's Pocket Selection by a chain: the open pocket's three walls
+/// picked as an open chain of sketch lines is an open pocket open between
+/// the chain's ends, cleared from outside the stock in by the Pocket and
+/// by Adaptive Clearing, as its floor's face is; with a Stock Offset the
+/// tool comes down that much farther out. Without Stock Contours the open
+/// chain is refused in words.
+#[test]
+fn an_open_chain_is_an_open_pocket_cleared_from_outside_the_stock() {
+    for (kind, offset) in [
+        (json!({"type": "pocket"}), None),
+        (json!({"type": "adaptive"}), None),
+        (json!({"type": "pocket"}), Some(4.0)),
+        (
+            json!({"type": "adaptive", "transition_type": "smooth"}),
+            Some(4.0),
+        ),
+    ] {
+        let mut doc = open_pocket_part();
+        command(&mut doc, json!({"cmd": "sketch.create"}));
+        let curves: Vec<Value> = [[[8, 0], [8, 22]], [[8, 22], [32, 22]], [[32, 22], [32, 0]]]
+            .iter()
+            .map(|[a, b]| {
+                command(
+                    &mut doc,
+                    json!({"cmd": "sketch.add_line", "sketch": "F10", "start": a, "end": b}),
+                )["made"][0]
+                    .clone()
+            })
+            .collect();
+        let mut op = json!({
+            "kind": kind, "tool": 1, "stock_contours": true,
+            "inputs": [{"kind": "curves", "sketch": "F10", "curves": curves}],
+            "depths": {"bottom": -4, "step_down": 2}});
+        if let Some(o) = offset {
+            op["stock_offset"] = json!(o);
+        }
+        command(
+            &mut doc,
+            json!({"cmd": "cam_operation_add", "setup": 1, "operation": op}),
+        );
+        let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+        let op = &generated["setups"][0]["operations"][0];
+        assert_eq!(op["state"], json!("up_to_date"), "{kind} {offset:?}: {op}");
+        let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+        let out = -3.0 - offset.unwrap_or(0.0);
+        let mut at = [0.0, 0.0, 100.0];
+        let mut floors: Vec<u64> = Vec::new();
+        for m in paths["operations"][0]["toolpath"]["moves"]
+            .as_array()
+            .unwrap()
+        {
+            let to = [
+                number(&m["to"][0]),
+                number(&m["to"][1]),
+                number(&m["to"][2]),
+            ];
+            if m["kind"] != json!("rapid")
+                && to[2] < at[2] - 1e-9
+                && to[2] < -1e-9
+                && !floors.contains(&to[2].to_bits())
+            {
+                floors.push(to[2].to_bits());
+                assert!(to[1] <= out + 1e-6, "{kind} {offset:?}: down at {to:?}");
+            }
+            if to[2] < -1e-9 {
+                assert!(
+                    to[0] >= 11.0 - 1e-6 && to[0] <= 29.0 + 1e-6 && to[1] <= 19.0 + 1e-6,
+                    "{kind} {offset:?}: into a wall at {to:?}"
+                );
+            }
+            at = to;
+        }
+        assert_eq!(floors.len(), 2, "{kind} {offset:?}");
+        let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+        assert_eq!(sim["rapid_cuts"], json!([]), "{kind} {offset:?}");
+
+        // Without Stock Contours: refused in words.
+        let id = op["id"].clone();
+        command(
+            &mut doc,
+            json!({"cmd": "cam_operation_edit", "operation": id,
+                   "changes": {"stock_contours": false, "stock_offset": null}}),
+        );
+        let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+        let op = &generated["setups"][0]["operations"][0];
+        assert!(
+            op["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("tick Stock Contours"),
+            "{op}"
+        );
+    }
+}
+
+/// An open chain with a boss inside it: the boss's outline picked too (a
+/// closed outline inside the open chain) is the open pocket's island, so
+/// the Pocket and Adaptive Clearing clear round it from outside the stock
+/// in, never into it.
+#[test]
+fn a_closed_outline_inside_an_open_chain_is_its_island() {
+    for kind in [json!({"type": "pocket"}), json!({"type": "adaptive"})] {
+        let mut doc = Document::new(MockKernel::default());
+        let body = |sketch: &str, corner: [f64; 2], size: [f64; 2], height: f64| {
+            json!([
+                {"cmd": "sketch.create"},
+                {"cmd": "sketch.add_rectangle", "sketch": sketch, "corner": corner,
+                 "width": size[0], "height": size[1]},
+                {"cmd": "add_feature", "def": {"type": "extrude",
+                    "profiles": [{"sketch": sketch, "region": R}],
+                    "extent": {"type": "distance", "distance": height}, "operation": "new_body"}}
+            ])
+        };
+        command(&mut doc, body("F1", [0.0, 0.0], [40.0, 30.0], 6.0));
+        command(&mut doc, body("F3", [0.0, 0.0], [8.0, 30.0], 10.0));
+        command(&mut doc, body("F5", [32.0, 0.0], [8.0, 30.0], 10.0));
+        command(&mut doc, body("F7", [8.0, 22.0], [24.0, 8.0], 10.0));
+        command(&mut doc, body("F9", [16.0, 8.0], [8.0, 6.0], 10.0));
+        tools_and_setup(&mut doc);
+        command(&mut doc, json!({"cmd": "sketch.create"}));
+        let mut inputs: Vec<Value> = vec![json!({"kind": "region", "sketch": "F9", "region": R})];
+        let curves: Vec<Value> = [[[8, 0], [8, 22]], [[8, 22], [32, 22]], [[32, 22], [32, 0]]]
+            .iter()
+            .map(|[a, b]| {
+                command(
+                    &mut doc,
+                    json!({"cmd": "sketch.add_line", "sketch": "F11", "start": a, "end": b}),
+                )["made"][0]
+                    .clone()
+            })
+            .collect();
+        inputs.push(json!({"kind": "curves", "sketch": "F11", "curves": curves}));
+        command(
+            &mut doc,
+            json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+                "kind": kind, "tool": 1, "stock_contours": true, "inputs": inputs,
+                "depths": {"bottom": -4, "step_down": 2}}}),
+        );
+        let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+        let op = &generated["setups"][0]["operations"][0];
+        assert_eq!(op["state"], json!("up_to_date"), "{kind}: {op}");
+        let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+        let mut near_boss = f64::INFINITY;
+        for m in paths["operations"][0]["toolpath"]["moves"]
+            .as_array()
+            .unwrap()
+        {
+            let to = [
+                number(&m["to"][0]),
+                number(&m["to"][1]),
+                number(&m["to"][2]),
+            ];
+            if to[2] < -1e-9 {
+                let dx = (16.0 - to[0]).max(to[0] - 24.0).max(0.0);
+                let dy = (8.0 - to[1]).max(to[1] - 14.0).max(0.0);
+                assert!(
+                    dx.hypot(dy) >= 3.0 - 1e-6,
+                    "{kind}: into the boss at {to:?}"
+                );
+                near_boss = near_boss.min(dx.hypot(dy));
+            }
+        }
+        // It goes round the boss, close to it.
+        assert!(near_boss < 3.5, "{kind}: {near_boss}");
+        let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+        assert_eq!(sim["rapid_cuts"], json!([]), "{kind}");
     }
 }

@@ -1724,12 +1724,39 @@ impl<K: Kernel> Document<K> {
                 )?
             }
             OperationKind::Pocket | OperationKind::Adaptive { .. } | OperationKind::Rest { .. } => {
-                if outlines.regions.is_empty() {
+                // Open chains of edges or sketch curves: open pockets, open
+                // between their ends (a Pocket's or Adaptive Clearing's,
+                // with Stock Contours).
+                let open_chains: Vec<(Contour, f64)> = outlines
+                    .contours
+                    .iter()
+                    .filter(|(c, _)| !c.closed)
+                    .cloned()
+                    .collect();
+                if !open_chains.is_empty() {
+                    if !matches!(
+                        op.kind,
+                        OperationKind::Pocket | OperationKind::Adaptive { .. }
+                    ) {
+                        return Err(
+                            "Rest Machining clears closed areas: pick faces, sketch profiles or closed chains."
+                                .to_owned(),
+                        );
+                    }
+                    if !op.stock_contours {
+                        return Err(
+                            "An open chain of edges or sketch curves is an open pocket, cleared from outside the stock: tick Stock Contours."
+                                .to_owned(),
+                        );
+                    }
+                }
+                if outlines.regions.is_empty() && open_chains.is_empty() {
                     return Err(
                         "The operation has no region to clear: pick faces or sketch profiles."
                             .to_owned(),
                     );
                 }
+                let stock_offset = self.cam_value(&op.stock_offset, Length)?;
                 let mut all = Toolpath::default();
                 // A Pocket's Order by Depth: its pockets gathered and cut
                 // level by level after the loop.
@@ -1742,28 +1769,30 @@ impl<K: Kernel> Document<K> {
                         None => Err("The operation has no depth: set its bottom.".to_owned()),
                     }
                 };
-                let areas: Vec<(Region, f64, bool)> =
-                    if matches!(op.kind, OperationKind::Pocket | OperationKind::Adaptive { .. })
-                        && op.stock_contours
-                    {
-                        self.stock_contours_areas(
-                            setup,
-                            sf,
-                            &outlines.regions,
-                            &bottom_of,
-                            tool.diameter / 2.0,
-                            op.extension_method.unwrap_or_default(),
-                        )?
-                        .into_iter()
-                        .map(|a| (a.region, a.z, a.open))
+                let areas: Vec<(Region, f64, bool)> = if matches!(
+                    op.kind,
+                    OperationKind::Pocket | OperationKind::Adaptive { .. }
+                ) && op.stock_contours
+                {
+                    self.stock_contours_areas(
+                        setup,
+                        sf,
+                        &outlines.regions,
+                        &open_chains,
+                        &bottom_of,
+                        tool.diameter / 2.0 + stock_offset.unwrap_or(0.0),
+                        op.extension_method.unwrap_or_default(),
+                    )?
+                    .into_iter()
+                    .map(|a| (a.region, a.z, a.open))
+                    .collect()
+                } else {
+                    outlines
+                        .regions
+                        .iter()
+                        .map(|(r, z)| (r.clone(), *z, false))
                         .collect()
-                    } else {
-                        outlines
-                            .regions
-                            .iter()
-                            .map(|(r, z)| (r.clone(), *z, false))
-                            .collect()
-                    };
+                };
                 for (region, z, stock_contours) in &areas {
                     let (z, stock_contours) = (*z, *stock_contours);
                     let bottom = bottom_of(z)?;
@@ -1781,6 +1810,9 @@ impl<K: Kernel> Document<K> {
                             [sf.stock_min[0], sf.stock_min[1]],
                             [sf.stock_max[0], sf.stock_max[1]]
                         ]);
+                        if let Some(offset) = stock_offset {
+                            value["stock_offset"] = json!(offset);
+                        }
                     }
                     let path = match &op.kind {
                         OperationKind::Pocket if op.order_by_depth => {
@@ -2537,6 +2569,15 @@ impl<K: Kernel> Document<K> {
         for (value, kind) in op.values() {
             value.evaluate(self.parameters(), kind).map_err(invalid)?;
         }
+        // Stock Contours' Stock Offset: not below 0.
+        if let Some(offset) = &op.stock_offset {
+            let mm = offset
+                .evaluate(self.parameters(), ValueKind::Length)
+                .map_err(invalid)?;
+            if !(mm.is_finite() && mm >= 0.0) {
+                return Err(invalid("The Stock Offset must be zero or more."));
+            }
+        }
         // Adaptive clearing's maximum engagement (mitcad#2824) or its
         // Optimal Load (Fusion's name), as its generation takes them.
         if let OperationKind::Adaptive {
@@ -2627,10 +2668,15 @@ impl<K: Kernel> Document<K> {
         if op.order_by_step && !matches!(op.kind, OperationKind::Pocket) {
             return Err(invalid("Order by Step is a Pocket's."));
         }
-        if (op.stock_contours || op.extension_method.is_some())
-            && !matches!(op.kind, OperationKind::Pocket | OperationKind::Adaptive { .. })
+        if (op.stock_contours || op.extension_method.is_some() || op.stock_offset.is_some())
+            && !matches!(
+                op.kind,
+                OperationKind::Pocket | OperationKind::Adaptive { .. }
+            )
         {
-            return Err(invalid("Stock Contours is a Pocket's or an Adaptive Clearing's."));
+            return Err(invalid(
+                "Stock Contours is a Pocket's or an Adaptive Clearing's.",
+            ));
         }
         if op.axial_stock_to_leave.is_some()
             && !matches!(
@@ -2883,6 +2929,7 @@ impl<K: Kernel> Document<K> {
             order_by_step: false,
             stock_contours: false,
             extension_method: None,
+            stock_offset: None,
             suppressed: false,
             generated: None,
             turning: None,

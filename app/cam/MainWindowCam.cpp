@@ -1232,6 +1232,13 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     } else if (edit) {
       op.insert(QStringLiteral("extension_method"), QJsonValue(QJsonValue::Null));
     }
+    // Fusion's Stock Offset, with Stock Contours: empty, none.
+    const QJsonValue offset = stockContours
+                                  ? value("stock_offset", ValueKind::Length, MainWindow::tr("Stock Offset"))
+                                  : QJsonValue(QJsonValue::Null);
+    if (!offset.isNull() || edit) {
+      op.insert(QStringLiteral("stock_offset"), offset);
+    }
   }
   if (!drill && !raster) {
     op.insert(QStringLiteral("direction"), state.choice(QStringLiteral("direction")));
@@ -2938,6 +2945,13 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     picks = picks | SelectKind::Edge | SelectKind::SketchCurve;
     pickLabel = tr("Outlines");
     pickTip = tr("Faces, sketch profiles, edges or sketch curves the tool goes along");
+  } else if (type == QStringLiteral("pocket") || type == QStringLiteral("adaptive")) {
+    // Fusion's Pocket Selection: also chains of edges or sketch curves; an
+    // open chain is an open pocket (with Stock Contours).
+    picks = picks | SelectKind::Edge | SelectKind::SketchCurve;
+    pickTip = tr("Planar faces or sketch profiles whose areas are cleared, or chains of edges or sketch curves round "
+                 "them: a closed chain is an area, an open one an open pocket, open between its ends (tick Stock "
+                 "Contours)");
   } else if (drill) {
     picks = SelectKind::Vertex | SelectKind::SketchPoint | SelectKind::Point | SelectKind::Face | SelectKind::Edge;
     pickLabel = tr("Holes");
@@ -3113,6 +3127,15 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                   QStringLiteral("tangent"))
                           .withTooltip(tr("How an open pocket's open side runs out past the stock: along the walls' "
                                           "ends, straight to the nearest side of the stock, or square to the open side"))
+                          .withVisible([](const CommandState& state) {
+                            return state.checked(QStringLiteral("stock_contours"));
+                          }));
+    def.inputs.append(valueInput(QStringLiteral("stock_offset"), tr("Stock Offset"), ValueKind::Length, QString())
+                          .withAutoFromModel([](const CommandState&, const CommandContext& context) {
+                            return cmd::lengthText(0.0, context);
+                          })
+                          .withTooltip(tr("How much farther outside the stock the tool comes down and the outermost "
+                                          "cuts start; empty: none (the tool just clear of the stock)"))
                           .withVisible([](const CommandState& state) {
                             return state.checked(QStringLiteral("stock_contours"));
                           }));
@@ -3641,6 +3664,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                  context);
     loadCamValue(state, QStringLiteral("axial_stock_to_leave"), op.value(QStringLiteral("axial_stock_to_leave")),
                  ValueKind::Length, context);
+    loadCamValue(state, QStringLiteral("stock_offset"), op.value(QStringLiteral("stock_offset")), ValueKind::Length,
+                 context);
     for (const char* key : {"direction", "spindle", "coolant"}) {
       const QString chosen = str(op, key);
       if (!chosen.isEmpty()) {

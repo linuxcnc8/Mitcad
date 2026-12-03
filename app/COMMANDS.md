@@ -31512,7 +31512,10 @@ every program starts with the same notice as comments.
   picked area out to the stock where the part drops away, round bosses and
   into open pockets, from outside the stock in) with its Extension Method
   (Tangent, Closest boundary, Parallel; shown when it is ticked; Tangent
-  is left out of the file),
+  is left out of the file) and its Stock Offset (shown when it is ticked;
+  empty shows Auto, 0 mm; the model's `stock_offset`); the Pocket's and
+  Adaptive Clearing's Areas also take edges and sketch curves (an open
+  chain is an open pocket, with Stock Contours),
   Direction, Spindle, Coolant, Entry (Plunge,
   Ramp with its angle, Helix with its radius and angle), Lead in and out
   with its radius, Ramp down the contour with its Ramping Angle (2 deg)

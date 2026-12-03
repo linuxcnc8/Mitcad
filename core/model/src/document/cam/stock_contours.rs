@@ -122,12 +122,17 @@ impl<K: Kernel> Document<K> {
 
     /// The areas a Pocket with Stock Contours clears (the module's
     /// comment): `bottom_of` gives the bottom of an area at a floor's
-    /// height; `radius` is the tool's.
+    /// height; `radius` is the tool's (and the Stock Offset). Each open
+    /// chain of edges or sketch curves in `chains` is an open pocket: its
+    /// stretches are walls, the way straight across between its ends the
+    /// open side.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn stock_contours_areas(
         &self,
         setup: &CamSetup,
         sf: &SetupFrame,
         picked: &[(Region, f64)],
+        chains: &[(Contour, f64)],
         bottom_of: &dyn Fn(f64) -> Result<f64, String>,
         radius: f64,
         method: ExtensionMethod,
@@ -143,7 +148,29 @@ impl<K: Kernel> Document<K> {
         let mut areas = Vec::new();
         let mut bosses: Vec<Contour> = Vec::new();
         let mut boss_floor: Option<(f64, f64)> = None;
-        for (region, z) in picked {
+        // The open chains closed across their ends; a closed outline picked
+        // inside one is its island (a boss in the open pocket).
+        let mut opened: Vec<(Contour, Vec<bool>, f64, Vec<Contour>)> = Vec::new();
+        for (chain, z) in chains {
+            let (outer, open) = open_chain_outline(chain)?;
+            opened.push((outer, open, *z, Vec::new()));
+        }
+        let mut rest: Vec<&(Region, f64)> = Vec::new();
+        for picked_area in picked {
+            let inside = opened.iter_mut().find(|(outer, ..)| {
+                picked_area
+                    .0
+                    .outer
+                    .vertices
+                    .iter()
+                    .all(|v| outer.contains(v.pos()) && outer.distance_to(v.pos()) > 1e-6)
+            });
+            match inside {
+                Some((.., islands)) => islands.push(picked_area.0.outer.clone()),
+                None => rest.push(picked_area),
+            }
+        }
+        for (region, z) in rest {
             let bottom = bottom_of(*z)?;
             let standing = part.standing(bottom);
             let islands: Vec<Contour> = region
@@ -180,6 +207,14 @@ impl<K: Kernel> Document<K> {
                     open: true,
                 });
             }
+        }
+        for (outer, open, z, islands) in opened {
+            let extended = extend(&outer, &open, method, stock, [flo, fhi])?;
+            areas.push(Area {
+                region: Region::new(extended, islands),
+                z,
+                open: true,
+            });
         }
         if let Some((_, z)) = boss_floor {
             if bosses.is_empty() {
@@ -220,6 +255,31 @@ impl<K: Kernel> Document<K> {
         }
         Ok(areas)
     }
+}
+
+/// An open chain closed by the straight way between its ends, turned
+/// anticlockwise, with which of its stretches is open (only that way).
+fn open_chain_outline(chain: &Contour) -> Result<(Contour, Vec<bool>), String> {
+    let close = |c: &Contour| {
+        let mut v = c.vertices.clone();
+        if let Some(last) = v.last_mut() {
+            last.bulge = 0.0;
+        }
+        Contour::closed(v)
+    };
+    let mut outer = close(chain);
+    if outer.area() < 0.0 {
+        outer = close(&chain.reversed());
+    }
+    let n = outer.vertices.len();
+    if n < 2 || outer.area() <= 1e-9 {
+        return Err(
+            "An open chain of the operation encloses no area between its ends: pick the walls \
+             round the open pocket."
+                .to_owned(),
+        );
+    }
+    Ok((outer, (0..n).map(|i| i + 1 == n).collect()))
 }
 
 /// For each stretch of the anticlockwise outline, whether it is open: the

@@ -1748,8 +1748,12 @@ pub(crate) fn adaptive_outside_in(
     if !(lo[0] < hi[0] && lo[1] < hi[1]) {
         return Err(CamError::new("The stock's outline is empty."));
     }
+    let offset = op.finish.stock_offset.unwrap_or(0.0);
+    if !(offset.is_finite() && offset >= 0.0) {
+        return Err(CamError::new("The stock offset must be zero or more."));
+    }
     let clear = tool.radius() + op.stock_to_leave;
-    let grow = tool.radius() + super::pocket_outside::OUTSIDE + clear;
+    let grow = tool.radius() + super::pocket_outside::OUTSIDE + offset + clear;
     // Something kept must stand in the stock (as for the Pocket's).
     let inside = |p: [f64; 2]| p[0] > lo[0] && p[0] < hi[0] && p[1] > lo[1] && p[1] < hi[1];
     let stands = std::iter::once(&op.region.outer)
@@ -1776,7 +1780,12 @@ pub(crate) fn adaptive_outside_in(
         clear,
         width: tool.flat_width(),
     };
-    adaptive_in(&inner, tool, a, room, Some(stock))
+    // The tool counts as clear of the stock that much farther out.
+    let air = [
+        [lo[0] - offset, lo[1] - offset],
+        [hi[0] + offset, hi[1] + offset],
+    ];
+    adaptive_in(&inner, tool, a, room, Some(air))
 }
 
 /// The toolpath of a pocket cleared adaptively in `room`, from outside
@@ -2566,5 +2575,68 @@ mod tests {
             down_onto_material(&path(&[[20.0, 1.0], [20.0, 10.0]]), &material, 3.0, -4.0),
             Some([20.0, 10.0])
         );
+    }
+
+    /// Fusion's Stock Offset with Stock Contours: the tool comes down that
+    /// much farther outside the stock, the Pocket's and adaptive
+    /// clearing's alike.
+    #[test]
+    fn a_stock_offset_comes_down_farther_outside_the_stock() {
+        const STOCK: [[f64; 2]; 2] = [[0.0, 0.0], [60.0, 40.0]];
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let r = tool.radius();
+        let boss = Contour::rectangle([20.0, 15.0], [40.0, 25.0]);
+        for adaptive in [true, false] {
+            for offset in [None, Some(5.0)] {
+                let [flo, fhi] = super::super::pocket_outside::far_box(STOCK, r + 5.0);
+                let mut o = pocket_op(
+                    Region::new(Contour::rectangle(flo, fhi), vec![boss.clone()]),
+                    45.0,
+                );
+                if !adaptive {
+                    o.adaptive = None;
+                }
+                o.entry = Entry::Plunge;
+                o.finish.stock_contours = Some(STOCK);
+                o.finish.stock_offset = offset;
+                let p = super::super::pocket::pocket(&o, &tool).unwrap();
+                let clear = r + offset.unwrap_or(0.0);
+                // Each depth's first way down (an adaptive lift later
+                // comes down on ground cut at that depth).
+                let mut at = [0.0, 0.0, 100.0];
+                let mut floors: Vec<u64> = Vec::new();
+                let mut downs = 0;
+                for m in &p.moves {
+                    let to = m.to();
+                    if !matches!(m, Move::Rapid { .. })
+                        && to[2] < at[2] - 1e-9
+                        && !floors.contains(&to[2].to_bits())
+                    {
+                        floors.push(to[2].to_bits());
+                        downs += 1;
+                        let out = (STOCK[0][0] - to[0])
+                            .max(to[0] - STOCK[1][0])
+                            .max(STOCK[0][1] - to[1])
+                            .max(to[1] - STOCK[1][1]);
+                        assert!(
+                            out >= clear - 1e-6,
+                            "{adaptive} {offset:?}: down {out} outside at {to:?}"
+                        );
+                    }
+                    at = to;
+                }
+                assert!(downs >= 1);
+            }
+        }
+        let mut o = pocket_op(
+            Region::new(
+                Contour::rectangle([-100.0, -100.0], [160.0, 140.0]),
+                vec![boss],
+            ),
+            45.0,
+        );
+        o.finish.stock_contours = Some(STOCK);
+        o.finish.stock_offset = Some(-1.0);
+        assert!(super::super::pocket::pocket(&o, &tool).is_err());
     }
 }

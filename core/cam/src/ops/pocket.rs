@@ -101,6 +101,11 @@ pub struct PocketFinishing {
     /// the outside in ([`super::pocket_outside`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock_contours: Option<[[f64; 2]; 2]>,
+    /// With `stock_contours`: how much farther outside the stock the tool
+    /// comes down and the outermost cuts start (Fusion's Stock Offset,
+    /// mm); none, 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_offset: Option<f64>,
 }
 
 fn is_zero(v: &f64) -> bool {

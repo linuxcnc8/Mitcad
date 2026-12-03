@@ -1970,6 +1970,11 @@ pub struct CamOperation {
     /// pocket's open side runs out past the stock; Tangent when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension_method: Option<ExtensionMethod>,
+    /// Stock Contours' Stock Offset (Fusion's name): how much farther
+    /// outside the stock the tool comes down and the outermost cuts
+    /// start; 0 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_offset: Option<CamValue>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
@@ -2069,6 +2074,7 @@ impl CamOperation {
             (&self.stepover, Length),
             (&self.stock_to_leave, Length),
             (&self.axial_stock_to_leave, Length),
+            (&self.stock_offset, Length),
         ] {
             if let Some(value) = value {
                 out.push((value, kind));
@@ -2206,6 +2212,7 @@ impl CamOperation {
             (&mut self.stepover, Length),
             (&mut self.stock_to_leave, Length),
             (&mut self.axial_stock_to_leave, Length),
+            (&mut self.stock_offset, Length),
         ] {
             if let Some(value) = value {
                 out.push((value, kind));
@@ -3055,6 +3062,8 @@ pub struct CamOperationInput {
     pub stock_contours: Option<bool>,
     #[serde(default, deserialize_with = "double")]
     pub extension_method: Option<Option<ExtensionMethod>>,
+    #[serde(default, deserialize_with = "double")]
+    pub stock_offset: Option<Option<CamValue>>,
     #[serde(default)]
     pub suppressed: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
@@ -3166,6 +3175,9 @@ impl CamOperationInput {
         }
         if let Some(method) = self.extension_method {
             op.extension_method = method;
+        }
+        if let Some(offset) = self.stock_offset {
+            op.stock_offset = offset;
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;

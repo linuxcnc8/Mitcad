@@ -20411,7 +20411,17 @@ step that recomputes nothing (none when nothing changes).
   other end's), `extension_method` (Fusion's Extension Method, with
   `stock_contours`: `tangent` (left out) runs the open side's ends on
   along the walls' ends, `closest_boundary` straight to the nearest side of
-  the stock, `parallel` square to the open side),
+  the stock, `parallel` square to the open side), `stock_offset`
+  (Fusion's Stock Offset, a length, with `stock_contours`: how much
+  farther outside the stock the tool comes down and the outermost cuts
+  start, both for the Pocket and Adaptive Clearing; left out 0, below 0
+  refused). A Pocket's or Adaptive Clearing's `inputs` may also be edges
+  or sketch curves (Fusion's Pocket Selection by a chain): a closed chain
+  is an area as a face's outline is; an open chain is an open pocket,
+  its stretches the walls and the straight way between its ends the open
+  side, run out past the stock by `extension_method` and cleared from
+  outside the stock in; it needs `stock_contours` (refused in words
+  without it), and Rest Machining refuses one,
   `direction` (`climb`, `conventional`), `spindle`
   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",
