@@ -34,7 +34,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::f64::consts::{PI, TAU};
 
-use cavalier_contours::shape_algorithms::ShapeOffsetOptions;
+use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
 use serde::{Deserialize, Serialize};
 
 use super::contour::shape_loops;
@@ -62,6 +62,17 @@ pub struct Adaptive {
     /// cut), or a smooth way in arcs tangent to both cuts.
     #[serde(default, skip_serializing_if = "TransitionType::is_straight_line")]
     pub transition_type: TransitionType,
+    /// The smallest radius the tool's center turns in an inside corner
+    /// (Fusion's Minimum Cutting Radius, mm): every inside corner of the
+    /// fronts' area and of the wall loops becomes an arc at least this
+    /// large, leaving material in the corners for another operation.
+    /// 0 (the default, left out of the file) goes fully into the corners.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub min_cutting_radius: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 /// Fusion's Transition Type, as far as adaptive clearing has it.
@@ -92,6 +103,7 @@ impl Default for Adaptive {
         Adaptive {
             max_engagement: default_engagement(),
             transition_type: TransitionType::default(),
+            min_cutting_radius: 0.0,
         }
     }
 }
@@ -104,6 +116,11 @@ impl Adaptive {
         {
             return Err(CamError::new(
                 "The maximum engagement must be more than 0 and less than 180 degrees.",
+            ));
+        }
+        if !(self.min_cutting_radius.is_finite() && self.min_cutting_radius >= 0.0) {
+            return Err(CamError::new(
+                "The minimum cutting radius must be 0 or more.",
             ));
         }
         Ok(())
@@ -926,7 +943,55 @@ fn advance(body: &[[f64; 2]], k: usize, dist: f64) -> usize {
 /// which the checks inside the way allow for; with `clear` less than
 /// `step`, as in 3D roughing's room, the checks keep as far from a sharp
 /// corner as half a step past it reaches).
-fn way_clear(region: &Region, clear: f64, a: [f64; 2], b: [f64; 2], step: f64) -> bool {
+/// With a Minimum Cutting Radius, the area the tool's center may go: within
+/// `radius` of the `core` (the region kept the walls' offset plus the
+/// radius from them), so that every inside corner is an arc of `radius`.
+struct Rounded {
+    core: Vec<Contour>,
+    area: Area,
+    radius: f64,
+}
+
+impl Rounded {
+    /// How far the tool's center at `p` may still go before it leaves the
+    /// rounded area (negative outside it).
+    fn room(&self, p: [f64; 2]) -> f64 {
+        let d = path::distance_to(&self.core, p);
+        if self.area.contains(p) {
+            self.radius + d
+        } else {
+            self.radius - d
+        }
+    }
+}
+
+/// The offset `by` of a pocket's `shape` in from its walls, its inside
+/// corners rounded to `round` (the shape offset `by + round` in, then
+/// `round` back out).
+fn rounded_offset(
+    shape: &Shape<f64>,
+    by: f64,
+    round: f64,
+    options: &ShapeOffsetOptions<f64>,
+) -> Shape<f64> {
+    if round <= 0.0 {
+        return shape.parallel_offset(by, options);
+    }
+    let core = shape.parallel_offset(by + round, options);
+    if is_empty(&core) {
+        return core;
+    }
+    core.parallel_offset(-round, options)
+}
+
+fn way_clear(
+    region: &Region,
+    clear: f64,
+    round: Option<&Rounded>,
+    a: [f64; 2],
+    b: [f64; 2],
+    step: f64,
+) -> bool {
     let n = ((dist2(a, b) / step).ceil() as usize).max(1);
     let between = (clear + step * step / (4.0 * clear.max(step)))
         .max((clear * clear + step * step / 4.0).sqrt());
@@ -938,16 +1003,20 @@ fn way_clear(region: &Region, clear: f64, a: [f64; 2], b: [f64; 2], step: f64) -
         } else {
             between
         };
-        path::inside_region(region, p) && path::region_distance(region, p) >= need
+        path::inside_region(region, p)
+            && path::region_distance(region, p) >= need
+            && round.is_none_or(|rd| rd.room(p) >= need - clear)
     })
 }
 
 /// Whether the tool's center keeps `clear` inside the region all along
 /// `way` (checked every `step`).
-fn path_clear(region: &Region, clear: f64, way: &Path, step: f64) -> bool {
-    way.samples(step)
-        .into_iter()
-        .all(|p| path::inside_region(region, p) && path::region_distance(region, p) >= clear - 1e-6)
+fn path_clear(region: &Region, clear: f64, round: Option<&Rounded>, way: &Path, step: f64) -> bool {
+    way.samples(step).into_iter().all(|p| {
+        path::inside_region(region, p)
+            && path::region_distance(region, p) >= clear - 1e-6
+            && round.is_none_or(|rd| rd.room(p) >= -1e-6)
+    })
 }
 
 /// The shortest way from `a` going along `ta` to `b` going along `tb` (unit
@@ -1070,6 +1139,8 @@ struct Sides<'a> {
     near: f64,
     /// With a smooth transition, the largest radius of its arcs.
     smooth: Option<f64>,
+    /// With a Minimum Cutting Radius, the rounded area to keep in.
+    round: Option<&'a Rounded>,
 }
 
 /// Orders a part's fronts (planned ring by ring) so that each side of the
@@ -1205,7 +1276,7 @@ fn schedule(
                         let Some(way) = smooth_way(c, leave, target, enter, rad) else {
                             continue;
                         };
-                        if path_clear(sides.region, sides.wall, &way, sides.step) {
+                        if path_clear(sides.region, sides.wall, sides.round, &way, sides.step) {
                             chosen = try_link(q, Link::Feed, way, sim);
                             if chosen.is_some() {
                                 break;
@@ -1213,12 +1284,21 @@ fn schedule(
                         }
                     }
                 }
-                if chosen.is_none() && way_clear(sides.region, sides.wall, c, target, sides.step) {
+                if chosen.is_none()
+                    && way_clear(sides.region, sides.wall, sides.round, c, target, sides.step)
+                {
                     chosen = try_link(q, Link::Feed, Path::default(), sim);
                 }
                 if chosen.is_none()
                     && let Some((via, from)) = &back
-                    && way_clear(sides.region, sides.wall, *from, target, sides.step)
+                    && way_clear(
+                        sides.region,
+                        sides.wall,
+                        sides.round,
+                        *from,
+                        target,
+                        sides.step,
+                    )
                 {
                     chosen = try_link(q, Link::Feed, via.clone(), sim);
                 }
@@ -1287,10 +1367,26 @@ fn plan_pocket(
     let mut pos: Option<[f64; 3]> = None;
     let options = ShapeOffsetOptions::default();
     let shape = region_shape(room.region);
-    let walls = shape.parallel_offset(wall, &options);
+    // Fusion's Minimum Cutting Radius: every loop's inside corners rounded.
+    let mcr = op.adaptive.map_or(0.0, |a| a.min_cutting_radius);
+    let walls = rounded_offset(&shape, wall, mcr, &options);
     if is_empty(&walls) {
+        if mcr > 0.0 && !is_empty(&shape.parallel_offset(wall, &options)) {
+            return Err(CamError::new(
+                "The minimum cutting radius is too large for the pocket: no corner of that radius fits.",
+            ));
+        }
         return Err(CamError::new("The tool does not fit into the pocket."));
     }
+    let rounded = (mcr > 0.0).then(|| {
+        let core = shape.parallel_offset(wall + mcr, &options);
+        Rounded {
+            core: shape_loops(&core, false),
+            area: Area::of_shape(&core),
+            radius: mcr,
+        }
+    });
+    let round = rounded.as_ref();
     let (wmin, wmax) = Area::of_shape(&walls)
         .bounds()
         .ok_or_else(|| CamError::new("The tool does not fit into the pocket."))?;
@@ -1313,7 +1409,7 @@ fn plan_pocket(
         .map(|_| r);
     let mut runs: Vec<Run> = Vec::new();
     let mut cur = [0.0, 0.0];
-    let middle = shape.parallel_offset(wall + margin, &options);
+    let middle = rounded_offset(&shape, wall + margin, mcr, &options);
     if !is_empty(&middle) {
         let area = Area::of_shape(&middle);
         let mut grid = Grid::new(&area, h).ok_or_else(|| {
@@ -1345,7 +1441,8 @@ fn plan_pocket(
                 continue;
             };
             let m = grid.pos(seed);
-            let spare = path::region_distance(room.region, m) - wall;
+            let spare = (path::region_distance(room.region, m) - wall)
+                .min(round.map_or(f64::INFINITY, |rd| rd.room(m)));
             let (radius, angle) = match op.entry {
                 Entry::Helix { radius, angle } => (radius.min(spare * 0.9), angle),
                 _ => (0.0, 0.0),
@@ -1508,7 +1605,7 @@ fn plan_pocket(
                     let link = if first {
                         Link::Enter
                     } else {
-                        let stays = way_clear(room.region, wall, cur, start, h / 2.0) && {
+                        let stays = way_clear(room.region, wall, round, cur, start, h / 2.0) && {
                             let n = ((dist2(cur, start) / (h / 2.0)).ceil() as usize).max(1);
                             (0..=n).all(|k| {
                                 let t = k as f64 / n as f64;
@@ -1580,6 +1677,7 @@ fn plan_pocket(
                     step: h / 2.0,
                     near: 2.0 * r,
                     smooth,
+                    round,
                 };
                 let entered = !runs.is_empty();
                 runs.extend(schedule(fronts, sm, &mut pos, entered, &sides, floor));
@@ -1602,10 +1700,11 @@ fn plan_pocket(
     };
     let wall_runs = |offset: f64, mut cur: [f64; 2], mut first: bool, mut dir: Option<[f64; 2]>| {
         let mut out: Vec<Run> = Vec::new();
-        let mut loops: Vec<Contour> = shape_loops(&shape.parallel_offset(offset, &options), false)
-            .into_iter()
-            .map(|l| if climb { l } else { l.reversed() })
-            .collect();
+        let mut loops: Vec<Contour> =
+            shape_loops(&rounded_offset(&shape, offset, mcr, &options), false)
+                .into_iter()
+                .map(|l| if climb { l } else { l.reversed() })
+                .collect();
         while !loops.is_empty() {
             let i = (0..loops.len())
                 .min_by(|&a, &b| {
@@ -1638,12 +1737,12 @@ fn plan_pocket(
                             radius / f64::from(1 << k),
                         )
                     })
-                    .find(|way| path_clear(room.region, wall, way, h / 2.0)),
+                    .find(|way| path_clear(room.region, wall, round, way, h / 2.0)),
                 _ => None,
             };
             let link = if first {
                 Link::Enter
-            } else if via.is_some() || way_clear(room.region, wall, cur, start, h / 2.0) {
+            } else if via.is_some() || way_clear(room.region, wall, round, cur, start, h / 2.0) {
                 Link::Feed
             } else {
                 Link::Lift
@@ -2638,5 +2737,97 @@ mod tests {
         o.finish.stock_contours = Some(STOCK);
         o.finish.stock_offset = Some(-1.0);
         assert!(super::super::pocket::pocket(&o, &tool).is_err());
+    }
+
+    /// Fusion's Minimum Cutting Radius: the tool's center never turns
+    /// tighter than the radius in an inside corner. In a square-cornered
+    /// pocket (with and without an island) it keeps a corner's arc away
+    /// from each corner (√2·(r + R) − R from it, against √2·r without),
+    /// clears everything else within the engagement without touching the
+    /// walls, turns sharply less often at the floor, and leaves the
+    /// corners' material for another operation. 0 is the path older
+    /// designs cut (and is not written); too large a radius and a
+    /// negative one are refused in words.
+    #[test]
+    fn a_minimum_cutting_radius_rounds_the_inside_corners() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let (r, mcr) = (3.0, 2.0);
+        let island = Contour::circle([20.0, 12.0], 4.0);
+        let corners = [[0.0, 0.0], [40.0, 0.0], [40.0, 25.0], [0.0, 25.0]];
+        let nearest_corner = |p: &Toolpath| {
+            crate::ops::pocket::tests::floor_points(p, -4.0)
+                .into_iter()
+                .flat_map(|q| corners.map(|c| dist2(q, c)))
+                .fold(f64::INFINITY, f64::min)
+        };
+        for region in [
+            Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![]),
+            Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![island]),
+        ] {
+            let sharp = pocket_op(region.clone(), 45.0);
+            let mut round = sharp.clone();
+            round.adaptive.as_mut().unwrap().min_cutting_radius = mcr;
+            let a = adaptive_pocket(&sharp, &tool, sharp.adaptive.as_ref().unwrap()).unwrap();
+            let b = adaptive_pocket(&round, &tool, round.adaptive.as_ref().unwrap()).unwrap();
+            let e = engagement(&b, &region, r, -4.0).unwrap();
+            assert!(e <= 45.0, "engagement {e}");
+            assert_no_gouge(&region, r, &b, 0.0);
+            let (na, nb) = (nearest_corner(&a), nearest_corner(&b));
+            assert!(na < 2f64.sqrt() * r + 0.3, "without: {na} from a corner");
+            let keep = 2f64.sqrt() * (r + mcr) - mcr;
+            assert!(nb > keep - 0.05, "with: {nb} from a corner, {keep} wanted");
+            // Everything the rounded room lets the tool reach is cleared.
+            let options = ShapeOffsetOptions::default();
+            let reach = rounded_offset(&region_shape(&region), r, mcr, &options);
+            let inside = Area::of_shape(&reach);
+            let pts = crate::ops::pocket::tests::floor_points(&b, -4.0);
+            let mut checked = 0;
+            for i in 0..=80 {
+                for j in 0..=50 {
+                    let q = [i as f64 * 0.5, j as f64 * 0.5];
+                    if inside.contains(q) {
+                        checked += 1;
+                        assert!(
+                            pts.iter().any(|p| dist2(*p, q) <= r + 1e-6),
+                            "material left at {q:?}"
+                        );
+                    }
+                }
+            }
+            assert!(checked > 100);
+            let (sa, sb) = (sharp_turns(&a, -4.0), sharp_turns(&b, -4.0));
+            assert!(sb < sa, "{sb} sharp turns rounded, {sa} sharp");
+        }
+        // Refused: no corner of the radius fits; a negative radius.
+        let mut big = pocket_op(
+            Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![]),
+            45.0,
+        );
+        big.adaptive.as_mut().unwrap().min_cutting_radius = 10.0;
+        let err = adaptive_pocket(&big, &tool, big.adaptive.as_ref().unwrap()).unwrap_err();
+        assert!(
+            err.message.contains("minimum cutting radius"),
+            "{}",
+            err.message
+        );
+        let negative = Adaptive {
+            min_cutting_radius: -1.0,
+            ..Default::default()
+        };
+        assert!(negative.validate().is_err());
+        // Written only when set.
+        let json = |a: Adaptive| serde_json::to_value(a).unwrap();
+        assert_eq!(
+            json(Adaptive::default()),
+            serde_json::json!({"max_engagement": 45.0})
+        );
+        let set = Adaptive {
+            min_cutting_radius: mcr,
+            ..Default::default()
+        };
+        assert_eq!(json(set)["min_cutting_radius"], 2.0);
+        let read: Adaptive =
+            serde_json::from_value(serde_json::json!({"min_cutting_radius": 2.0})).unwrap();
+        assert_eq!(read, set);
     }
 }
