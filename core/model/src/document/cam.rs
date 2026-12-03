@@ -1836,6 +1836,7 @@ impl<K: Kernel> Document<K> {
                             max_engagement,
                             optimal_load,
                             transition_type,
+                            min_cutting_radius,
                         } => {
                             let mut value = value;
                             let mut adaptive = json!({});
@@ -1855,6 +1856,12 @@ impl<K: Kernel> Document<K> {
                             }
                             if let Some(transition) = transition_type {
                                 adaptive["transition_type"] = json!(transition);
+                            }
+                            // Fusion's Minimum Cutting Radius.
+                            if let Some(mm) =
+                                self.cam_value(min_cutting_radius, ValueKind::Length)?
+                            {
+                                adaptive["min_cutting_radius"] = json!(mm);
                             }
                             value["adaptive"] = adaptive;
                             run::<PocketOp>(value, &extra, |o| {
@@ -2583,9 +2590,18 @@ impl<K: Kernel> Document<K> {
         if let OperationKind::Adaptive {
             max_engagement,
             optimal_load,
+            min_cutting_radius,
             ..
         } = &op.kind
         {
+            if let Some(radius) = min_cutting_radius {
+                let mm = radius
+                    .evaluate(self.parameters(), ValueKind::Length)
+                    .map_err(invalid)?;
+                if !(mm.is_finite() && mm >= 0.0) {
+                    return Err(invalid("The Minimum Cutting Radius must be zero or more."));
+                }
+            }
             if max_engagement.is_some() && optimal_load.is_some() {
                 return Err(invalid(
                     "Set the Optimal Load or the Maximum Engagement, not both.",

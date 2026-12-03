@@ -878,15 +878,15 @@ fn stock_contours_with_adaptive_clearing_comes_in_from_outside_the_stock() {
         ]
     };
     // (part, sketch, method, first way down outside, nowhere near).
-    type Outside = fn([f64; 3]) -> bool;
-    type Clear = fn([f64; 3]) -> bool;
-    let cases: [(
+    type Test = fn([f64; 3]) -> bool;
+    type Case = (
         fn() -> Document<MockKernel>,
-        &str,
-        Option<&str>,
-        Outside,
-        Clear,
-    ); 4] = [
+        &'static str,
+        Option<&'static str>,
+        Test,
+        Test,
+    );
+    let cases: [Case; 4] = [
         (
             boss_part,
             "F5",

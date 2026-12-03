@@ -20354,7 +20354,7 @@ step that recomputes nothing (none when nothing changes).
 - **Operations:** `kind` `{"type": "facing"}`, `{"type": "contour",
   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
   "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
-  "max_engagement" | "optimal_load", "transition_type"}` (mitcad#2824), `{"type":
+  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius"}` (mitcad#2824), `{"type":
   "rest", "from_tool", "source"}` (`source` below); `tool` the number in the setup's machine's
   library (generating refuses a cutter the kind does not take: a flat
   or bull nose end mill, Drill any; a contour with `side` `on` also an
@@ -32789,6 +32789,19 @@ while nothing set the engagement.
   its limit (else the straight line). Passed to the engine as
   `adaptive.transition_type`; another value is refused as the kind
   cannot be read.
+- **`{"type": "adaptive", "min_cutting_radius"}`:** Fusion's Minimum
+  Cutting Radius (a length, 0 or more): the smallest radius the tool's
+  center turns in an inside corner. Every loop it runs at a distance from
+  the walls is the pocket offset that far plus the radius in, then the
+  radius back out, so each inside corner of the fronts' area and of the
+  wall loops is an arc at least that large, and the links between cuts
+  keep inside that area; the corners' material is left for another
+  operation (Rest Machining from earlier operations finds it). Left out
+  or 0, the tool goes fully into the corners as older designs cut. A
+  negative value is refused with "The Minimum Cutting Radius must be zero
+  or more."; one too large for any corner of that radius to fit in the
+  pocket fails generation in words. Passed to the engine as
+  `adaptive.min_cutting_radius`.
 - **No stepover for adaptive clearing and rest machining:** their
   generation no longer passes the operation's `stepover` to the engine
   (neither engine uses one). A `stepover` an older design saved with

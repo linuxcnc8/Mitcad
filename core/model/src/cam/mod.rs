@@ -1536,6 +1536,12 @@ pub enum OperationKind {
         /// cut.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition_type: Option<TransitionType>,
+        /// Fusion's Minimum Cutting Radius (mm, 0 or more): the smallest
+        /// radius the tool's center turns in an inside corner, leaving the
+        /// corners' material for another operation; left out, the tool
+        /// goes fully into the corners as older designs cut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_cutting_radius: Option<CamValue>,
     },
     /// What earlier cutting left in a region: by `source`, what the bigger
     /// tool `from_tool` (its number) could not reach (the default, what
@@ -2133,10 +2139,12 @@ impl CamOperation {
             OperationKind::Adaptive {
                 max_engagement,
                 optimal_load,
+                min_cutting_radius,
                 ..
             } => {
                 out.extend(max_engagement.iter().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter().map(|v| (v, Length)));
+                out.extend(min_cutting_radius.iter().map(|v| (v, Length)));
             }
             _ => {}
         }
@@ -2269,10 +2277,12 @@ impl CamOperation {
             OperationKind::Adaptive {
                 max_engagement,
                 optimal_load,
+                min_cutting_radius,
                 ..
             } => {
                 out.extend(max_engagement.iter_mut().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter_mut().map(|v| (v, Length)));
+                out.extend(min_cutting_radius.iter_mut().map(|v| (v, Length)));
             }
             // Turning (mitcad#1869).
             OperationKind::TurnGroove { z_from, z_to, .. } => {
