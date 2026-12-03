@@ -1218,6 +1218,14 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       adaptive.insert(QStringLiteral("min_cutting_radius"), minRadius);
       op.insert(QStringLiteral("kind"), adaptive);
     }
+    // Fusion's No-Engagement Feedrate: written only when set.
+    const QJsonValue quietFeed =
+        value("no_engagement_feed", ValueKind::Length, MainWindow::tr("No-Engagement Feedrate"));
+    if (!quietFeed.isNull()) {
+      QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+      adaptive.insert(QStringLiteral("no_engagement_feed"), quietFeed);
+      op.insert(QStringLiteral("kind"), adaptive);
+    }
     // Fusion's Transition Type: written only when Smooth (left out, the
     // straight line older designs cut).
     if (state.choice(QStringLiteral("transition_type")) == QStringLiteral("smooth")) {
@@ -3426,6 +3434,14 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                   QStringLiteral("smooth"))
                           .withTooltip(tr("How the tool goes from one cut to the next where it stays down: in arcs "
                                           "tangent to both cuts, or in a straight line with a sharp turn at each end")));
+    // Fusion's No-Engagement Feedrate; empty: the cutting feed.
+    def.inputs.append(
+        valueInput(QStringLiteral("no_engagement_feed"), tr("No-Engagement Feedrate"), ValueKind::Length, QString())
+            .withAutoFromModel([](const CommandState&, const CommandContext&) {
+              return MainWindow::tr("cutting feed");
+            })
+            .withTooltip(tr("The feed per minute of the moves from one cut to the next where the tool stays down "
+                            "and cuts nothing (checked in the simulation); empty: the cutting feed")));
   }
   if (contour || clearing || surface) {
     def.inputs.append(valueInput(QStringLiteral("stock_to_leave"),
@@ -3638,6 +3654,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     loadCamValue(state, QStringLiteral("optimal_load"), kind.value(QStringLiteral("optimal_load")), ValueKind::Length,
                  context);
     loadCamValue(state, QStringLiteral("min_cutting_radius"), kind.value(QStringLiteral("min_cutting_radius")),
+                 ValueKind::Length, context);
+    loadCamValue(state, QStringLiteral("no_engagement_feed"), kind.value(QStringLiteral("no_engagement_feed")),
                  ValueKind::Length, context);
     state.setChoice(QStringLiteral("transition_type"), kind.value(QStringLiteral("transition_type")).toString() ==
                                                                QStringLiteral("smooth")
