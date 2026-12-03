@@ -1222,7 +1222,7 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   optional("stock_to_leave", contour || clears(type) || surface,
            surface ? MainWindow::tr("Stock to Leave") : MainWindow::tr("Radial (wall) Stock to Leave"));
   optional("axial_stock_to_leave", contour || clears(type), MainWindow::tr("Axial (floor) Stock to Leave"));
-  if (type == QStringLiteral("pocket")) {
+  if (type == QStringLiteral("pocket") || type == QStringLiteral("adaptive")) {
     const bool stockContours = state.checked(QStringLiteral("stock_contours"));
     op.insert(QStringLiteral("stock_contours"), stockContours);
     // Tangent, the default, is left out of the file.
@@ -3099,7 +3099,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     });
   }
   def.inputs.append(geometry);
-  if (type == QStringLiteral("pocket")) {
+  if (type == QStringLiteral("pocket") || type == QStringLiteral("adaptive")) {
     // Fusion's Stock Contours: the picked area's outer outline open, the
     // ground round its islands cleared out to the stock from outside it.
     def.inputs.append(checkInput(QStringLiteral("stock_contours"), tr("Stock Contours"))

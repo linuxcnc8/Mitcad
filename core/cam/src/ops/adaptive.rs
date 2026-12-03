@@ -329,6 +329,19 @@ impl Sim {
         at
     }
 
+    /// Whether material is left under the tool (a little inside its
+    /// edge) at `p`.
+    fn material_under(&self, p: [f64; 2]) -> bool {
+        let reach = self.radius - 2.0 * self.hm;
+        let i0 = ((p[0] - reach - self.x0) / self.hm).floor().max(0.0) as usize;
+        let j0 = ((p[1] - reach - self.y0) / self.hm).floor().max(0.0) as usize;
+        let i1 = (((p[0] + reach - self.x0) / self.hm).ceil().max(0.0) as usize).min(self.nx);
+        let j1 = (((p[1] + reach - self.y0) / self.hm).ceil().max(0.0) as usize).min(self.ny);
+        (j0..j1).any(|j| {
+            (i0..i1).any(|i| self.mat[j * self.nx + i] && dist2(self.center(i, j), p) < reach)
+        })
+    }
+
     fn checkpoint(&mut self) -> Checkpoint {
         self.peak = 0.0;
         Checkpoint {
@@ -993,6 +1006,27 @@ fn smooth_way(a: [f64; 2], ta: [f64; 2], b: [f64; 2], tb: [f64; 2], radius: f64)
     best.map(|(_, way)| way)
 }
 
+/// Where `path` comes down to the floor `z` onto `material` a tool of
+/// `radius` has not cut yet there (a little inside its edge), if it does.
+fn down_onto_material(path: &Toolpath, material: &Region, radius: f64, z: f64) -> Option<[f64; 2]> {
+    let mut sim = Sim::new(material, radius, z, false)?;
+    let mut at: Option<[f64; 3]> = None;
+    for m in &path.moves {
+        let to = m.to();
+        if let Some(from) = at {
+            if to[2] < from[2] - 1e-9
+                && (to[2] - z).abs() < 1e-9
+                && sim.material_under([to[0], to[1]])
+            {
+                return Some([to[0], to[1]]);
+            }
+            sim.feed(from, m);
+        }
+        at = Some(to);
+    }
+    None
+}
+
 /// Where an adaptive pocket's plan is measured: its first level (`z`,
 /// the material's top `top`), cut with `cuts`, against `limit` degrees.
 struct Floor<'a> {
@@ -1000,6 +1034,9 @@ struct Floor<'a> {
     top: f64,
     z: f64,
     limit: f64,
+    /// Stock Contours: the stock's box (lowest and highest corner), the
+    /// material inside it, the tool clear of it a radius outside.
+    air: Option<[[f64; 2]; 2]>,
 }
 
 /// Emits `runs` from `pos` (`entered`: the tool has been down before)
@@ -1284,6 +1321,21 @@ fn plan_pocket(
         })?;
         let parts = grid.label();
         for c in 0..parts {
+            // Stock Contours: where the tool is clear of the stock (its
+            // center a radius outside the stock's box) is cleared already;
+            // the fronts grow from there in, with no helix.
+            let air_nodes: Vec<usize> = match floor.air {
+                Some([lo, hi]) => (0..grid.comp.len())
+                    .filter(|&n| grid.comp[n] == c)
+                    .filter(|&n| {
+                        let p = grid.pos(n);
+                        p[0] < lo[0] - r || p[0] > hi[0] + r || p[1] < lo[1] - r || p[1] > hi[1] + r
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+            let air: Vec<[f64; 2]> = air_nodes.iter().map(|&n| grid.pos(n)).collect();
+            let open = !air.is_empty();
             let edge: Vec<(usize, f64)> = grid.boundary(c).into_iter().map(|n| (n, 0.0)).collect();
             let from_edge = grid.distances(c, &edge);
             let Some(seed) = (0..grid.comp.len())
@@ -1298,7 +1350,11 @@ fn plan_pocket(
                 Entry::Helix { radius, angle } => (radius.min(spare * 0.9), angle),
                 _ => (0.0, 0.0),
             };
-            let radius = if radius >= 0.05 * r { radius } else { 0.0 };
+            let radius = if radius >= 0.05 * r && !open {
+                radius
+            } else {
+                0.0
+            };
             // Without a helix, a spiral at the floor out from the plunge
             // (or the ramp) opens the middle as far as a helix would: rings
             // straight round the hole would each take far more than the
@@ -1308,13 +1364,20 @@ fn plan_pocket(
             } else {
                 (0.5 * r).min(spare * 0.9)
             };
-            let spiral = if spiral >= 0.05 * r { spiral } else { 0.0 };
+            let spiral = if spiral >= 0.05 * r && !open {
+                spiral
+            } else {
+                0.0
+            };
             let opened = radius.max(spiral);
             let reach = opened.max(1.5 * h);
             let mut sources: Vec<(usize, f64)> = (0..grid.comp.len())
                 .filter(|&n| grid.comp[n] == c && dist2(grid.pos(n), m) <= reach)
                 .map(|n| (n, dist2(grid.pos(n), m)))
                 .collect();
+            if open {
+                sources = air_nodes.iter().map(|&n| (n, 0.0)).collect();
+            }
             if sources.is_empty() {
                 sources.push((seed, 0.0));
             }
@@ -1430,6 +1493,17 @@ fn plan_pocket(
                     } else {
                         pts
                     };
+                    // From outside the stock, a part's first cut starts
+                    // from the nearest point the tool is clear of it.
+                    let pts = match air
+                        .iter()
+                        .min_by(|a, b| dist2(**a, pts[0]).total_cmp(&dist2(**b, pts[0])))
+                    {
+                        Some(&a) if first && dist2(a, pts[0]) > 1e-9 => {
+                            std::iter::once(a).chain(pts).collect()
+                        }
+                        _ => pts,
+                    };
                     let start = pts[0];
                     let link = if first {
                         Link::Enter
@@ -1465,7 +1539,9 @@ fn plan_pocket(
             let mut prev = opened;
             let mut last_step: Option<f64> = None;
             for _ in 0..100_000 {
-                let mut step = ring_step(prev, r, e);
+                // From outside the fronts grow from a straight edge, not
+                // round a hole: the step is the depth.
+                let mut step = if open { e } else { ring_step(prev, r, e) };
                 if let Some(l) = last_step {
                     step = step.min(l * 1.5);
                 }
@@ -1541,6 +1617,14 @@ fn plan_pocket(
             let l = loops.remove(i).started_near(cur);
             let start = l.vertices[0].pos();
             let path = Path::of(&l);
+            // From outside the stock: a loop wholly clear of it cuts nothing.
+            if let Some([lo, hi]) = floor.air
+                && path.samples(h).into_iter().all(|p| {
+                    p[0] < lo[0] - r || p[0] > hi[0] + r || p[1] < lo[1] - r || p[1] > hi[1] + r
+                })
+            {
+                continue;
+            }
             // Smooth: tangent arcs off the last cut and onto the loop, the
             // largest radius that keeps clear of the walls.
             let via = match (smooth, dir) {
@@ -1614,6 +1698,96 @@ pub(crate) fn adaptive_pocket_in(
     a: &Adaptive,
     room: Room,
 ) -> Result<Toolpath, CamError> {
+    adaptive_in(op, tool, a, room, None)
+}
+
+/// A region cut off by the box from `lo` to `hi`: the part of its outer
+/// outline inside the box, which must be one piece, and its islands that
+/// reach into the box.
+fn region_in_box(region: &Region, lo: [f64; 2], hi: [f64; 2]) -> Result<Region, CamError> {
+    use cavalier_contours::polyline::{BooleanOp, PlineSource};
+    let rect = Contour::rectangle(lo, hi);
+    let cut = region
+        .outer
+        .oriented(true)
+        .to_pline()
+        .boolean(&rect.to_pline(), BooleanOp::And);
+    let mut pieces: Vec<Contour> = cut
+        .pos_plines
+        .iter()
+        .map(|p| Contour::from_pline(&p.pline))
+        .collect();
+    if pieces.len() != 1 || !cut.neg_plines.is_empty() {
+        return Err(CamError::new(
+            "The area to clear falls apart inside the stock: pick its parts as operations of their own.",
+        ));
+    }
+    let inside = |p: [f64; 2]| p[0] > lo[0] && p[0] < hi[0] && p[1] > lo[1] && p[1] < hi[1];
+    let islands = region
+        .islands
+        .iter()
+        .filter(|i| i.vertices.iter().any(|v| inside(v.pos())))
+        .cloned()
+        .collect();
+    Ok(Region::new(pieces.remove(0), islands))
+}
+
+/// Fusion's Stock Contours with adaptive clearing: the region (its outer
+/// outline far outside the stock, or open on a side) cleared from outside
+/// the stock (its box `stock`) in. The material is the region inside the
+/// stock; the tool's center may go out to a radius and a millimetre past
+/// it, where it is clear of the stock. The fronts grow in from there, so
+/// every depth starts outside the stock and no helix goes down into it.
+pub(crate) fn adaptive_outside_in(
+    op: &PocketOp,
+    tool: &Tool,
+    a: &Adaptive,
+    stock: [[f64; 2]; 2],
+) -> Result<Toolpath, CamError> {
+    let [lo, hi] = stock;
+    if !(lo[0] < hi[0] && lo[1] < hi[1]) {
+        return Err(CamError::new("The stock's outline is empty."));
+    }
+    let clear = tool.radius() + op.stock_to_leave;
+    let grow = tool.radius() + super::pocket_outside::OUTSIDE + clear;
+    // Something kept must stand in the stock (as for the Pocket's).
+    let inside = |p: [f64; 2]| p[0] > lo[0] && p[0] < hi[0] && p[1] > lo[1] && p[1] < hi[1];
+    let stands = std::iter::once(&op.region.outer)
+        .chain(op.region.islands.iter())
+        .any(|c| Path::of(c).samples(1.0).into_iter().any(inside));
+    if !stands {
+        return Err(CamError::new(
+            "Nothing stands in the stock: Stock Contours has nothing to clear round.",
+        ));
+    }
+    let reach = region_in_box(
+        &op.region,
+        [lo[0] - grow, lo[1] - grow],
+        [hi[0] + grow, hi[1] + grow],
+    )?;
+    let mut inner = op.clone();
+    inner.region = region_in_box(&op.region, lo, hi)?;
+    inner.finish.stock_contours = None;
+    // Down in the air outside the stock, as the Pocket's Stock Contours:
+    // a ramp or a helix from there could end over the stock.
+    inner.entry = Entry::Plunge;
+    let room = Room {
+        region: &reach,
+        clear,
+        width: tool.flat_width(),
+    };
+    adaptive_in(&inner, tool, a, room, Some(stock))
+}
+
+/// The toolpath of a pocket cleared adaptively in `room`, from outside
+/// the stock's box `air` when given.
+fn adaptive_in(
+    op: &PocketOp,
+    tool: &Tool,
+    a: &Adaptive,
+    room: Room,
+    air: Option<[[f64; 2]; 2]>,
+) -> Result<Toolpath, CamError> {
     check_mill(tool, &op.cutting, &op.depths)?;
     op.heights.validate(op.depths.top)?;
     op.entry.validate()?;
@@ -1642,6 +1816,7 @@ pub(crate) fn adaptive_pocket_in(
         top: op.depths.top,
         z: levels[0],
         limit: a.max_engagement - 0.01,
+        air,
     };
     let mut e = a.radial_depth(r) * 0.9;
     for _ in 0..4 {
@@ -1649,7 +1824,19 @@ pub(crate) fn adaptive_pocket_in(
         let path = emit(&runs, &levels, op.depths.top, &cuts);
         match engagement(&path, &op.region, r, levels[0]) {
             Some(max) if max > a.max_engagement => e *= 0.7,
-            _ => return Ok(path),
+            _ => {
+                // From outside the stock the tool never comes down onto
+                // it (each level's ways down are the first's).
+                if air.is_some()
+                    && let Some(p) = down_onto_material(&path, &op.region, r, levels[0])
+                {
+                    return Err(CamError::new(format!(
+                        "Stock Contours: the tool would come down onto the stock at X{:.3} Y{:.3}; clear this area with a Pocket.",
+                        p[0], p[1]
+                    )));
+                }
+                return Ok(path);
+            }
         }
     }
     Err(CamError::new(
@@ -2154,6 +2341,7 @@ mod tests {
             top: op.depths.top,
             z: levels[0],
             limit: a.max_engagement - 0.01,
+            air: None,
         };
         let runs = plan_pocket(&op, &tool, room, a.radial_depth(r) * 0.9, &floor).unwrap();
         let p = emit(&runs, &levels, op.depths.top, &cuts);
@@ -2249,5 +2437,134 @@ mod tests {
         let read: Adaptive =
             serde_json::from_value(serde_json::json!({"transition_type": "smooth"})).unwrap();
         assert_eq!(read, smooth);
+    }
+
+    /// Fusion's Stock Contours with adaptive clearing: the ground round a
+    /// boss cleared out to the stock from outside it in. Each depth starts
+    /// with the tool clear of the stock (no helix down into it), the
+    /// fronts grow in from there within the engagement, the ground is
+    /// cleared and the boss untouched, and no loop runs round in the air.
+    /// Where the tool goes up between fronts it comes down again on a cut
+    /// already made at that depth, never onto material.
+    #[test]
+    fn stock_contours_clears_round_a_boss_from_outside_the_stock_in() {
+        const STOCK: [[f64; 2]; 2] = [[0.0, 0.0], [60.0, 40.0]];
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let r = tool.radius();
+        let boss = Contour::rectangle([20.0, 15.0], [40.0, 25.0]);
+        let second = Contour::rectangle([46.0, 26.0], [54.0, 34.0]);
+        let [flo, fhi] = super::super::pocket_outside::far_box(STOCK, r);
+        let mut o = pocket_op(
+            Region::new(
+                Contour::rectangle(flo, fhi),
+                vec![boss.clone(), second.clone()],
+            ),
+            45.0,
+        );
+        o.entry = Entry::Plunge;
+        o.depths.step_down = 2.0;
+        o.finish.stock_contours = Some(STOCK);
+        o.adaptive.as_mut().unwrap().transition_type = TransitionType::Smooth;
+        let p = super::super::pocket::pocket(&o, &tool).unwrap();
+        let material = Region::new(
+            Contour::rectangle(STOCK[0], STOCK[1]),
+            vec![boss.clone(), second.clone()],
+        );
+        let e = engagement(&p, &material, r, -2.0).unwrap();
+        // Replayed at the first depth: nothing under the tool where it
+        // comes down to it.
+        let mut sim = Sim::new(&material, r, -2.0, false).unwrap();
+        let mut from: Option<[f64; 3]> = None;
+        let mut downs = 0;
+        for m in &p.moves {
+            let to = m.to();
+            if let Some(f) = from {
+                if to[2] < f[2] - 1e-9 && (to[2] + 2.0).abs() < 1e-9 {
+                    downs += 1;
+                    let left = (0..sim.nx * sim.ny)
+                        .filter(|&n| sim.mat[n])
+                        .filter(|&n| {
+                            let c = sim.center(n % sim.nx, n / sim.nx);
+                            dist2(c, [to[0], to[1]]) < r - 2.0 * sim.hm
+                        })
+                        .count();
+                    assert_eq!(left, 0, "down onto material at {to:?}");
+                }
+                sim.feed(f, m);
+            }
+            from = Some(to);
+        }
+        assert!(downs >= 1);
+        assert!(e <= 45.0, "engagement {e}");
+        assert_cleared(&material, &tool, &p, -4.0);
+        let clear_of_stock = |q: [f64; 3]| {
+            q[0] <= STOCK[0][0] - r
+                || q[0] >= STOCK[1][0] + r
+                || q[1] <= STOCK[0][1] - r
+                || q[1] >= STOCK[1][1] + r
+        };
+        let mut at = [0.0, 0.0, 100.0];
+        let mut first_down = Vec::new();
+        let mut levels_started = Vec::new();
+        for m in &p.moves {
+            let to = m.to();
+            // The first way down to each floor: clear of the stock.
+            if to[2] < at[2] - 1e-9 && to[2] < 0.0 && !levels_started.contains(&to[2].to_bits()) {
+                levels_started.push(to[2].to_bits());
+                first_down.push(at);
+                assert!(clear_of_stock(at), "first way down to {} at {at:?}", to[2]);
+            }
+            // Never into a boss.
+            if to[2] < 0.0 {
+                let d = boss
+                    .distance_to([to[0], to[1]])
+                    .min(second.distance_to([to[0], to[1]]));
+                assert!(d >= r - 1e-6, "into the boss at {to:?}");
+            }
+            assert!(
+                !matches!(m, Move::Arc { to, .. } if to[2] < at[2] - 1e-9),
+                "a helix"
+            );
+            at = to;
+        }
+        assert_eq!(levels_started.len(), 2, "two depths");
+        // No loop round the stock in the air: the tool stays within a
+        // radius and a bit of the stock.
+        let reach = r + super::super::pocket_outside::OUTSIDE + r + 0.1;
+        assert!(p.moves.iter().all(|m| {
+            let q = m.to();
+            q[0] > STOCK[0][0] - reach
+                && q[0] < STOCK[1][0] + reach
+                && q[1] > STOCK[0][1] - reach
+                && q[1] < STOCK[1][1] + reach
+        }));
+    }
+
+    /// The check behind Stock Contours: a way down onto material not cut
+    /// yet at the floor is found, one onto ground cut there or clear of
+    /// the material is not.
+    #[test]
+    fn a_way_down_onto_material_is_found() {
+        let material = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 20.0]), vec![]);
+        let path = |downs: &[[f64; 2]]| {
+            let mut b = PathBuilder::new();
+            // A cut along the bottom edge first.
+            b.rapid([-5.0, 1.0, 5.0]);
+            b.line([-5.0, 1.0, -4.0], 300.0);
+            b.line([45.0, 1.0, -4.0], 1000.0);
+            for d in downs {
+                b.rapid([d[0], d[1], 5.0]);
+                b.line([d[0], d[1], -4.0], 300.0);
+            }
+            b.finish()
+        };
+        assert_eq!(
+            down_onto_material(&path(&[[20.0, 1.0], [-5.0, 15.0]]), &material, 3.0, -4.0),
+            None
+        );
+        assert_eq!(
+            down_onto_material(&path(&[[20.0, 1.0], [20.0, 10.0]]), &material, 3.0, -4.0),
+            Some([20.0, 10.0])
+        );
     }
 }

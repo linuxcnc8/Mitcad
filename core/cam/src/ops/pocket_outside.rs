@@ -685,11 +685,12 @@ mod tests {
         // The finish feed only on the walls' loops.
         let mut at = [0.0; 3];
         for m in &p.moves {
-            if let Move::Line { to, feed } | Move::Arc { to, feed, .. } = *m {
-                if (feed - 400.0).abs() < 1e-9 && (to[2] - at[2]).abs() < 1e-9 {
-                    let d = distance_to(&[boss(), second.clone()], [to[0], to[1]]);
-                    assert!((d - r).abs() < 1e-3, "finish feed off the wall at {to:?}");
-                }
+            if let Move::Line { to, feed } | Move::Arc { to, feed, .. } = *m
+                && (feed - 400.0).abs() < 1e-9
+                && (to[2] - at[2]).abs() < 1e-9
+            {
+                let d = distance_to(&[boss(), second.clone()], [to[0], to[1]]);
+                assert!((d - r).abs() < 1e-3, "finish feed off the wall at {to:?}");
             }
             at = m.to();
         }
@@ -739,10 +740,10 @@ mod tests {
     }
 
     #[test]
-    fn without_islands_or_with_adaptive_it_is_refused() {
+    fn without_islands_it_is_refused() {
         let tool = Tool::flat_end_mill(1, 6.0);
         assert!(pocket(&op(vec![]), &tool).is_err());
-        let mut o = op(vec![boss()]);
+        let mut o = op(vec![]);
         o.adaptive = Some(Default::default());
         assert!(pocket(&o, &tool).is_err());
     }

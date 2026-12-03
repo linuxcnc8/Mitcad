@@ -31508,7 +31508,7 @@ every program starts with the same notice as comments.
   Stock to Leave (labelled Radial (wall) Stock to Leave on the Contour,
   Pocket, Adaptive and Rest, as Fusion names it), Axial (floor) Stock to
   Leave (those four: the floor left this much high; empty shows Auto,
-  0 mm), Stock Contours (a Pocket's checkbox under its picks: clears the
+  0 mm), Stock Contours (a Pocket's or an Adaptive Clearing's checkbox under its picks: clears the
   picked area out to the stock where the part drops away, round bosses and
   into open pockets, from outside the stock in) with its Extension Method
   (Tangent, Closest boundary, Parallel; shown when it is ticked; Tangent

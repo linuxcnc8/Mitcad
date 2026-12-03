@@ -383,10 +383,8 @@ pub fn pocket(op: &PocketOp, tool: &Tool) -> Result<Toolpath, CamError> {
 /// operation's region is the material it clears.
 pub(crate) fn pocket_in(op: &PocketOp, tool: &Tool, room: Room) -> Result<Toolpath, CamError> {
     if let Some(stock) = op.finish.stock_contours {
-        if op.adaptive.is_some() {
-            return Err(CamError::new(
-                "Stock Contours is a Pocket's, not adaptive clearing's.",
-            ));
+        if let Some(a) = &op.adaptive {
+            return super::adaptive::adaptive_outside_in(op, tool, a, stock);
         }
         return super::pocket_outside::outside_in(op, tool, stock);
     }

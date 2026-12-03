@@ -1743,7 +1743,9 @@ impl<K: Kernel> Document<K> {
                     }
                 };
                 let areas: Vec<(Region, f64, bool)> =
-                    if matches!(op.kind, OperationKind::Pocket) && op.stock_contours {
+                    if matches!(op.kind, OperationKind::Pocket | OperationKind::Adaptive { .. })
+                        && op.stock_contours
+                    {
                         self.stock_contours_areas(
                             setup,
                             sf,
@@ -2626,9 +2628,9 @@ impl<K: Kernel> Document<K> {
             return Err(invalid("Order by Step is a Pocket's."));
         }
         if (op.stock_contours || op.extension_method.is_some())
-            && !matches!(op.kind, OperationKind::Pocket)
+            && !matches!(op.kind, OperationKind::Pocket | OperationKind::Adaptive { .. })
         {
-            return Err(invalid("Stock Contours is a Pocket's."));
+            return Err(invalid("Stock Contours is a Pocket's or an Adaptive Clearing's."));
         }
         if op.axial_stock_to_leave.is_some()
             && !matches!(

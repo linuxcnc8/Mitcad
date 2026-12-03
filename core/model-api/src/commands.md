@@ -20379,7 +20379,8 @@ step that recomputes nothing (none when nothing changes).
   to Leave, a Contour's, Pocket's, Adaptive's or Rest's: the bottom cut
   this much higher, the floor left for a finishing pass; not below 0, and
   refused when it reaches the top; none: 0, the bottom as it is),
-  `stock_contours` (Fusion's Stock Contours, a Pocket's, true or left
+  `stock_contours` (Fusion's Stock Contours, a Pocket's or an Adaptive
+  Clearing's, true or left
   out: each picked area is cleared out to the setup's stock box where the
   part drops away beside it. Its outline is read against the setup's
   part: a stretch the part rises beside is a wall, one where it drops
@@ -20392,7 +20393,18 @@ step that recomputes nothing (none when nothing changes).
   the farthest first, cut off a millimetre and the tool's radius outside
   the stock and joined round that edge; every depth starts with a plunge
   in the air outside the stock, the tool staying down between loops
-  through what is cut, the walls last. Refused with the boss areas at
+  through what is cut, the walls last. Adaptive Clearing clears the
+  same areas from outside in by its fronts: the material is the area
+  inside the stock box, the tool's center may go out to a millimetre and
+  its radius past it, and the fronts grow in from where the tool is clear
+  of the stock (no helix; the entry a plunge there whatever `entry`
+  says), so every depth starts in the air outside the stock; where it
+  goes up between fronts it comes down on ground already cut at that
+  depth, and the finished toolpath is checked for it (refused with "Stock
+  Contours: the tool would come down onto the stock at X… Y…; clear this
+  area with a Pocket." otherwise); finishing loops wholly clear of the
+  stock are left out; refused too where the area falls apart inside the
+  stock box. Refused with the boss areas at
   different heights and no bottom, with no boss nor wall at all, where the
   part stands above the bottom inside an open area but its islands, and
   where an extension runs back into the pocket, crosses its walls or the

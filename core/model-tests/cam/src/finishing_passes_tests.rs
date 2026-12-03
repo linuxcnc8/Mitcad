@@ -862,3 +862,85 @@ fn stock_contours_cuts_an_open_pocket_from_its_open_side_by_each_extension_metho
         );
     }
 }
+
+/// Stock Contours with Adaptive Clearing: round the boss, and into the
+/// open pocket by each Extension Method, from outside the stock in. Each
+/// depth's way down is outside the stock (and no other way down comes
+/// into it); nothing comes into the boss or the walls; the simulation
+/// finds no rapid through stock.
+#[test]
+fn stock_contours_with_adaptive_clearing_comes_in_from_outside_the_stock() {
+    let point = |m: &Value| {
+        [
+            number(&m["to"][0]),
+            number(&m["to"][1]),
+            number(&m["to"][2]),
+        ]
+    };
+    // (part, sketch, method, first way down outside, nowhere near).
+    type Outside = fn([f64; 3]) -> bool;
+    type Clear = fn([f64; 3]) -> bool;
+    let cases: [(fn() -> Document<MockKernel>, &str, Option<&str>, Outside, Clear); 4] = [
+        (
+            boss_part,
+            "F5",
+            None,
+            |to| to[0] <= -3.0 || to[0] >= 43.0 || to[1] <= -3.0 || to[1] >= 33.0,
+            |to| {
+                let dx = (14.0 - to[0]).max(to[0] - 26.0).max(0.0);
+                let dy = (10.0 - to[1]).max(to[1] - 20.0).max(0.0);
+                dx.hypot(dy) >= 3.0 - 1e-6
+            },
+        ),
+        (open_pocket_part, "F9", Some("tangent"), |to| to[1] <= -3.0 + 1e-6, open_clear),
+        (open_pocket_part, "F9", Some("closest_boundary"), |to| to[1] <= -3.0 + 1e-6, open_clear),
+        (open_pocket_part, "F9", Some("parallel"), |to| to[1] <= -3.0 + 1e-6, open_clear),
+    ];
+    fn open_clear(to: [f64; 3]) -> bool {
+        to[0] >= 11.0 - 1e-6 && to[0] <= 29.0 + 1e-6 && to[1] <= 19.0 + 1e-6
+    }
+    for (part, sketch, method, outside_stock, clear) in cases {
+        let mut doc = part();
+        let mut op = json!({
+            "kind": {"type": "adaptive", "transition_type": "smooth"}, "tool": 1,
+            "stock_contours": true,
+            "inputs": [{"kind": "region", "sketch": sketch, "region": R}],
+            "depths": {"bottom": -4, "step_down": 2}});
+        if let Some(m) = method {
+            op["extension_method"] = json!(m);
+        }
+        command(
+            &mut doc,
+            json!({"cmd": "cam_operation_add", "setup": 1, "operation": op}),
+        );
+        let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+        let op = &generated["setups"][0]["operations"][0];
+        assert_eq!(op["state"], json!("up_to_date"), "{method:?}: {op}");
+        let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+        let mut at = [0.0, 0.0, 100.0];
+        let mut floors: Vec<u64> = Vec::new();
+        let mut inside_downs = 0;
+        for m in paths["operations"][0]["toolpath"]["moves"]
+            .as_array()
+            .unwrap()
+        {
+            let to = point(m);
+            if m["kind"] != json!("rapid") && to[2] < at[2] - 1e-9 && to[2] < -1e-9 {
+                if !floors.contains(&to[2].to_bits()) {
+                    floors.push(to[2].to_bits());
+                    assert!(outside_stock(to), "{method:?}: first way down at {to:?}");
+                } else if !outside_stock(to) {
+                    inside_downs += 1;
+                }
+            }
+            if to[2] < -1e-9 {
+                assert!(clear(to), "{method:?}: into the part at {to:?}");
+            }
+            at = to;
+        }
+        assert_eq!(floors.len(), 2, "{method:?}: two depths");
+        assert_eq!(inside_downs, 0, "{method:?}: ways down inside the stock");
+        let sim = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+        assert_eq!(sim["rapid_cuts"], json!([]), "{method:?}: {}", sim["rapid_cuts"]);
+    }
+}
