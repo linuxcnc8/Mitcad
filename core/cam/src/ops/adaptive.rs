@@ -1508,8 +1508,14 @@ fn plan_pocket(
     let span = ((wmax[0] - wmin[0]) * (wmax[1] - wmin[1])).max(1e-6);
     let h = (e / 4.0).max((span / SOFT_NODES).sqrt()).max(1e-3);
     // The fronts keep this far inside the walls' loop, so that the grid's
-    // coarseness never takes them into a wall.
-    let margin = 2.0 * h;
+    // coarseness never takes them into a wall: they run through grid nodes
+    // inside their area, simplified by a quarter of a grid step, and a
+    // straight piece between nodes near a wall curving round an island or
+    // a corner bows out by at most h²/8r. Two grid steps (what it was)
+    // grew with the engagement and kept the fronts out of slots a little
+    // wider than the tool: at 90 degrees a 6 mm tool could not clear a
+    // 7 mm slot it cleared at 45.
+    let margin = 0.3 * h + h * h / (8.0 * r);
     let climb = op.direction == Direction::Climb;
     let orient = |mut pts: Vec<[f64; 2]>| {
         if !climb {
@@ -1967,10 +1973,10 @@ pub(crate) fn adaptive_outside_in(
         return Err(CamError::new("The stock offset must be zero or more."));
     }
     let clear = tool.radius() + op.stock_to_leave;
-    // The fronts keep a margin of two grid steps in from the room's edge
-    // (see `plan_pocket`; the grid's step is a quarter of the adaptive
-    // step or more on a large area): the room reaches that far and two
-    // more grid steps past the tool's room outside the stock, so that the
+    // The fronts keep a margin (under a grid step, see `plan_pocket`; the
+    // grid's step is a quarter of the adaptive step or more on a large
+    // area) in from the room's edge: the room reaches four grid steps past
+    // the tool's room outside the stock, so that the
     // fronts always have nodes in the air to grow from, however large the
     // engagement (at 100 degrees the margin had taken the whole band, and
     // the fronts started from a plunge in the middle).
@@ -2054,7 +2060,9 @@ fn adaptive_in(
         air,
     };
     let mut e = a.radial_depth(r) * 0.9;
-    for _ in 0..4 {
+    // Up to 8 tries, each a smaller step: from a large engagement 4 did
+    // not get small enough for a slot barely wider than the tool.
+    for _ in 0..8 {
         let runs = plan_pocket(op, tool, room, e, &floor)?;
         let path = emit(&runs, &levels, op.depths.top, &cuts);
         match engagement(&path, &op.region, r, levels[0]) {
@@ -2370,8 +2378,10 @@ mod tests {
         // only where the fronts split and join, not at every ring.
         let lifts = lifts(&p, 2.0, -4.0);
         // (11 since a stretch of the measure ends at a lift: the path is
-        // shorter and quicker than with the 7 before.)
-        assert!(lifts <= 12, "{lifts} lifts");
+        // shorter and quicker than with the 7 before; 15 since the fronts
+        // come closer to the walls, as quick: they split nearer the
+        // island.)
+        assert!(lifts <= 16, "{lifts} lifts");
         // It comes down by a helix, never by a plunge into the floor.
         assert!(
             p.moves
@@ -3076,6 +3086,39 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(json(set)["lift_height"], 0.2);
+    }
+
+    /// A slot a little wider than the tool off a pocket is cleared at a
+    /// large engagement as at a small one, within it, without touching
+    /// the walls (the fronts kept two grid steps off the walls, a margin
+    /// that grew with the engagement: at 90 degrees a 6 mm tool refused
+    /// slots of 6.5 and 7 mm it cleared at 45, and 6.2 at both).
+    #[test]
+    fn a_slot_a_little_wider_than_the_tool_is_cleared_at_any_engagement() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        for w in [6.2, 6.5, 7.0] {
+            let (y0, y1) = (15.0 - w / 2.0, 15.0 + w / 2.0);
+            let outer = Contour::polygon(&[
+                [0.0, 0.0],
+                [30.0, 0.0],
+                [30.0, y0],
+                [50.0, y0],
+                [50.0, y1],
+                [30.0, y1],
+                [30.0, 30.0],
+                [0.0, 30.0],
+            ]);
+            let region = Region::new(outer, vec![]);
+            for limit in [45.0, 90.0] {
+                let o = pocket_op(region.clone(), limit);
+                let p = adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap())
+                    .unwrap_or_else(|e| panic!("slot {w} at {limit}: {}", e.message));
+                let e = engagement(&p, &region, 3.0, -4.0).unwrap();
+                assert!(e <= limit, "slot {w} at {limit}: engagement {e}");
+                assert_no_gouge(&region, 3.0, &p, 0.0);
+                assert_cleared(&region, &tool, &p, -4.0);
+            }
+        }
     }
 
     #[test]
