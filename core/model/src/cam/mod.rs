@@ -1542,6 +1542,11 @@ pub enum OperationKind {
         /// goes fully into the corners as older designs cut.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min_cutting_radius: Option<CamValue>,
+        /// Fusion's No-Engagement Feedrate (a length per minute, more
+        /// than 0): the feed of the ways from cut to cut where the tool
+        /// stays down and cuts nothing; left out, the cutting feed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        no_engagement_feed: Option<CamValue>,
     },
     /// What earlier cutting left in a region: by `source`, what the bigger
     /// tool `from_tool` (its number) could not reach (the default, what
@@ -2140,11 +2145,13 @@ impl CamOperation {
                 max_engagement,
                 optimal_load,
                 min_cutting_radius,
+                no_engagement_feed,
                 ..
             } => {
                 out.extend(max_engagement.iter().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter().map(|v| (v, Length)));
                 out.extend(min_cutting_radius.iter().map(|v| (v, Length)));
+                out.extend(no_engagement_feed.iter().map(|v| (v, Length)));
             }
             _ => {}
         }
@@ -2278,11 +2285,13 @@ impl CamOperation {
                 max_engagement,
                 optimal_load,
                 min_cutting_radius,
+                no_engagement_feed,
                 ..
             } => {
                 out.extend(max_engagement.iter_mut().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter_mut().map(|v| (v, Length)));
                 out.extend(min_cutting_radius.iter_mut().map(|v| (v, Length)));
+                out.extend(no_engagement_feed.iter_mut().map(|v| (v, Length)));
             }
             // Turning (mitcad#1869).
             OperationKind::TurnGroove { z_from, z_to, .. } => {

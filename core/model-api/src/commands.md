@@ -20354,7 +20354,7 @@ step that recomputes nothing (none when nothing changes).
 - **Operations:** `kind` `{"type": "facing"}`, `{"type": "contour",
   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
   "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
-  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius"}` (mitcad#2824), `{"type":
+  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed"}` (mitcad#2824), `{"type":
   "rest", "from_tool", "source"}` (`source` below); `tool` the number in the setup's machine's
   library (generating refuses a cutter the kind does not take: a flat
   or bull nose end mill, Drill any; a contour with `side` `on` also an
@@ -32802,6 +32802,15 @@ while nothing set the engagement.
   or more."; one too large for any corner of that radius to fit in the
   pocket fails generation in words. Passed to the engine as
   `adaptive.min_cutting_radius`.
+- **`{"type": "adaptive", "no_engagement_feed"}`:** Fusion's
+  No-Engagement Feedrate (a length per minute, more than 0): the feed of
+  the ways from one cut to the next where the tool stays down, given to a
+  way only when it cuts nothing (the first level replayed on the
+  material, each way checked to remove none at the simulation's grid);
+  the other ways and all cuts keep the cutting feed. Left out, every way
+  goes at the cutting feed as older designs cut. 0 or less is refused
+  with "The No-Engagement Feedrate must be more than 0.". Passed to the
+  engine as `adaptive.no_engagement_feed`.
 - **No stepover for adaptive clearing and rest machining:** their
   generation no longer passes the operation's `stepover` to the engine
   (neither engine uses one). A `stepover` an older design saved with

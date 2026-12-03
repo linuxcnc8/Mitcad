@@ -587,3 +587,48 @@ fn adaptive_clearing_takes_its_minimum_cutting_radius() {
         "rest after rounded {after_rounded}, after sharp {after_sharp}"
     );
 }
+
+/// Fusion's No-Engagement Feedrate on Adaptive Clearing goes to
+/// generation: the same moves with some of the cutting-feed ones at the
+/// fast feed (left out, none); kept through a save and reopen; 0 refused
+/// in words.
+#[test]
+fn adaptive_clearing_takes_its_no_engagement_feedrate() {
+    let mut doc = pocketed();
+    for (name, kind) in [
+        (
+            "Cutting",
+            json!({"type": "adaptive", "transition_type": "smooth"}),
+        ),
+        (
+            "Fast",
+            json!({"type": "adaptive", "transition_type": "smooth", "no_engagement_feed": "4000 mm"}),
+        ),
+    ] {
+        add(&mut doc, operation(name, kind, 1, json!({})));
+    }
+    generate(&mut doc);
+    let (a, b) = (moves(&doc, "Cutting"), moves(&doc, "Fast"));
+    let (a, b) = (a.as_array().unwrap(), b.as_array().unwrap());
+    assert_eq!(a.len(), b.len());
+    let fast = |ms: &[Value]| ms.iter().filter(|m| m["feed"] == json!(4000.0)).count();
+    assert_eq!(fast(a), 0);
+    assert!(fast(b) > 5, "{} fast moves", fast(b));
+    for (ma, mb) in a.iter().zip(b) {
+        assert_eq!(ma["to"], mb["to"]);
+    }
+    let refused_value = refused(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1,
+               "operation": operation("Bad", json!({"type": "adaptive", "no_engagement_feed": "0 mm"}), 1, json!({}))}),
+    );
+    assert!(
+        refused_value.contains("No-Engagement Feedrate"),
+        "{refused_value}"
+    );
+    let saved = doc.to_json();
+    let mut reopened = Document::from_json(&saved, MockKernel::default()).unwrap();
+    reopened.recompute();
+    assert_eq!(reopened.to_json(), saved);
+    assert_eq!(moves(&reopened, "Fast"), moves(&doc, "Fast"));
+}

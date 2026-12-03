@@ -1837,6 +1837,7 @@ impl<K: Kernel> Document<K> {
                             optimal_load,
                             transition_type,
                             min_cutting_radius,
+                            no_engagement_feed,
                         } => {
                             let mut value = value;
                             let mut adaptive = json!({});
@@ -1862,6 +1863,12 @@ impl<K: Kernel> Document<K> {
                                 self.cam_value(min_cutting_radius, ValueKind::Length)?
                             {
                                 adaptive["min_cutting_radius"] = json!(mm);
+                            }
+                            // Fusion's No-Engagement Feedrate.
+                            if let Some(feed) =
+                                self.cam_value(no_engagement_feed, ValueKind::Length)?
+                            {
+                                adaptive["no_engagement_feed"] = json!(feed);
                             }
                             value["adaptive"] = adaptive;
                             run::<PocketOp>(value, &extra, |o| {
@@ -2591,9 +2598,18 @@ impl<K: Kernel> Document<K> {
             max_engagement,
             optimal_load,
             min_cutting_radius,
+            no_engagement_feed,
             ..
         } = &op.kind
         {
+            if let Some(feed) = no_engagement_feed {
+                let mm = feed
+                    .evaluate(self.parameters(), ValueKind::Length)
+                    .map_err(invalid)?;
+                if !(mm.is_finite() && mm > 0.0) {
+                    return Err(invalid("The No-Engagement Feedrate must be more than 0."));
+                }
+            }
             if let Some(radius) = min_cutting_radius {
                 let mm = radius
                     .evaluate(self.parameters(), ValueKind::Length)
