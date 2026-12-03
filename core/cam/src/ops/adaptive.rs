@@ -69,6 +69,12 @@ pub struct Adaptive {
     /// 0 (the default, left out of the file) goes fully into the corners.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub min_cutting_radius: f64,
+    /// The feed (mm/min) of the ways from cut to cut where the tool stays
+    /// down and cuts nothing (Fusion's No-Engagement Feedrate): a way is
+    /// given it only when the simulated material, as cut up to there,
+    /// leaves the tool clear all along it. Left out, the cutting feed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_engagement_feed: Option<f64>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -104,6 +110,7 @@ impl Default for Adaptive {
             max_engagement: default_engagement(),
             transition_type: TransitionType::default(),
             min_cutting_radius: 0.0,
+            no_engagement_feed: None,
         }
     }
 }
@@ -116,6 +123,14 @@ impl Adaptive {
         {
             return Err(CamError::new(
                 "The maximum engagement must be more than 0 and less than 180 degrees.",
+            ));
+        }
+        if self
+            .no_engagement_feed
+            .is_some_and(|f| !(f.is_finite() && f > 0.0))
+        {
+            return Err(CamError::new(
+                "The no-engagement feedrate must be more than 0.",
             ));
         }
         if !(self.min_cutting_radius.is_finite() && self.min_cutting_radius >= 0.0) {
@@ -199,6 +214,8 @@ struct Sim {
     peak: f64,
     /// The index of the move being fed.
     moves: usize,
+    /// The material removed so far (mm²).
+    removed: f64,
 }
 
 /// A state of a [`Sim`] to go back to.
@@ -239,6 +256,7 @@ impl Sim {
             trace: Vec::new(),
             peak: 0.0,
             moves: 0,
+            removed: 0.0,
         };
         let mat: Vec<bool> = (0..nx * ny)
             .map(|n| area.contains(sim.center(n % nx, n / nx)))
@@ -311,6 +329,7 @@ impl Sim {
                     prev[1] + (q2[1] - prev[1]) * t,
                 ];
                 let removed = self.clear(p);
+                self.removed += removed;
                 if floor {
                     let l = len / n as f64;
                     self.window.push_back((l, removed));
@@ -422,12 +441,24 @@ struct Cuts<'a> {
 
 /// The runs at every level.
 fn emit(runs: &[Run], levels: &[f64], top: f64, c: &Cuts) -> Toolpath {
+    emit_with(runs, levels, top, c, &|_| c.cutting.feed)
+}
+
+/// The runs at every level, the way from cut to cut where the tool stays
+/// down of run `i` at `link_feed(i)`.
+fn emit_with(
+    runs: &[Run],
+    levels: &[f64],
+    top: f64,
+    c: &Cuts,
+    link_feed: &dyn Fn(usize) -> f64,
+) -> Toolpath {
     let mut b = PathBuilder::new();
     let mut entered = false;
     for (li, &z) in levels.iter().enumerate() {
         let top = if li == 0 { top } else { levels[li - 1] };
-        for run in runs {
-            emit_run(&mut b, run, top, z, entered, c);
+        for (i, run) in runs.iter().enumerate() {
+            emit_run(&mut b, run, top, z, entered, c, link_feed(i));
             entered = true;
         }
     }
@@ -439,7 +470,15 @@ fn emit(runs: &[Run], levels: &[f64], top: f64, c: &Cuts) -> Toolpath {
 
 /// One run at the floor `z` (the level above at `top`): the way to its
 /// start, then its cut.
-fn emit_run(b: &mut PathBuilder, run: &Run, top: f64, z: f64, entered: bool, c: &Cuts) {
+fn emit_run(
+    b: &mut PathBuilder,
+    run: &Run,
+    top: f64,
+    z: f64,
+    entered: bool,
+    c: &Cuts,
+    link_feed: f64,
+) {
     let s = run.start;
     let plunge = c.cutting.plunge_feed;
     let hop = if entered {
@@ -459,8 +498,8 @@ fn emit_run(b: &mut PathBuilder, run: &Run, top: f64, z: f64, entered: bool, c: 
             enter(b, &c.entry, &run.path, top, z, plunge, c.space);
         }
         Link::Feed => {
-            run.via.cut(b, z, z, c.cutting.feed);
-            b.line([s[0], s[1], z], c.cutting.feed);
+            run.via.cut(b, z, z, link_feed);
+            b.line([s[0], s[1], z], link_feed);
         }
         Link::Lift => {
             b.retract_to(s, c.heights.retract);
@@ -1096,6 +1135,49 @@ fn down_onto_material(path: &Toolpath, material: &Region, radius: f64, z: f64) -
     None
 }
 
+/// Which runs' ways from the cut before (where the tool stays down) cut
+/// nothing: the first level emitted with each run's way marked by its
+/// feed (`-(i + 1)`) and replayed on the material, a way kept when no
+/// move of it removes any (at the simulation's grid, a fortieth of the
+/// radius, the resolution the engagement is measured at). The levels
+/// below repeat the same runs on the same region, so they cut as the
+/// first does.
+fn quiet_links(
+    runs: &[Run],
+    z: f64,
+    top: f64,
+    c: &Cuts,
+    material: &Region,
+    radius: f64,
+) -> Vec<bool> {
+    let mut quiet = vec![false; runs.len()];
+    let Some(mut sim) = Sim::new(material, radius, z, false) else {
+        return quiet;
+    };
+    let path = emit_with(runs, &[z], top, c, &|i| -((i + 1) as f64));
+    let mut link = vec![false; runs.len()];
+    let mut cuts = vec![false; runs.len()];
+    let mut at: Option<[f64; 3]> = None;
+    for m in &path.moves {
+        if let Some(from) = at {
+            let before = sim.removed;
+            sim.feed(from, m);
+            if let Move::Line { feed, .. } | Move::Arc { feed, .. } = *m
+                && feed < 0.0
+            {
+                let i = (-feed) as usize - 1;
+                link[i] = true;
+                cuts[i] |= sim.removed > before;
+            }
+        }
+        at = Some(m.to());
+    }
+    for i in 0..runs.len() {
+        quiet[i] = link[i] && !cuts[i];
+    }
+    quiet
+}
+
 /// Where an adaptive pocket's plan is measured: its first level (`z`,
 /// the material's top `top`), cut with `cuts`, against `limit` degrees.
 struct Floor<'a> {
@@ -1123,7 +1205,15 @@ fn simulate(
     };
     let mut entered = entered;
     for run in runs {
-        emit_run(&mut b, run, floor.top, floor.z, entered, floor.cuts);
+        emit_run(
+            &mut b,
+            run,
+            floor.top,
+            floor.z,
+            entered,
+            floor.cuts,
+            floor.cuts.cutting.feed,
+        );
         entered = true;
     }
     sim.feed_all(pos, &b.finish().moves)
@@ -1954,6 +2044,14 @@ fn adaptive_in(
                         "Stock Contours: the tool would come down onto the stock at X{:.3} Y{:.3}; clear this area with a Pocket.",
                         p[0], p[1]
                     )));
+                }
+                // Fusion's No-Engagement Feedrate on the ways that cut
+                // nothing.
+                if let Some(fast) = a.no_engagement_feed {
+                    let quiet = quiet_links(&runs, levels[0], op.depths.top, &cuts, &op.region, r);
+                    return Ok(emit_with(&runs, &levels, op.depths.top, &cuts, &|i| {
+                        if quiet[i] { fast } else { cuts.cutting.feed }
+                    }));
                 }
                 return Ok(path);
             }
@@ -2800,6 +2898,76 @@ mod tests {
     /// corners' material for another operation. 0 is the path older
     /// designs cut (and is not written); too large a radius and a
     /// negative one are refused in words.
+    /// Fusion's No-Engagement Feedrate: the ways from cut to cut where the
+    /// tool stays down go at it only where they cut nothing (replayed: the
+    /// material is the same before and after each such move); the path is
+    /// otherwise the same move for move; left out, nothing changes and it
+    /// is not written; 0 or less is refused.
+    #[test]
+    fn the_no_engagement_feedrate_is_only_on_ways_that_cut_nothing() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let r = tool.radius();
+        let island = Contour::circle([20.0, 12.0], 4.0);
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![island]);
+        for transition in [TransitionType::StraightLine, TransitionType::Smooth] {
+            let mut slow = pocket_op(region.clone(), 45.0);
+            slow.adaptive.as_mut().unwrap().transition_type = transition;
+            let mut fast = slow.clone();
+            fast.adaptive.as_mut().unwrap().no_engagement_feed = Some(4000.0);
+            let a = adaptive_pocket(&slow, &tool, slow.adaptive.as_ref().unwrap()).unwrap();
+            let b = adaptive_pocket(&fast, &tool, fast.adaptive.as_ref().unwrap()).unwrap();
+            assert_eq!(a.moves.len(), b.moves.len());
+            let feed = |m: &Move| match *m {
+                Move::Line { feed, .. } | Move::Arc { feed, .. } => feed,
+                Move::Rapid { .. } => 0.0,
+            };
+            let mut quick = 0;
+            for (ma, mb) in a.moves.iter().zip(&b.moves) {
+                assert_eq!(ma.to(), mb.to());
+                if feed(mb) == 4000.0 {
+                    quick += 1;
+                    assert_eq!(feed(ma), 1500.0, "only cutting-feed moves change");
+                } else {
+                    assert_eq!(feed(ma), feed(mb));
+                }
+            }
+            assert!(quick > 10, "{transition:?}: {quick} moves at the fast feed");
+            let mut sim = Sim::new(&region, r, -4.0, false).unwrap();
+            let mut at: Option<[f64; 3]> = None;
+            for m in &b.moves {
+                if let Some(from) = at {
+                    let before = sim.mat.iter().filter(|&&c| c).count();
+                    sim.feed(from, m);
+                    if feed(m) == 4000.0 {
+                        let after = sim.mat.iter().filter(|&&c| c).count();
+                        assert_eq!(
+                            before,
+                            after,
+                            "{transition:?}: a fast move cut at {:?}",
+                            m.to()
+                        );
+                    }
+                }
+                at = Some(m.to());
+            }
+        }
+        let bad = Adaptive {
+            no_engagement_feed: Some(0.0),
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+        let json = |a: Adaptive| serde_json::to_value(a).unwrap();
+        assert_eq!(
+            json(Adaptive::default()),
+            serde_json::json!({"max_engagement": 45.0})
+        );
+        let set = Adaptive {
+            no_engagement_feed: Some(4000.0),
+            ..Default::default()
+        };
+        assert_eq!(json(set)["no_engagement_feed"], 4000.0);
+    }
+
     #[test]
     fn a_minimum_cutting_radius_rounds_the_inside_corners() {
         let tool = Tool::flat_end_mill(1, 6.0);
