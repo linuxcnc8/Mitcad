@@ -20354,7 +20354,7 @@ step that recomputes nothing (none when nothing changes).
 - **Operations:** `kind` `{"type": "facing"}`, `{"type": "contour",
   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
   "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
-  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed"}` (mitcad#2824), `{"type":
+  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed", "lift_height"}` (mitcad#2824), `{"type":
   "rest", "from_tool", "source"}` (`source` below); `tool` the number in the setup's machine's
   library (generating refuses a cutter the kind does not take: a flat
   or bull nose end mill, Drill any; a contour with `side` `on` also an
@@ -32811,6 +32811,14 @@ while nothing set the engagement.
   goes at the cutting feed as older designs cut. 0 or less is refused
   with "The No-Engagement Feedrate must be more than 0.". Passed to the
   engine as `adaptive.no_engagement_feed`.
+- **`{"type": "adaptive", "lift_height"}`:** Fusion's Lift Height (a
+  length, 0 or more): on the ways from cut to cut that cut nothing (the
+  same check as the No-Engagement Feedrate) the tool goes straight up
+  this far off the floor, over at the no-engagement feed (else the
+  cutting feed), and down at the plunge feed onto the next cut's start.
+  Left out or 0, it stays at the floor as older designs cut. Less than 0
+  is refused with "The Lift Height must be zero or more.". Passed to the
+  engine as `adaptive.lift_height`.
 - **No stepover for adaptive clearing and rest machining:** their
   generation no longer passes the operation's `stepover` to the engine
   (neither engine uses one). A `stepover` an older design saved with

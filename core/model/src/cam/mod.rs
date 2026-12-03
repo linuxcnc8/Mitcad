@@ -1547,6 +1547,11 @@ pub enum OperationKind {
         /// stays down and cuts nothing; left out, the cutting feed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         no_engagement_feed: Option<CamValue>,
+        /// Fusion's Lift Height (a length, 0 or more): how far the tool
+        /// lifts off the floor on the ways from cut to cut that cut
+        /// nothing; left out, it stays at the floor.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lift_height: Option<CamValue>,
     },
     /// What earlier cutting left in a region: by `source`, what the bigger
     /// tool `from_tool` (its number) could not reach (the default, what
@@ -2146,8 +2151,10 @@ impl CamOperation {
                 optimal_load,
                 min_cutting_radius,
                 no_engagement_feed,
+                lift_height,
                 ..
             } => {
+                out.extend(lift_height.iter().map(|v| (v, Length)));
                 out.extend(max_engagement.iter().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter().map(|v| (v, Length)));
                 out.extend(min_cutting_radius.iter().map(|v| (v, Length)));
@@ -2286,8 +2293,10 @@ impl CamOperation {
                 optimal_load,
                 min_cutting_radius,
                 no_engagement_feed,
+                lift_height,
                 ..
             } => {
+                out.extend(lift_height.iter_mut().map(|v| (v, Length)));
                 out.extend(max_engagement.iter_mut().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter_mut().map(|v| (v, Length)));
                 out.extend(min_cutting_radius.iter_mut().map(|v| (v, Length)));

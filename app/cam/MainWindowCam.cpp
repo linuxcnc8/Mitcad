@@ -1226,6 +1226,13 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       adaptive.insert(QStringLiteral("no_engagement_feed"), quietFeed);
       op.insert(QStringLiteral("kind"), adaptive);
     }
+    // Fusion's Lift Height: written only when set.
+    const QJsonValue lift = value("lift_height", ValueKind::Length, MainWindow::tr("Lift Height"));
+    if (!lift.isNull()) {
+      QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+      adaptive.insert(QStringLiteral("lift_height"), lift);
+      op.insert(QStringLiteral("kind"), adaptive);
+    }
     // Fusion's Transition Type: written only when Smooth (left out, the
     // straight line older designs cut).
     if (state.choice(QStringLiteral("transition_type")) == QStringLiteral("smooth")) {
@@ -3442,6 +3449,14 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
             })
             .withTooltip(tr("The feed per minute of the moves from one cut to the next where the tool stays down "
                             "and cuts nothing (checked in the simulation); empty: the cutting feed")));
+    // Fusion's Lift Height; empty: stays at the floor.
+    def.inputs.append(valueInput(QStringLiteral("lift_height"), tr("Lift Height"), ValueKind::Length, QString())
+                          .withAutoFromModel([](const CommandState&, const CommandContext&) {
+                            return MainWindow::tr("0 (at the floor)");
+                          })
+                          .withTooltip(tr("How far the tool lifts off the floor on the moves from one cut to the "
+                                          "next that cut nothing, so it does not rub the floor; empty: it stays at "
+                                          "the floor")));
   }
   if (contour || clearing || surface) {
     def.inputs.append(valueInput(QStringLiteral("stock_to_leave"),
@@ -3657,6 +3672,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                  ValueKind::Length, context);
     loadCamValue(state, QStringLiteral("no_engagement_feed"), kind.value(QStringLiteral("no_engagement_feed")),
                  ValueKind::Length, context);
+    loadCamValue(state, QStringLiteral("lift_height"), kind.value(QStringLiteral("lift_height")), ValueKind::Length,
+                 context);
     state.setChoice(QStringLiteral("transition_type"), kind.value(QStringLiteral("transition_type")).toString() ==
                                                                QStringLiteral("smooth")
                                                            ? QStringLiteral("smooth")

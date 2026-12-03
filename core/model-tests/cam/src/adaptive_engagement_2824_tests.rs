@@ -632,3 +632,46 @@ fn adaptive_clearing_takes_its_no_engagement_feedrate() {
     assert_eq!(reopened.to_json(), saved);
     assert_eq!(moves(&reopened, "Fast"), moves(&doc, "Fast"));
 }
+
+/// Fusion's Lift Height on Adaptive Clearing goes to generation (moves
+/// 0.2 mm above the 3 mm floor, none without it); kept through a save and
+/// reopen; less than 0 refused in words.
+#[test]
+fn adaptive_clearing_takes_its_lift_height() {
+    let mut doc = pocketed();
+    for (name, kind) in [
+        (
+            "Floor",
+            json!({"type": "adaptive", "transition_type": "smooth"}),
+        ),
+        (
+            "Lifted",
+            json!({"type": "adaptive", "transition_type": "smooth", "lift_height": "0.2 mm",
+                   "no_engagement_feed": "4000 mm"}),
+        ),
+    ] {
+        add(&mut doc, operation(name, kind, 1, json!({})));
+    }
+    generate(&mut doc);
+    let lifted = |name: &str| {
+        moves(&doc, name)
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| (m["to"][2].as_f64().unwrap() + 2.8).abs() < 1e-9)
+            .count()
+    };
+    assert_eq!(lifted("Floor"), 0);
+    assert!(lifted("Lifted") > 5, "{} lifted moves", lifted("Lifted"));
+    let refused_value = refused(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1,
+               "operation": operation("Bad", json!({"type": "adaptive", "lift_height": "-1 mm"}), 1, json!({}))}),
+    );
+    assert!(refused_value.contains("Lift Height"), "{refused_value}");
+    let saved = doc.to_json();
+    let mut reopened = Document::from_json(&saved, MockKernel::default()).unwrap();
+    reopened.recompute();
+    assert_eq!(reopened.to_json(), saved);
+    assert_eq!(moves(&reopened, "Lifted"), moves(&doc, "Lifted"));
+}

@@ -1838,6 +1838,7 @@ impl<K: Kernel> Document<K> {
                             transition_type,
                             min_cutting_radius,
                             no_engagement_feed,
+                            lift_height,
                         } => {
                             let mut value = value;
                             let mut adaptive = json!({});
@@ -1869,6 +1870,10 @@ impl<K: Kernel> Document<K> {
                                 self.cam_value(no_engagement_feed, ValueKind::Length)?
                             {
                                 adaptive["no_engagement_feed"] = json!(feed);
+                            }
+                            // Fusion's Lift Height.
+                            if let Some(mm) = self.cam_value(lift_height, ValueKind::Length)? {
+                                adaptive["lift_height"] = json!(mm);
                             }
                             value["adaptive"] = adaptive;
                             run::<PocketOp>(value, &extra, |o| {
@@ -2599,9 +2604,18 @@ impl<K: Kernel> Document<K> {
             optimal_load,
             min_cutting_radius,
             no_engagement_feed,
+            lift_height,
             ..
         } = &op.kind
         {
+            if let Some(lift) = lift_height {
+                let mm = lift
+                    .evaluate(self.parameters(), ValueKind::Length)
+                    .map_err(invalid)?;
+                if !(mm.is_finite() && mm >= 0.0) {
+                    return Err(invalid("The Lift Height must be zero or more."));
+                }
+            }
             if let Some(feed) = no_engagement_feed {
                 let mm = feed
                     .evaluate(self.parameters(), ValueKind::Length)
