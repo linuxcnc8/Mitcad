@@ -1852,7 +1852,19 @@ pub(crate) fn adaptive_outside_in(
         return Err(CamError::new("The stock offset must be zero or more."));
     }
     let clear = tool.radius() + op.stock_to_leave;
-    let grow = tool.radius() + super::pocket_outside::OUTSIDE + offset + clear;
+    // The fronts keep a margin of two grid steps in from the room's edge
+    // (see `plan_pocket`; the grid's step is a quarter of the adaptive
+    // step or more on a large area): the room reaches that far and two
+    // more grid steps past the tool's room outside the stock, so that the
+    // fronts always have nodes in the air to grow from, however large the
+    // engagement (at 100 degrees the margin had taken the whole band, and
+    // the fronts started from a plunge in the middle).
+    let base = tool.radius() + super::pocket_outside::OUTSIDE + offset + clear;
+    let span = ((hi[0] - lo[0] + 2.0 * base) * (hi[1] - lo[1] + 2.0 * base)).max(1e-6);
+    let h = (a.radial_depth(tool.radius()) / 4.0)
+        .max((span / SOFT_NODES).sqrt())
+        .max(1e-3);
+    let grow = base + 4.0 * h;
     // Something kept must stand in the stock (as for the Pocket's).
     let inside = |p: [f64; 2]| p[0] > lo[0] && p[0] < hi[0] && p[1] > lo[1] && p[1] < hi[1];
     let stands = std::iter::once(&op.region.outer)
@@ -2646,6 +2658,46 @@ mod tests {
                 && q[1] > STOCK[0][1] - reach
                 && q[1] < STOCK[1][1] + reach
         }));
+    }
+
+    /// Stock Contours at a large engagement (the user's T217 bar: Optimal
+    /// Load 3 mm on a 5 mm tool, 101 degrees): the fronts of an open
+    /// pocket still grow from outside the stock. The margin the fronts keep off the room's edge
+    /// grows with the step, and had taken the whole band outside the
+    /// stock, so the fronts started from a plunge in the middle (refused).
+    #[test]
+    fn stock_contours_at_a_large_engagement_still_comes_in_from_outside() {
+        const STOCK: [[f64; 2]; 2] = [[0.0, 0.0], [60.0, 40.0]];
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let r = tool.radius();
+        // An open pocket: the part's wall at X40, open on the other sides.
+        let [flo, fhi] = super::super::pocket_outside::far_box(STOCK, r);
+        for engagement_limit in [100.0, 120.0] {
+            let mut o = pocket_op(
+                Region::new(Contour::rectangle(flo, [40.0, fhi[1]]), vec![]),
+                engagement_limit,
+            );
+            o.entry = Entry::Plunge;
+            o.finish.stock_contours = Some(STOCK);
+            let p = super::super::pocket::pocket(&o, &tool)
+                .unwrap_or_else(|e| panic!("{engagement_limit}: {}", e.message));
+            let material = Region::new(Contour::rectangle(STOCK[0], [40.0, STOCK[1][1]]), vec![]);
+            let e = engagement(&p, &material, r, -4.0).unwrap();
+            assert!(e <= engagement_limit, "engagement {e}");
+            let first_down = p
+                .moves
+                .windows(2)
+                .find(|w| w[1].to()[2] < w[0].to()[2] - 1e-9 && w[1].to()[2] < 0.0)
+                .map(|w| w[0].to())
+                .unwrap();
+            assert!(
+                first_down[0] <= STOCK[0][0] - r
+                    || first_down[0] >= STOCK[1][0] + r
+                    || first_down[1] <= STOCK[0][1] - r
+                    || first_down[1] >= STOCK[1][1] + r,
+                "{engagement_limit}: first way down at {first_down:?}"
+            );
+        }
     }
 
     /// The check behind Stock Contours: a way down onto material not cut
