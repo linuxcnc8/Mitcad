@@ -75,6 +75,12 @@ pub struct Adaptive {
     /// leaves the tool clear all along it. Left out, the cutting feed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_engagement_feed: Option<f64>,
+    /// How far the tool lifts off the floor on the ways from cut to cut
+    /// that cut nothing (Fusion's Lift Height, mm): up at the end of the
+    /// cut, over, and down at the plunge feed at the next cut's start.
+    /// 0 (the default, left out of the file) stays at the floor.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lift_height: f64,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -111,6 +117,7 @@ impl Default for Adaptive {
             transition_type: TransitionType::default(),
             min_cutting_radius: 0.0,
             no_engagement_feed: None,
+            lift_height: 0.0,
         }
     }
 }
@@ -132,6 +139,9 @@ impl Adaptive {
             return Err(CamError::new(
                 "The no-engagement feedrate must be more than 0.",
             ));
+        }
+        if !(self.lift_height.is_finite() && self.lift_height >= 0.0) {
+            return Err(CamError::new("The lift height must be 0 or more."));
         }
         if !(self.min_cutting_radius.is_finite() && self.min_cutting_radius >= 0.0) {
             return Err(CamError::new(
@@ -314,6 +324,12 @@ impl Sim {
         let floor = (from[2] - z).abs() < 1e-6 && (to[2] - z).abs() < 1e-6;
         let descent = to[2] < from[2] - 1e-9 && to[2] >= z - 1e-6;
         if !(floor || descent) {
+            // Up off the floor (Lift Height): a stretch never spans it.
+            if (from[2] - z).abs() < 1e-6 && to[2] > z + 1e-6 {
+                self.window.clear();
+                self.wl = 0.0;
+                self.wa = 0.0;
+            }
             return;
         }
         let step = radius / 8.0;
@@ -441,24 +457,24 @@ struct Cuts<'a> {
 
 /// The runs at every level.
 fn emit(runs: &[Run], levels: &[f64], top: f64, c: &Cuts) -> Toolpath {
-    emit_with(runs, levels, top, c, &|_| c.cutting.feed)
+    emit_with(runs, levels, top, c, &|_| (c.cutting.feed, 0.0))
 }
 
 /// The runs at every level, the way from cut to cut where the tool stays
-/// down of run `i` at `link_feed(i)`.
+/// down of run `i` at the feed and lifted by the height `link(i)` gives.
 fn emit_with(
     runs: &[Run],
     levels: &[f64],
     top: f64,
     c: &Cuts,
-    link_feed: &dyn Fn(usize) -> f64,
+    link: &dyn Fn(usize) -> (f64, f64),
 ) -> Toolpath {
     let mut b = PathBuilder::new();
     let mut entered = false;
     for (li, &z) in levels.iter().enumerate() {
         let top = if li == 0 { top } else { levels[li - 1] };
         for (i, run) in runs.iter().enumerate() {
-            emit_run(&mut b, run, top, z, entered, c, link_feed(i));
+            emit_run(&mut b, run, top, z, entered, c, link(i));
             entered = true;
         }
     }
@@ -477,7 +493,7 @@ fn emit_run(
     z: f64,
     entered: bool,
     c: &Cuts,
-    link_feed: f64,
+    (link_feed, lift): (f64, f64),
 ) {
     let s = run.start;
     let plunge = c.cutting.plunge_feed;
@@ -496,6 +512,15 @@ fn emit_run(
             b.retract_to(s, hop);
             b.rapid([s[0], s[1], c.heights.retract]);
             enter(b, &c.entry, &run.path, top, z, plunge, c.space);
+        }
+        Link::Feed if lift > 0.0 => {
+            // Up off the floor, over, and down onto the next cut's start.
+            if let Some(at) = b.at() {
+                b.line([at[0], at[1], z + lift], link_feed);
+            }
+            run.via.cut(b, z + lift, z + lift, link_feed);
+            b.line([s[0], s[1], z + lift], link_feed);
+            b.line([s[0], s[1], z], plunge);
         }
         Link::Feed => {
             run.via.cut(b, z, z, link_feed);
@@ -1154,7 +1179,7 @@ fn quiet_links(
     let Some(mut sim) = Sim::new(material, radius, z, false) else {
         return quiet;
     };
-    let path = emit_with(runs, &[z], top, c, &|i| -((i + 1) as f64));
+    let path = emit_with(runs, &[z], top, c, &|i| (-((i + 1) as f64), 0.0));
     let mut link = vec![false; runs.len()];
     let mut cuts = vec![false; runs.len()];
     let mut at: Option<[f64; 3]> = None;
@@ -1212,7 +1237,7 @@ fn simulate(
             floor.z,
             entered,
             floor.cuts,
-            floor.cuts.cutting.feed,
+            (floor.cuts.cutting.feed, 0.0),
         );
         entered = true;
     }
@@ -2045,12 +2070,17 @@ fn adaptive_in(
                         p[0], p[1]
                     )));
                 }
-                // Fusion's No-Engagement Feedrate on the ways that cut
-                // nothing.
-                if let Some(fast) = a.no_engagement_feed {
+                // Fusion's No-Engagement Feedrate and Lift Height on the
+                // ways that cut nothing.
+                if a.no_engagement_feed.is_some() || a.lift_height > 0.0 {
                     let quiet = quiet_links(&runs, levels[0], op.depths.top, &cuts, &op.region, r);
+                    let fast = a.no_engagement_feed.unwrap_or(cuts.cutting.feed);
                     return Ok(emit_with(&runs, &levels, op.depths.top, &cuts, &|i| {
-                        if quiet[i] { fast } else { cuts.cutting.feed }
+                        if quiet[i] {
+                            (fast, a.lift_height)
+                        } else {
+                            (cuts.cutting.feed, 0.0)
+                        }
                     }));
                 }
                 return Ok(path);
@@ -2966,6 +2996,86 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(json(set)["no_engagement_feed"], 4000.0);
+    }
+
+    /// Fusion's Lift Height: on the ways that cut nothing the tool goes up
+    /// off the floor, over and down again at the plunge feed onto ground
+    /// that is cut (replayed: nothing removed going down); the cuts are
+    /// the same; with or without the No-Engagement Feedrate (without it
+    /// the lifted ways go at the cutting feed); left out it is not
+    /// written; less than 0 is refused.
+    #[test]
+    fn a_lift_height_lifts_the_ways_that_cut_nothing() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let r = tool.radius();
+        let island = Contour::circle([20.0, 12.0], 4.0);
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![island]);
+        for fast in [Some(4000.0), None] {
+            let mut o = pocket_op(region.clone(), 45.0);
+            o.adaptive.as_mut().unwrap().transition_type = TransitionType::Smooth;
+            let plain = adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).unwrap();
+            let a = o.adaptive.as_mut().unwrap();
+            a.no_engagement_feed = fast;
+            a.lift_height = 0.2;
+            let p = adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).unwrap();
+            let lifted = p
+                .moves
+                .iter()
+                .filter(|m| (m.to()[2] + 3.8).abs() < 1e-9)
+                .count();
+            assert!(lifted > 10, "{fast:?}: {lifted} lifted moves");
+            let feed = |m: &Move| match *m {
+                Move::Line { feed, .. } | Move::Arc { feed, .. } => feed,
+                Move::Rapid { .. } => 0.0,
+            };
+            for m in p.moves.iter().filter(|m| (m.to()[2] + 3.8).abs() < 1e-9) {
+                assert_eq!(feed(m), fast.unwrap_or(1500.0));
+            }
+            // The cuts at the floor are the same as without the lift.
+            let floor = |t: &Toolpath| {
+                t.moves
+                    .iter()
+                    .filter(|m| (m.to()[2] + 4.0).abs() < 1e-9 && feed(m) == 1500.0)
+                    .map(|m| m.to())
+                    .collect::<Vec<_>>()
+            };
+            let (fp, fq) = (floor(&plain), floor(&p));
+            assert!(fq.iter().all(|q| fp.contains(q)));
+            // Replayed: going down from the lift removes nothing.
+            let mut sim = Sim::new(&region, r, -4.0, false).unwrap();
+            let mut at: Option<[f64; 3]> = None;
+            let mut downs = 0;
+            for m in &p.moves {
+                if let Some(from) = at {
+                    let before = sim.removed;
+                    sim.feed(from, m);
+                    if (from[2] + 3.8).abs() < 1e-9 && (m.to()[2] + 4.0).abs() < 1e-9 {
+                        downs += 1;
+                        assert_eq!(feed(m), 300.0, "down at the plunge feed");
+                        assert_eq!(sim.removed, before, "down onto material at {:?}", m.to());
+                    }
+                }
+                at = Some(m.to());
+            }
+            assert!(downs > 3);
+            assert!(engagement(&p, &region, r, -4.0).unwrap() <= 45.0);
+            assert_no_gouge(&region, r, &p, 0.0);
+        }
+        let bad = Adaptive {
+            lift_height: -0.1,
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+        let json = |a: Adaptive| serde_json::to_value(a).unwrap();
+        assert_eq!(
+            json(Adaptive::default()),
+            serde_json::json!({"max_engagement": 45.0})
+        );
+        let set = Adaptive {
+            lift_height: 0.2,
+            ..Default::default()
+        };
+        assert_eq!(json(set)["lift_height"], 0.2);
     }
 
     #[test]
