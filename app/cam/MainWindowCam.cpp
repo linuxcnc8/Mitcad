@@ -1209,6 +1209,15 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       adaptive.insert(QStringLiteral("optimal_load"), load);
       op.insert(QStringLiteral("kind"), adaptive);
     }
+    // Fusion's Minimum Cutting Radius: written only when set (left out,
+    // the tool goes fully into the corners as older designs cut).
+    const QJsonValue minRadius =
+        value("min_cutting_radius", ValueKind::Length, MainWindow::tr("Minimum Cutting Radius"));
+    if (!minRadius.isNull()) {
+      QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+      adaptive.insert(QStringLiteral("min_cutting_radius"), minRadius);
+      op.insert(QStringLiteral("kind"), adaptive);
+    }
     // Fusion's Transition Type: written only when Smooth (left out, the
     // straight line older designs cut).
     if (state.choice(QStringLiteral("transition_type")) == QStringLiteral("smooth")) {
@@ -3400,6 +3409,15 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                             return MainWindow::tr("45°");
                           })
                           .withTooltip(tr("The largest arc of the tool's edge in the material; empty: 45°")));
+    // Fusion's Minimum Cutting Radius; empty: fully into the corners.
+    def.inputs.append(
+        valueInput(QStringLiteral("min_cutting_radius"), tr("Minimum Cutting Radius"), ValueKind::Length, QString())
+            .withAutoFromModel([](const CommandState&, const CommandContext&) {
+              return MainWindow::tr("0 (into the corners)");
+            })
+            .withTooltip(tr("The smallest radius the tool turns in an inside corner, so it is not buried there; "
+                            "the corners' material is left for a Rest Machining operation. Empty: the tool goes "
+                            "fully into the corners")));
     // New operations are smooth; one opened from an older design shows
     // Straight line, what it cuts.
     def.inputs.append(choiceInput(QStringLiteral("transition_type"), tr("Transition Type"),
@@ -3619,6 +3637,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                  context);
     loadCamValue(state, QStringLiteral("optimal_load"), kind.value(QStringLiteral("optimal_load")), ValueKind::Length,
                  context);
+    loadCamValue(state, QStringLiteral("min_cutting_radius"), kind.value(QStringLiteral("min_cutting_radius")),
+                 ValueKind::Length, context);
     state.setChoice(QStringLiteral("transition_type"), kind.value(QStringLiteral("transition_type")).toString() ==
                                                                QStringLiteral("smooth")
                                                            ? QStringLiteral("smooth")
