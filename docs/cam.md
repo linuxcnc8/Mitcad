@@ -355,6 +355,10 @@ groove. The face the router sits on must face up the setup's Z.
   and own values, update a crib from its library or a design from its crib after seeing every
   changed value, and give an own value back to the library. Machines and Tools… still edits
   the cribs' tools as before.
+- In the Browser a setup is in the warning's color when a tool its operations cut with has other
+  values in the machine's crib now (and those operations too, the tool in their tooltips); its
+  menu's **Update Tools from Crib…** shows the changes and updates the design when agreed. Nothing
+  cuts differently until then.
 - **Build from Cribs…** makes library tools of your machines' tools: the same tool of the same
   name in several machines becomes one library tool (never two tools of one machine: an up-cut
   and a down-cut bit look alike), each machine's tool linked with its values unchanged and the

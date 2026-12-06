@@ -5021,6 +5021,10 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("cnc-simulate"), tr("Simulate"),
              [this, id] { m_host.runCamAction(QStringLiteral("simulate"), id); });
     menu.add(QStringLiteral("cnc-post"), tr("Post Process…"), [this, id] { m_host.runCamAction(QStringLiteral("post"), id); });
+    // Its machine's tools against their crib (Tool Library…): the changes
+    // shown, the design's tools updated when agreed.
+    menu.add(QStringLiteral("cnc-tool-library"), tr("Update Tools from Crib…"),
+             [this, id] { m_host.runCamAction(QStringLiteral("update_tools"), id); });
     menu.separator();
     const int index = camIndex(node);
     const int count = static_cast<int>(m_snapshot.camSetups.size());

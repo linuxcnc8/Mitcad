@@ -1050,7 +1050,8 @@ private:
   // The CAM rows' states as last logged ("Browser CAM: …", mitcad#1013).
   QString m_loggedCam;
   QString m_loggedCamProfiles; // "Browser CAM points profiles: …" (mitcad#2767)
-  QString m_loggedCamErrors;   // "Browser CAM error rows: …" (mitcad#2891)
+  QString m_loggedCamErrors;
+  QString m_loggedCamCrib;   // "Browser CAM error rows: …" (mitcad#2891)
   QSet<QString> m_shownSelection;  // what showSelection last selected (items and features)
   QSet<QString> m_foldedSelection; // the selection Collapse All left; showSelection does not reveal it again
   bool m_building = false;

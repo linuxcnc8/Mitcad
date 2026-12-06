@@ -4569,7 +4569,15 @@ private:
   void openCamMachineLibrary();
   // Tool Library… (CNC › Libraries, Tools › Libraries): standard tool
   // libraries, tool cribs and the design's copies (CamToolLibraryDialog).
-  void openCamToolLibrary();
+  // Tool Library…; on a design machine (`machine`), its Update from Crib…
+  // asked at once with `update` (a setup's Update Tools from Crib…).
+  void openCamToolLibrary(const QString& machine = QString(), bool update = false);
+  // The design's tools whose crib changed (DocumentSnapshot::camCribChanged),
+  // read again when the design's machines are not those last read
+  // (`force`: a library window closed).
+  void readCribChanges(bool force);
+  QHash<QString, QList<int>> m_cribChanged;
+  QByteArray m_cribChangedFor;
   struct CamLines {
     int setup = 0;
     int operation = 0;

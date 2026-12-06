@@ -12817,9 +12817,21 @@ every program starts with the same notice as comments.
   tool a tick, each field now and after, own values greyed "kept";
   `cam_crib_update` with the version read), **Back to Library Value**
   (a menu of its own values, `cam_crib_back_to_library`), Remove from
-  Crib (asks). This Design: Same as crib / Crib changed / Not in crib and
-  the operations; **Update from Crib…** (the same dialog with the
+  Crib (asks). This Design (the heading says these are the design's own
+  tools): Same as crib / Crib changed / Not in crib and the operations;
+  **Edit Tool…** or a double-click edits the design's own tool
+  (`cam_tool_put` on the design's machine, one undo step; its number is
+  changed in Machines and Tools…), the crib untouched; **Update from Crib…** (the same dialog with the
   operations that regenerate; `cam_design_tool_update`, one undo step).
+  In the Browser, a setup whose operations cut with a tool its machine's
+  crib now has other values for, and those operations, are in the
+  warning's color with the tools in their tooltips (read with
+  `cam_design_tool_changes` when the design's machines change or a library
+  window closes, not on every edit; logged `CAM crib changed: lathe-2 T1`
+  or none and `Browser CAM crib changed: Setup 1 (T1)` or none). The
+  setup's menu has **Update Tools from Crib…**: Tool Library… on its
+  machine with Update from Crib… asked (said so when nothing changed).
+  Toolpaths and programs change only once the update is accepted.
   **Build from Cribs…** (`camToolLibraryFromCribs`, `camFromCribsDialog`):
   your machines' tools not from a library (lathe tools left out), the same
   tool of the same name grouped (never two of one machine), shown with what

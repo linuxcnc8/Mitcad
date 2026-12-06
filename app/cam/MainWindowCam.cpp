@@ -4297,6 +4297,58 @@ void MainWindow::runCamAction(const QString& action, int setup) {
     simulateCam(setup);
   } else if (action == QStringLiteral("post")) {
     postProcessCam(setup);
+  } else if (action == QStringLiteral("update_tools")) {
+    // Tool Library… on the setup's machine, its Update from Crib… asked.
+    openCamToolLibrary(str(m_snapshot.camSetup(setup), "machine"), true);
+  }
+}
+
+void MainWindow::readCribChanges(bool force) {
+  // Only the machines that came from a library have a crib; the files are
+  // read when the design's machines or the project are not those read last.
+  const QByteArray key = QJsonDocument(m_snapshot.camMachines).toJson(QJsonDocument::Compact) +
+                         projectFolder().toUtf8();
+  if (force || key != m_cribChangedFor) {
+    m_cribChangedFor = key;
+    m_cribChanged.clear();
+    QStringList logged;
+    for (const QJsonValue& value : std::as_const(m_snapshot.camMachines)) {
+      const QString id = str(value.toObject(), "id");
+      QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_design_tool_changes")},
+                        {QStringLiteral("machine"), id}};
+      if (!projectFolder().isEmpty()) {
+        asked.insert(QStringLiteral("project"), projectFolder());
+      }
+      QJsonObject changes;
+      try {
+        changes = query(asked).toObject();
+      } catch (const std::exception& e) {
+        qDebug().noquote() << QStringLiteral("CAM crib changes of %1 not read: %2").arg(id, QString::fromUtf8(e.what()));
+        continue;
+      }
+      for (const QJsonValue& tool : changes.value(QStringLiteral("tools")).toArray()) {
+        if (str(tool.toObject(), "status") == QStringLiteral("crib_changed")) {
+          m_cribChanged[id] << tool.toObject().value(QStringLiteral("number")).toInt();
+        }
+      }
+      if (m_cribChanged.contains(id)) {
+        QStringList numbers;
+        for (int n : std::as_const(m_cribChanged[id])) {
+          numbers << QStringLiteral("T%1").arg(n);
+        }
+        logged << QStringLiteral("%1 %2").arg(id, numbers.join(QLatin1Char(' ')));
+      }
+    }
+    qInfo().noquote() << QStringLiteral("CAM crib changed: %1")
+                             .arg(logged.isEmpty() ? QStringLiteral("none") : logged.join(QStringLiteral(", ")));
+  }
+  m_snapshot.camCribChanged = m_cribChanged;
+  // The browser shows the marks again when they change.
+  for (auto it = m_cribChanged.cbegin(); it != m_cribChanged.cend(); ++it) {
+    m_snapshot.key += it.key().toUtf8();
+    for (int n : it.value()) {
+      m_snapshot.key += QByteArray::number(n);
+    }
   }
 }
 
@@ -5236,6 +5288,10 @@ void MainWindow::openCamMachines() {
   prepareModal(&dialog);
   execDialog(&dialog);
   qInfo().noquote() << QStringLiteral("CAM machines dialog closed");
+  if (designOpen()) {
+    readCribChanges(true);
+    refreshScene();
+  }
 }
 
 void MainWindow::openCamMachineLibrary() {
@@ -5268,9 +5324,13 @@ void MainWindow::openCamMachineLibrary() {
   prepareModal(&dialog);
   execDialog(&dialog);
   qInfo().noquote() << QStringLiteral("CAM machine library closed: user");
+  if (designOpen()) {
+    readCribChanges(true);
+    refreshScene();
+  }
 }
 
-void MainWindow::openCamToolLibrary() {
+void MainWindow::openCamToolLibrary(const QString& machine, bool update) {
   CamMachinesDialog::Host host;
   host.lengthText = [this](double millimetres) { return cmd::lengthText(millimetres, *this); };
   host.projectFolder = projectFolder();
@@ -5294,9 +5354,17 @@ void MainWindow::openCamToolLibrary() {
   CamToolLibraryDialog dialog(std::move(host), this);
   qInfo().noquote() << QStringLiteral("CAM tool library opened%1")
                            .arg(libraries ? QStringLiteral(": without a design") : QString());
+  if (!machine.isEmpty() && !libraries) {
+    dialog.showDesignMachine(machine, update);
+  }
   prepareModal(&dialog);
   execDialog(&dialog);
   qInfo().noquote() << QStringLiteral("CAM tool library closed");
+  // A crib or the design's tools may have changed.
+  if (designOpen()) {
+    readCribChanges(true);
+    refreshScene();
+  }
 }
 
 } // namespace mitcad

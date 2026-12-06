@@ -5788,6 +5788,7 @@ void MainWindow::recompute() {
 bool MainWindow::refreshSnapshot() {
   try {
     m_snapshot = DocumentSnapshot::read(*this);
+    readCribChanges(false);
     return true;
   } catch (const std::exception& e) {
     qWarning().noquote() << "Document structure not read:" << errorText(e);

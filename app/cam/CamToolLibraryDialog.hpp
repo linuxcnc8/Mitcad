@@ -102,6 +102,11 @@ private:
   // `cam_tool_library_from_cribs`), a file's tools into the library shown
   // (`cam_tools_read`).
   void buildFromCribs();
+public:
+  // Shows the design's machine `machine` (a setup's Update Tools from
+  // Crib…), its Update from Crib… asked at once with `update`.
+  void showDesignMachine(const QString& machine, bool update);
+private:
   void importTools();
   void newTool();
   void editTool();
@@ -114,6 +119,7 @@ private:
   void addToCrib(const QString& library, const QString& machine, const QList<int>& rows);
   // Tool cribs.
   void editCribTool();
+  void editDesignTool();
   void updateFromLibrary();
   void fillBackMenu();
   void backToLibrary(const QString& field);

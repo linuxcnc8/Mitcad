@@ -13,6 +13,8 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFont>
+#include <functional>
+#include <tuple>
 #include <QJsonArray>
 #include <QFormLayout>
 #include <QFileInfo>
@@ -31,6 +33,7 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QComboBox>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QtLogging>
@@ -333,6 +336,8 @@ CamToolLibraryDialog::CamToolLibraryDialog(CamMachinesDialog::Host host, QWidget
       editTool();
     } else if (m_shown.kind == QStringLiteral("crib")) {
       editCribTool();
+    } else if (m_shown.kind == QStringLiteral("design")) {
+      editDesignTool();
     }
   });
   connect(m_kindFilter, &QComboBox::currentIndexChanged, this, [this] { filterTools(); });
@@ -346,6 +351,8 @@ CamToolLibraryDialog::CamToolLibraryDialog(CamMachinesDialog::Host host, QWidget
   connect(m_editTool, &QPushButton::clicked, this, [this] {
     if (m_shown.kind == QStringLiteral("library")) {
       editTool();
+    } else if (m_shown.kind == QStringLiteral("design")) {
+      editDesignTool();
     } else {
       editCribTool();
     }
@@ -569,8 +576,11 @@ void CamToolLibraryDialog::showNode() {
     const QJsonObject crib = changes.value(QStringLiteral("crib")).toObject();
     const QString name = text(machine.value(QStringLiteral("machine")).toObject(), "name");
     m_heading->setText(crib.isEmpty()
-                           ? tr("%1: the design's copy; its library machine is not there to compare with").arg(name)
-                           : tr("%1: the design's copy, compared with the crib %2")
+                           ? tr("%1: this design's own tools (Edit Tool changes them here only); its library machine "
+                                "is not there to compare with")
+                                 .arg(name)
+                           : tr("%1: this design's own tools (Edit Tool changes them here only), compared with the "
+                                "crib %2")
                                  .arg(name, cribName(text(crib, "library"), text(crib, "id"))));
   } else {
     m_heading->setText(tr("Choose a standard library, a tool crib or a machine of the design."));
@@ -796,7 +806,7 @@ void CamToolLibraryDialog::updateButtons() {
   for (QPushButton* b : {m_newTool, m_duplicateTool, m_deleteTool, m_addToCrib}) {
     b->setVisible(library);
   }
-  m_editTool->setVisible(library || crib);
+  m_editTool->setVisible(library || crib || design);
   for (QPushButton* b : {m_update, m_back, m_remove}) {
     b->setVisible(crib);
   }
@@ -1194,6 +1204,60 @@ void CamToolLibraryDialog::addToCrib(const QString& library, const QString& mach
   }
 }
 
+// This Design's tool (its own copy, not the crib's): edited as Machines and
+// Tools… edits it, `cam_tool_put` on the design's machine, one undo step.
+void CamToolLibraryDialog::editDesignTool() {
+  const int index = currentRow();
+  if (index < 0 || m_shown.kind != QStringLiteral("design")) {
+    return;
+  }
+  QJsonObject machine;
+  for (const QJsonValue& value : m_designMachines) {
+    if (text(value.toObject(), "id") == m_shown.id) {
+      machine = value.toObject();
+    }
+  }
+  const int number =
+      m_rows.at(index).toObject().value(QStringLiteral("tool")).toObject().value(QStringLiteral("number")).toInt();
+  QJsonObject tool;
+  QList<int> taken;
+  for (const QJsonValue& value : toolsOf(machine)) {
+    const int other = value.toObject().value(QStringLiteral("number")).toInt();
+    if (other == number) {
+      tool = value.toObject();
+    } else {
+      taken << other;
+    }
+  }
+  if (tool.isEmpty()) {
+    return;
+  }
+  const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
+  CamToolEditorOptions options;
+  options.title = tr("Edit Tool (this design)");
+  options.numbered = true;
+  options.number = number;
+  options.taken = taken;
+  options.lathe = isLathe(body);
+  options.mills = latheMills(body);
+  options.query = m_host.query;
+  const std::optional<QJsonObject> changed = editCamTool(this, tool, options);
+  if (!changed) {
+    return;
+  }
+  if (changed->value(QStringLiteral("number")).toInt() != number) {
+    tell(tr("A tool's number is changed in Machines and Tools…, where the operations follow it."));
+    return;
+  }
+  QJsonObject result;
+  if (run({{QStringLiteral("cmd"), QStringLiteral("cam_tool_put")}, {QStringLiteral("machine"), m_shown.id},
+           {QStringLiteral("tool"), *changed}},
+          tr("Could not change the tool"), &result)) {
+    refresh();
+    tell(tr("Changed T%1 in this design only; the crib is as it was.").arg(number));
+  }
+}
+
 void CamToolLibraryDialog::editCribTool() {
   const int index = currentRow();
   if (index < 0 || m_shown.kind != QStringLiteral("crib")) {
@@ -1523,6 +1587,56 @@ QList<int> CamToolLibraryDialog::askUpdate(const QString& title, const QString& 
       const QJsonObject change = value.toObject();
       const QString field = text(change, "field");
       const bool own = change.value(QStringLiteral("own")).toBool();
+      // Other Values: a row per value that differs ("insert approach
+      // angle: 60 -> 95"), not the two objects whole.
+      if (field == QStringLiteral("other")) {
+        QList<std::tuple<QString, QJsonValue, QJsonValue>> leaves;
+        std::function<void(const QString&, const QJsonValue&, const QJsonValue&)> walk =
+            [&](const QString& path, const QJsonValue& now, const QJsonValue& then) {
+              if (now == then) {
+                return;
+              }
+              if (now.isObject() && then.isObject()) {
+                QStringList keys = now.toObject().keys() + then.toObject().keys();
+                keys.removeDuplicates();
+                keys.sort();
+                for (const QString& key : keys) {
+                  walk(path.isEmpty() ? key : path + QLatin1Char(' ') + key, now.toObject().value(key),
+                       then.toObject().value(key));
+                }
+                return;
+              }
+              leaves.append({path, now, then});
+            };
+        walk(QString(), change.value(QStringLiteral("now")), change.value(QStringLiteral("then")));
+        const auto shown = [](const QJsonValue& v) {
+          if (v.isUndefined() || v.isNull()) {
+            return tr("none");
+          }
+          if (v.isDouble()) {
+            return QString::number(v.toDouble(), 'g', 10);
+          }
+          if (v.isBool()) {
+            return v.toBool() ? tr("yes") : tr("no");
+          }
+          if (v.isString()) {
+            return v.toString();
+          }
+          return QString::fromUtf8(QJsonDocument::fromVariant(v.toVariant()).toJson(QJsonDocument::Compact));
+        };
+        for (const auto& [path, now, then] : leaves) {
+          QString label = path;
+          label.replace(QLatin1Char('_'), QLatin1Char(' '));
+          if (!label.isEmpty()) {
+            label[0] = label.at(0).toUpper();
+          }
+          auto* leaf = new QTreeWidgetItem(top, {label, shown(now), shown(then)});
+          for (int column = 0; column < 3; ++column) {
+            leaf->setToolTip(column, leaf->text(column));
+          }
+        }
+        continue;
+      }
       auto* row = new QTreeWidgetItem(
           top, {fieldLabel(field), valueText(field, change.value(QStringLiteral("now"))),
                 own ? tr("kept: its own value (the library has %1)").arg(valueText(field, change.value(QStringLiteral("then"))))
@@ -1820,6 +1934,20 @@ void CamToolLibraryDialog::importTools() {
   refresh();
   tell(tr("Imported %n tool(s) from %1 into %2.", nullptr, static_cast<int>(ids.size()))
            .arg(QFileInfo(path).fileName(), text(entry, "name")));
+}
+
+void CamToolLibraryDialog::showDesignMachine(const QString& machine, bool update) {
+  m_shown = {QStringLiteral("design"), QString(), machine};
+  refresh();
+  if (update) {
+    QTimer::singleShot(0, this, [this] {
+      if (m_updateDesign->isEnabled()) {
+        updateDesign();
+      } else {
+        tell(tr("The design's tools are as the crib has them."));
+      }
+    });
+  }
 }
 
 } // namespace mitcad

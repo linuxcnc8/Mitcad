@@ -391,6 +391,11 @@ struct DocumentSnapshot {
   // operation's setup).
   QJsonArray camSetups;
   QJsonArray camMachines;
+  // The design's tools whose machine's crib has other values (Tool
+  // Library…'s "crib changed"), by machine id: set by the window, which
+  // reads the crib files only when the design's machines change or a
+  // library window closes, not on every edit.
+  QHash<QString, QList<int>> camCribChanged;
   QJsonObject camSetup(int id) const;
   QJsonObject camOperation(int id, QJsonObject* setup = nullptr) const;
   // Saved in the document (P9): the root's Origin folder shown, and what

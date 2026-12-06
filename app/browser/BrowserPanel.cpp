@@ -5670,6 +5670,9 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
     // UI tests (mitcad#2891): "Browser CAM error rows: Root/CAM/B2/P1
     // (P1: Generate could not compute it: …)", or none.
     QStringList errorRows;
+    // The setups marked for a changed crib, for the UI tests: "Browser CAM
+    // crib changed: Setup 1 (T3)", or none.
+    QStringList cribLogged;
     const auto logError = [&](QTreeWidgetItem* item) {
       errorRows << QStringLiteral("%1 (%2)").arg(m_nodes.value(item).path, item->toolTip(kName));
     };
@@ -5690,13 +5693,34 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
       const QString error = mitcad::modelMessage(
           setupError.isString() ? setupError.toString()
                                 : setup.value(QStringLiteral("work")).toObject().value(QStringLiteral("error")).toString());
-      const QString tooltip = !error.isEmpty()
-                                  ? QStringLiteral("%1: %2").arg(row.name, error)
-                                  : tr("%1: %n operation(s)", nullptr, static_cast<int>(operations.size())).arg(row.name);
+      // Tools its operations cut with whose machine's crib now has other
+      // values (Tool Library…, "crib changed"): the setup and those
+      // operations in the warning's color until Update Tools from Crib….
+      const QList<int> cribChanged =
+          snapshot.camCribChanged.value(setup.value(QStringLiteral("machine")).toString());
+      QStringList changedUsed;
+      for (const QJsonValue& op : operations) {
+        const int tool = op.toObject().value(QStringLiteral("tool")).toInt();
+        const QString word = QStringLiteral("T%1").arg(tool);
+        if (cribChanged.contains(tool) && !changedUsed.contains(word)) {
+          changedUsed << word;
+        }
+      }
+      QString tooltip = !error.isEmpty()
+                            ? QStringLiteral("%1: %2").arg(row.name, error)
+                            : tr("%1: %n operation(s)", nullptr, static_cast<int>(operations.size())).arg(row.name);
+      if (!changedUsed.isEmpty()) {
+        tooltip += QStringLiteral("\n") + tr("The machine's crib has other values for %1: Update Tools from Crib… "
+                                             "in its menu shows them; the toolpaths change only then.")
+                                              .arg(changedUsed.join(QStringLiteral(", ")));
+        cribLogged << QStringLiteral("%1 (%2)").arg(row.name, changedUsed.join(QLatin1Char(' ')));
+      }
       QTreeWidgetItem* setupItem = addRow(cam, row, QStringLiteral("cnc-setup"), tooltip);
       if (!error.isEmpty()) {
         setNameRole(setupItem, ColorRole::ErrorText);
         logError(setupItem);
+      } else if (!changedUsed.isEmpty()) {
+        setNameRole(setupItem, ColorRole::WarningText);
       } else if (!row.visible) {
         setNameRole(setupItem, ColorRole::TextHidden);
       }
@@ -5757,13 +5781,22 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
         // main spindle after the sub-spindle's): red, the problem in words
         // in its tooltip.
         const QString problem = mitcad::modelMessage(operation.value(QStringLiteral("problem")).toString());
-        QTreeWidgetItem* opItem = addRow(setupItem, op, icon,
-                                         QStringLiteral("%1: %2").arg(op.name, problem.isEmpty() ? words : problem));
+        const int opTool = operation.value(QStringLiteral("tool")).toInt();
+        const bool toolChanged = cribChanged.contains(opTool);
+        QString opTip = QStringLiteral("%1: %2").arg(op.name, problem.isEmpty() ? words : problem);
+        if (toolChanged) {
+          opTip += QStringLiteral("\n") + tr("Its tool T%1 has other values in the machine's crib: Update Tools "
+                                             "from Crib… on its setup.")
+                                              .arg(opTool);
+        }
+        QTreeWidgetItem* opItem = addRow(setupItem, op, icon, opTip);
         if (suppressed) {
           setNameRole(opItem, ColorRole::TextHidden);
         } else if (!problem.isEmpty() || failed) {
           setNameRole(opItem, ColorRole::ErrorText);
           logError(opItem);
+        } else if (toolChanged) {
+          setNameRole(opItem, ColorRole::WarningText);
         }
         const QString reason = !problem.isEmpty() ? operation.value(QStringLiteral("problem")).toString()
                                                   : operation.value(QStringLiteral("error")).toString();
@@ -5819,6 +5852,12 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
     if (errorsLine != m_loggedCamErrors) {
       m_loggedCamErrors = errorsLine;
       qDebug().noquote() << errorsLine;
+    }
+    const QString cribLine = QStringLiteral("Browser CAM crib changed: %1")
+                                 .arg(cribLogged.isEmpty() ? QStringLiteral("none") : cribLogged.join(QStringLiteral(", ")));
+    if (cribLine != m_loggedCamCrib) {
+      m_loggedCamCrib = cribLine;
+      qDebug().noquote() << cribLine;
     }
   }
 
