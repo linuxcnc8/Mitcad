@@ -81,10 +81,49 @@ pub struct Adaptive {
     /// 0 (the default, left out of the file) stays at the floor.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub lift_height: f64,
+    /// Direction "Both Ways": a front that runs from wall to wall
+    /// may be cut back the other way (conventional where the rest climbs)
+    /// when that saves the way back across the cleared ground, if it keeps
+    /// within the maximum engagement. Closed rings and the wall loops keep
+    /// the operation's direction. Off by default (left out of the file).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub both_ways: bool,
+    /// The smallest diameter of the helix down into a closed area
+    /// (Minimum Ramp Diameter, mm): where the helix, made smaller
+    /// to fit the area, would come out smaller than this, generating is
+    /// refused with the area named, in place of plunging there. Left out
+    /// (the default) the helix shrinks as far as it must and, where even
+    /// that does not fit, the tool plunges, as older designs cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_ramp_diameter: Option<f64>,
+    /// The most the helix goes down in one turn (Maximum Ramp
+    /// Stepdown, mm): a wide helix at the ramping angle would drop more,
+    /// so it turns at a shallower angle. Left out, the angle alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_ramp_stepdown: Option<f64>,
+    /// How far above each level's top the helix or the zig-zag ramp
+    /// starts (Ramp Clearance Height, mm), at most the retract
+    /// height; above the top it feeds down through the air at the ramp.
+    /// 0 (the default, left out of the file) starts at the top.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ramp_clearance: f64,
+}
+
+/// The angle of a helix of `radius` that goes down at most `max_step` a
+/// turn (Maximum Ramp Stepdown) and is no steeper than `angle`.
+fn helix_angle(angle: f64, radius: f64, max_step: Option<f64>) -> f64 {
+    match max_step {
+        Some(step) if radius > 0.0 => angle.min((step / (TAU * radius)).atan().to_degrees()),
+        _ => angle,
+    }
 }
 
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// Transition Type, as far as adaptive clearing has it.
@@ -118,6 +157,10 @@ impl Default for Adaptive {
             min_cutting_radius: 0.0,
             no_engagement_feed: None,
             lift_height: 0.0,
+            both_ways: false,
+            min_ramp_diameter: None,
+            max_ramp_stepdown: None,
+            ramp_clearance: 0.0,
         }
     }
 }
@@ -146,6 +189,27 @@ impl Adaptive {
         if !(self.min_cutting_radius.is_finite() && self.min_cutting_radius >= 0.0) {
             return Err(CamError::new(
                 "The minimum cutting radius must be 0 or more.",
+            ));
+        }
+        if self
+            .min_ramp_diameter
+            .is_some_and(|d| !(d.is_finite() && d > 0.0))
+        {
+            return Err(CamError::new(
+                "The minimum ramp diameter must be more than 0.",
+            ));
+        }
+        if self
+            .max_ramp_stepdown
+            .is_some_and(|d| !(d.is_finite() && d > 0.0))
+        {
+            return Err(CamError::new(
+                "The maximum ramp stepdown must be more than zero.",
+            ));
+        }
+        if !(self.ramp_clearance.is_finite() && self.ramp_clearance >= 0.0) {
+            return Err(CamError::new(
+                "The ramp clearance height must be 0 or more.",
             ));
         }
         Ok(())
@@ -461,6 +525,8 @@ struct Cuts<'a> {
     cutting: Cutting,
     entry: Entry,
     space: &'a EntrySpace<'a>,
+    /// How far above a level's top its helix or ramp starts.
+    ramp_clearance: f64,
 }
 
 /// The runs at every level.
@@ -510,16 +576,19 @@ fn emit_run(
     } else {
         c.heights.clearance
     };
+    // Ramp Clearance Height: the helix or the ramp starts this
+    // far above the top, no higher than the retract height.
+    let ramp_top = (top + c.ramp_clearance).min(c.heights.retract).max(top);
     match run.link {
         Link::Helix(h) => {
             b.retract_to(s, hop);
             b.rapid([s[0], s[1], c.heights.retract]);
-            h.cut(b, s, top, z, plunge);
+            h.cut(b, s, ramp_top, z, plunge);
         }
         Link::Enter => {
             b.retract_to(s, hop);
             b.rapid([s[0], s[1], c.heights.retract]);
-            enter(b, &c.entry, &run.path, top, z, plunge, c.space);
+            enter(b, &c.entry, &run.path, ramp_top, z, plunge, c.space);
         }
         Link::Feed if lift > 0.0 => {
             // Up off the floor, over, and down onto the next cut's start.
@@ -1304,6 +1373,8 @@ struct Sides<'a> {
     smooth: Option<f64>,
     /// With a Minimum Cutting Radius, the rounded area to keep in.
     round: Option<&'a Rounded>,
+    /// Both Ways: an open front may be cut from its end back.
+    both_ways: bool,
 }
 
 /// Orders a part's fronts (planned ring by ring) so that each side of the
@@ -1379,17 +1450,58 @@ fn schedule(
     let mut out = Vec::with_capacity(n);
     let mut entered = entered;
     let mut taken = vec![false; n];
+    // Both Ways: a front that does not close on itself (and is not a
+    // part's first, which enters) may also be cut from its end back.
+    let flips = |q: usize| {
+        let f = &fronts[q];
+        sides.both_ways
+            && f.link != Link::Enter
+            && f.path.end().is_some_and(|e| dist2(e, f.start) > 1e-9)
+    };
+    // Front `q` the way it is cut: from its start, or `back` from its end.
+    let oriented = |q: usize, back: bool| -> Run {
+        let f = &fronts[q];
+        if back && let Some(e) = f.path.end() {
+            Run {
+                start: e,
+                path: f.path.reversed(),
+                ..f.clone()
+            }
+        } else {
+            f.clone()
+        }
+    };
     while !ready.is_empty() {
         let cur = pos.map(|p| [p[0], p[1]]);
         // A part's first front enters by itself.
         let first = ready.iter().position(|&q| fronts[q].link == Link::Enter);
-        let mut by_distance = ready.clone();
+        // The ways the fronts that may come next can be cut, the nearest
+        // start first. A front is offered back only where its end is
+        // nearer the tool than its start by more than `near` (a diameter):
+        // a short front's ends are close together, and turning back on it
+        // saves nothing and turns the tool round against the wall.
+        let saves = |q: usize| {
+            cur.zip(fronts[q].path.end())
+                .is_some_and(|(c, e)| dist2(e, c) + sides.near < dist2(fronts[q].start, c))
+        };
+        let mut by_distance: Vec<(usize, bool)> = ready
+            .iter()
+            .flat_map(|&q| {
+                std::iter::once((q, false)).chain((flips(q) && saves(q)).then_some((q, true)))
+            })
+            .collect();
+        let start_of = |&(q, back): &(usize, bool)| {
+            if back {
+                fronts[q].path.end().unwrap_or(fronts[q].start)
+            } else {
+                fronts[q].start
+            }
+        };
         if let Some(c) = cur {
-            by_distance
-                .sort_by(|&a, &b| dist2(fronts[a].start, c).total_cmp(&dist2(fronts[b].start, c)));
+            by_distance.sort_by(|a, b| dist2(start_of(a), c).total_cmp(&dist2(start_of(b), c)));
         }
-        let try_link = |q: usize, link: Link, via: Path, sim: &mut Sim| {
-            let mut run = fronts[q].clone();
+        let try_link = |(q, back): (usize, bool), link: Link, via: Path, sim: &mut Sim| {
+            let mut run = oriented(q, back);
             run.link = link;
             run.via = via;
             let mark = sim.checkpoint();
@@ -1403,7 +1515,7 @@ fn schedule(
         };
         let mut chosen = None;
         if let Some(i) = first {
-            chosen = try_link(ready[i], Link::Enter, Path::default(), sim);
+            chosen = try_link((ready[i], false), Link::Enter, Path::default(), sim);
         }
         if chosen.is_none()
             && let Some(c) = cur
@@ -1416,21 +1528,23 @@ fn schedule(
                     !l.path.is_empty() && l.path.end().is_some_and(|e| dist2(e, c) < 1e-9)
                 })
                 .map(|l: &Run| (l.path.reversed(), l.start));
-            for &q in by_distance.iter().take(8) {
+            for &cand in by_distance.iter().take(8) {
+                let q = cand.0;
                 if fronts[q].link == Link::Enter {
                     continue;
                 }
-                let target = fronts[q].start;
+                let target = start_of(&cand);
+                let next = oriented(q, cand.1);
                 // Smooth: tangent arcs off the last cut and into this one,
                 // the largest radius that keeps clear of the walls and
                 // within the limit.
                 if let (Some(radius), Some(last)) = (sides.smooth, out.last())
                     && !last.path.is_empty()
-                    && !fronts[q].path.is_empty()
+                    && !next.path.is_empty()
                     && last.path.end().is_some_and(|e| dist2(e, c) < 1e-9)
                 {
                     let leave = last.path.tangent_at(last.path.length());
-                    let enter = fronts[q].path.tangent_at(0.0);
+                    let enter = next.path.tangent_at(0.0);
                     // Down to a sixteenth of the largest where a cut ends
                     // close to a wall: still tangent, where a corner
                     // would make the machine stop or round it itself.
@@ -1440,7 +1554,7 @@ fn schedule(
                             continue;
                         };
                         if path_clear(sides.region, sides.wall, sides.round, &way, sides.step) {
-                            chosen = try_link(q, Link::Feed, way, sim);
+                            chosen = try_link(cand, Link::Feed, way, sim);
                             if chosen.is_some() {
                                 break;
                             }
@@ -1450,7 +1564,7 @@ fn schedule(
                 if chosen.is_none()
                     && way_clear(sides.region, sides.wall, sides.round, c, target, sides.step)
                 {
-                    chosen = try_link(q, Link::Feed, Path::default(), sim);
+                    chosen = try_link(cand, Link::Feed, Path::default(), sim);
                 }
                 if chosen.is_none()
                     && let Some((via, from)) = &back
@@ -1463,7 +1577,7 @@ fn schedule(
                         sides.step,
                     )
                 {
-                    chosen = try_link(q, Link::Feed, via.clone(), sim);
+                    chosen = try_link(cand, Link::Feed, via.clone(), sim);
                 }
                 if chosen.is_some() {
                     break;
@@ -1471,13 +1585,16 @@ fn schedule(
             }
         }
         if chosen.is_none() {
-            for &q in &by_distance {
-                let link = if fronts[q].link == Link::Enter {
+            // A front is cut back only where the tool stays down: lifted
+            // it saves nothing, and the measure starts afresh after a lift
+            // (it would hide the turn back at the end of the last cut).
+            for &cand in by_distance.iter().filter(|c| !c.1) {
+                let link = if fronts[cand.0].link == Link::Enter {
                     Link::Enter
                 } else {
                     Link::Lift
                 };
-                chosen = try_link(q, link, Path::default(), sim);
+                chosen = try_link(cand, link, Path::default(), sim);
                 if chosen.is_some() {
                     break;
                 }
@@ -1616,6 +1733,20 @@ fn plan_pocket(
                 Entry::Helix { radius, angle } => (radius.min(spare * 0.9), angle),
                 _ => (0.0, 0.0),
             };
+            // Minimum Ramp Diameter: a helix made smaller than it
+            // to fit (or none at all, a plunge) is refused, the area named.
+            if let (Entry::Helix { .. }, Some(min)) =
+                (op.entry, op.adaptive.and_then(|a| a.min_ramp_diameter))
+                && !open
+                && (2.0 * radius < min - 1e-9 || radius < 0.05 * r)
+            {
+                return Err(CamError::new(format!(
+                    "The helix does not fit the Minimum Ramp Diameter of {min:.3} mm in the area round X{:.3} Y{:.3}: at most {:.3} mm fits there.",
+                    m[0],
+                    m[1],
+                    2.0 * radius,
+                )));
+            }
             let radius = if radius >= 0.05 * r && !open {
                 radius
             } else {
@@ -1661,7 +1792,11 @@ fn plan_pocket(
                     link: Link::Helix(Helix {
                         center: m,
                         radius,
-                        angle,
+                        angle: helix_angle(
+                            angle,
+                            radius,
+                            op.adaptive.and_then(|a| a.max_ramp_stepdown),
+                        ),
                         ccw: climb,
                     }),
                     via: Path::default(),
@@ -1847,6 +1982,7 @@ fn plan_pocket(
                     near: 2.0 * r,
                     smooth,
                     round,
+                    both_ways: op.adaptive.is_some_and(|a| a.both_ways),
                 };
                 let entered = !runs.is_empty();
                 runs.extend(schedule(fronts, sm, &mut pos, entered, &sides, floor));
@@ -2118,8 +2254,15 @@ fn adaptive_in(
     let cuts = Cuts {
         heights: op.heights,
         cutting: op.cutting,
-        entry: op.entry,
+        entry: match op.entry {
+            Entry::Helix { radius, angle } => Entry::Helix {
+                radius,
+                angle: helix_angle(angle, radius, a.max_ramp_stepdown),
+            },
+            entry => entry,
+        },
         space: &space,
+        ramp_clearance: a.ramp_clearance,
     };
     let floor = Floor {
         cuts: &cuts,
@@ -2361,6 +2504,109 @@ mod tests {
                 assert_no_gouge(&region, 3.0, &p, 0.0);
             }
         }
+    }
+
+    /// Minimum Ramp Diameter: where the helix has to shrink
+    /// below it to fit, generating is refused with the area named; where
+    /// it fits, or left out, the toolpath is what it was.
+    #[test]
+    fn a_helix_smaller_than_the_minimum_ramp_diameter_is_refused() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let with = |region: &Region, min: Option<f64>| {
+            let mut o = pocket_op(region.clone(), 45.0);
+            o.adaptive.as_mut().unwrap().min_ramp_diameter = min;
+            adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap())
+        };
+        // 25 mm wide: the 4 mm helix fits as it is.
+        let wide = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![]);
+        let plain = with(&wide, None).unwrap();
+        assert_eq!(with(&wide, Some(4.0)).unwrap().moves, plain.moves);
+        // 8 mm wide: the helix shrinks to fit the 1 mm or less to spare.
+        let slot = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 8.0]), vec![]);
+        let shrunk = with(&slot, None).unwrap();
+        assert_eq!(with(&slot, Some(1.5)).unwrap().moves, shrunk.moves);
+        let refused = with(&slot, Some(3.0)).unwrap_err().message;
+        assert!(refused.contains("Minimum Ramp Diameter"), "{refused}");
+        assert!(refused.contains(" Y4.0"), "{refused}");
+        assert!(refused.ends_with("mm fits there."), "{refused}");
+        // Entered by a plunge, there is no helix to refuse.
+        let mut o = pocket_op(slot.clone(), 45.0);
+        o.entry = Entry::Plunge;
+        o.adaptive.as_mut().unwrap().min_ramp_diameter = Some(3.0);
+        assert!(adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).is_ok());
+        let bad = Adaptive {
+            min_ramp_diameter: Some(0.0),
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+        let json = |a: Adaptive| serde_json::to_value(a).unwrap();
+        let set = Adaptive {
+            min_ramp_diameter: Some(3.0),
+            ..Default::default()
+        };
+        assert_eq!(json(set)["min_ramp_diameter"], 3.0);
+        assert!(json(Adaptive::default()).get("min_ramp_diameter").is_none());
+    }
+
+    /// Maximum Ramp Stepdown: no turn of the helix goes down
+    /// more than it. Ramp Clearance Height: the helix starts that
+    /// far above the top. Left out, the toolpath is what it was.
+    #[test]
+    fn the_helix_keeps_to_the_maximum_ramp_stepdown_and_starts_at_the_ramp_clearance() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![]);
+        let with = |step: Option<f64>, clearance: f64| {
+            let mut o = pocket_op(region.clone(), 45.0);
+            let a = o.adaptive.as_mut().unwrap();
+            a.max_ramp_stepdown = step;
+            a.ramp_clearance = clearance;
+            adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).unwrap()
+        };
+        // The helix's turns (arcs going down), from where each starts.
+        let turns = |p: &Toolpath| {
+            let mut out = Vec::new();
+            for w in p.moves.windows(2) {
+                if let Move::Arc { to, .. } = w[1]
+                    && to[2] < w[0].to()[2] - 1e-9
+                {
+                    out.push((w[0].to()[2], to[2]));
+                }
+            }
+            out
+        };
+        let plain = with(None, 0.0);
+        // 2 mm radius at 3 degrees: at most 0.659 mm a turn, 4 mm in 7.
+        let wide = turns(&plain);
+        assert!(wide.iter().all(|(a, b)| a - b > 0.5), "{wide:?}");
+        assert_eq!(wide[0].0, 0.0, "starts at the top");
+        let fine = with(Some(0.25), 0.0);
+        let t = turns(&fine);
+        assert!(t.len() > wide.len());
+        assert!(t.iter().all(|(a, b)| a - b <= 0.25 + 1e-9), "{t:?}");
+        assert_eq!(t.last().unwrap().1, -4.0);
+        // A turn steeper than 0.659 mm changes nothing.
+        assert_eq!(with(Some(1.0), 0.0).moves, plain.moves);
+        let high = with(None, 1.0);
+        let t = turns(&high);
+        assert_eq!(t[0].0, 1.0, "starts 1 mm above the top");
+        assert_eq!(t.last().unwrap().1, -4.0);
+        assert!(engagement(&high, &region, 3.0, -4.0).unwrap() <= 45.0);
+        // Never above the retract height (2 mm).
+        assert_eq!(turns(&with(None, 5.0))[0].0, 2.0);
+        for bad in [
+            Adaptive {
+                max_ramp_stepdown: Some(0.0),
+                ..Default::default()
+            },
+            Adaptive {
+                ramp_clearance: -1.0,
+                ..Default::default()
+            },
+        ] {
+            assert!(bad.validate().is_err());
+        }
+        let json = serde_json::to_value(Adaptive::default()).unwrap();
+        assert!(json.get("max_ramp_stepdown").is_none() && json.get("ramp_clearance").is_none());
     }
 
     #[test]
@@ -2658,6 +2904,7 @@ mod tests {
             cutting: op.cutting,
             entry: op.entry,
             space: &space,
+            ramp_clearance: 0.0,
         };
         let levels = op.depths.levels().unwrap();
         let floor = Floor {
@@ -3080,6 +3327,54 @@ mod tests {
     /// the same; with or without the No-Engagement Feedrate (without it
     /// the lifted ways go at the cutting feed); left out it is not
     /// written; less than 0 is refused.
+    #[test]
+    fn both_ways_cuts_fronts_back_instead_of_going_back_over_cleared_ground() {
+        let tool = Tool::flat_end_mill(1, 6.0);
+        let r = tool.radius();
+        let region = Region::new(Contour::rectangle([0.0, 0.0], [60.0, 30.0]), vec![]);
+        // The length the tool goes at the floor cutting nothing.
+        let idle = |p: &Toolpath| {
+            let mut sim = Sim::new(&region, r, -4.0, false).unwrap();
+            let mut at: Option<[f64; 3]> = None;
+            let mut len = 0.0;
+            for m in &p.moves {
+                if let Some(from) = at {
+                    let before = sim.removed;
+                    sim.feed(from, m);
+                    let to = m.to();
+                    if (from[2] + 4.0).abs() < 1e-9
+                        && (to[2] + 4.0).abs() < 1e-9
+                        && sim.removed == before
+                    {
+                        len += ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
+                    }
+                }
+                at = Some(m.to());
+            }
+            len
+        };
+        let mut o = pocket_op(region.clone(), 30.0);
+        let one_way = adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).unwrap();
+        o.adaptive.as_mut().unwrap().both_ways = true;
+        let both = adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).unwrap();
+        let (a, b) = (idle(&one_way), idle(&both));
+        assert!(
+            b < 0.7 * a,
+            "idle at the floor: one way {a:.0} mm, both ways {b:.0} mm"
+        );
+        assert!(engagement(&both, &region, r, -4.0).unwrap() <= 30.0);
+        assert_cleared(&region, &tool, &both, -4.0);
+        assert_no_gouge(&region, r, &both, 0.0);
+        // Off, it is left out of the file; on, it is kept.
+        let json = |a: Adaptive| serde_json::to_value(a).unwrap();
+        assert!(json(Adaptive::default()).get("both_ways").is_none());
+        let on = Adaptive {
+            both_ways: true,
+            ..Default::default()
+        };
+        assert_eq!(json(on)["both_ways"], true);
+    }
+
     #[test]
     fn a_lift_height_lifts_the_ways_that_cut_nothing() {
         let tool = Tool::flat_end_mill(1, 6.0);

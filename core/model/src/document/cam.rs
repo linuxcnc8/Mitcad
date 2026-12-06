@@ -1145,12 +1145,17 @@ impl<K: Kernel> Document<K> {
                     json!({"kind": "ramp", "angle": angle(a)?}),
                 );
             }
-            Some(Entry::Helix { radius, angle: a }) => {
-                let radius = radius
-                    .as_ref()
-                    .map(length)
-                    .transpose()?
-                    .unwrap_or_else(|| default_helix_radius(diameter).value);
+            Some(Entry::Helix {
+                radius,
+                angle: a,
+                diameter: helix_diameter,
+            }) => {
+                // Helical Ramp Diameter, else the radius.
+                let radius = match helix_diameter {
+                    Some(d) => Some(length(d)? / 2.0),
+                    None => radius.as_ref().map(length).transpose()?,
+                }
+                .unwrap_or_else(|| default_helix_radius(diameter).value);
                 out.insert(
                     "entry".to_owned(),
                     json!({"kind": "helix", "angle": angle(a)?, "radius": radius}),
@@ -1713,6 +1718,10 @@ impl<K: Kernel> Document<K> {
                             min_cutting_radius,
                             no_engagement_feed,
                             lift_height,
+                            both_ways,
+                            min_ramp_diameter,
+                            max_ramp_stepdown,
+                            ramp_clearance,
                         } => {
                             let mut value = value;
                             let mut adaptive = json!({});
@@ -1748,6 +1757,26 @@ impl<K: Kernel> Document<K> {
                             // Lift Height.
                             if let Some(mm) = self.cam_value(lift_height, ValueKind::Length)? {
                                 adaptive["lift_height"] = json!(mm);
+                            }
+                            // Direction "Both Ways".
+                            if *both_ways {
+                                adaptive["both_ways"] = json!(true);
+                            }
+                            // Minimum Ramp Diameter.
+                            if let Some(mm) =
+                                self.cam_value(min_ramp_diameter, ValueKind::Length)?
+                            {
+                                adaptive["min_ramp_diameter"] = json!(mm);
+                            }
+                            // Maximum Ramp Stepdown and Ramp
+                            // Clearance Height.
+                            if let Some(mm) =
+                                self.cam_value(max_ramp_stepdown, ValueKind::Length)?
+                            {
+                                adaptive["max_ramp_stepdown"] = json!(mm);
+                            }
+                            if let Some(mm) = self.cam_value(ramp_clearance, ValueKind::Length)? {
+                                adaptive["ramp_clearance"] = json!(mm);
                             }
                             value["adaptive"] = adaptive;
                             // A refusal about a place (Stock Contours
@@ -2484,9 +2513,36 @@ impl<K: Kernel> Document<K> {
             min_cutting_radius,
             no_engagement_feed,
             lift_height,
+            min_ramp_diameter,
+            max_ramp_stepdown,
+            ramp_clearance,
             ..
         } = &op.kind
         {
+            if let Some(step) = max_ramp_stepdown {
+                let mm = step
+                    .evaluate(self.parameters(), ValueKind::Length)
+                    .map_err(invalid)?;
+                if !(mm.is_finite() && mm > 0.0) {
+                    return Err(invalid("The Maximum Ramp Stepdown must be more than 0."));
+                }
+            }
+            if let Some(height) = ramp_clearance {
+                let mm = height
+                    .evaluate(self.parameters(), ValueKind::Length)
+                    .map_err(invalid)?;
+                if !(mm.is_finite() && mm >= 0.0) {
+                    return Err(invalid("The Ramp Clearance Height must be zero or more."));
+                }
+            }
+            if let Some(min) = min_ramp_diameter {
+                let mm = min
+                    .evaluate(self.parameters(), ValueKind::Length)
+                    .map_err(invalid)?;
+                if !(mm.is_finite() && mm > 0.0) {
+                    return Err(invalid("The Minimum Ramp Diameter must be more than 0."));
+                }
+            }
             if let Some(lift) = lift_height {
                 let mm = lift
                     .evaluate(self.parameters(), ValueKind::Length)
@@ -2537,6 +2593,17 @@ impl<K: Kernel> Document<K> {
                 if !(mm.is_finite() && mm > 0.0 && diameter.is_none_or(|d| mm < d)) {
                     return Err(invalid(OPTIMAL_LOAD));
                 }
+            }
+        }
+        if let Some(Entry::Helix {
+            diameter: Some(d), ..
+        }) = &op.entry
+        {
+            let mm = d
+                .evaluate(self.parameters(), ValueKind::Length)
+                .map_err(invalid)?;
+            if !(mm.is_finite() && mm > 0.0) {
+                return Err(invalid("The Helical Ramp Diameter must be more than 0."));
             }
         }
         if let Some(Entry::Helix { .. } | Entry::Ramp { .. }) = &op.entry

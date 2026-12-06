@@ -1524,6 +1524,11 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         radius: Option<CamValue>,
         angle: CamValue,
+        /// Helical Ramp Diameter (the tool centre's circle),
+        /// taken in place of `radius` when given; the panel of the
+        /// clearing operations writes this.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diameter: Option<CamValue>,
     },
 }
 
@@ -1633,6 +1638,29 @@ pub enum OperationKind {
         /// nothing; left out, it stays at the floor.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lift_height: Option<CamValue>,
+        /// Direction "Both Ways": a front from wall to wall may be
+        /// cut back the other way (conventional) where that saves the way
+        /// back across cleared ground; left out, every front runs in the
+        /// operation's direction as older designs cut.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        both_ways: bool,
+        /// Minimum Ramp Diameter (a length, more than 0): where
+        /// the helix down into a closed area would have to be made smaller
+        /// than this to fit, generating is refused with the area named;
+        /// left out, the helix shrinks (or the tool plunges) as older
+        /// designs cut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_ramp_diameter: Option<CamValue>,
+        /// Maximum Ramp Stepdown (a length, more than 0): the
+        /// most the helix goes down in one turn; left out, the ramping
+        /// angle alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_ramp_stepdown: Option<CamValue>,
+        /// Ramp Clearance Height (a length, 0 or more): how far
+        /// above each level's top the helix or ramp starts; left out, at
+        /// the top.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ramp_clearance: Option<CamValue>,
     },
     /// What earlier cutting left in a region: by `source`, what the bigger
     /// tool `from_tool` (its number) could not reach (the default, what
@@ -2181,9 +2209,16 @@ impl CamOperation {
         }
         match &self.entry {
             Some(Entry::Ramp { angle }) => out.push((angle, Angle)),
-            Some(Entry::Helix { radius, angle }) => {
+            Some(Entry::Helix {
+                radius,
+                angle,
+                diameter,
+            }) => {
                 if let Some(radius) = radius {
                     out.push((radius, Length));
+                }
+                if let Some(diameter) = diameter {
+                    out.push((diameter, Length));
                 }
                 out.push((angle, Angle));
             }
@@ -2232,9 +2267,15 @@ impl CamOperation {
                 min_cutting_radius,
                 no_engagement_feed,
                 lift_height,
+                min_ramp_diameter,
+                max_ramp_stepdown,
+                ramp_clearance,
                 ..
             } => {
                 out.extend(lift_height.iter().map(|v| (v, Length)));
+                out.extend(min_ramp_diameter.iter().map(|v| (v, Length)));
+                out.extend(max_ramp_stepdown.iter().map(|v| (v, Length)));
+                out.extend(ramp_clearance.iter().map(|v| (v, Length)));
                 out.extend(max_engagement.iter().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter().map(|v| (v, Length)));
                 out.extend(min_cutting_radius.iter().map(|v| (v, Length)));
@@ -2322,9 +2363,16 @@ impl CamOperation {
         }
         match &mut self.entry {
             Some(Entry::Ramp { angle }) => out.push((angle, Angle)),
-            Some(Entry::Helix { radius, angle }) => {
+            Some(Entry::Helix {
+                radius,
+                angle,
+                diameter,
+            }) => {
                 if let Some(radius) = radius {
                     out.push((radius, Length));
+                }
+                if let Some(diameter) = diameter {
+                    out.push((diameter, Length));
                 }
                 out.push((angle, Angle));
             }
@@ -2374,9 +2422,15 @@ impl CamOperation {
                 min_cutting_radius,
                 no_engagement_feed,
                 lift_height,
+                min_ramp_diameter,
+                max_ramp_stepdown,
+                ramp_clearance,
                 ..
             } => {
                 out.extend(lift_height.iter_mut().map(|v| (v, Length)));
+                out.extend(min_ramp_diameter.iter_mut().map(|v| (v, Length)));
+                out.extend(max_ramp_stepdown.iter_mut().map(|v| (v, Length)));
+                out.extend(ramp_clearance.iter_mut().map(|v| (v, Length)));
                 out.extend(max_engagement.iter_mut().map(|v| (v, Angle)));
                 out.extend(optimal_load.iter_mut().map(|v| (v, Length)));
                 out.extend(min_cutting_radius.iter_mut().map(|v| (v, Length)));

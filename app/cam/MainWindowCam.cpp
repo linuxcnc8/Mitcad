@@ -123,6 +123,7 @@
     QT_TRANSLATE_NOOP("Choice", "None chosen"),
     QT_TRANSLATE_NOOP("Choice", "Climb"),
     QT_TRANSLATE_NOOP("Choice", "Conventional"),
+    QT_TRANSLATE_NOOP("Choice", "Both Ways"),
     QT_TRANSLATE_NOOP("Choice", "Clockwise"),
     QT_TRANSLATE_NOOP("Choice", "Counterclockwise"),
     QT_TRANSLATE_NOOP("Choice", "Off"),
@@ -143,6 +144,7 @@
     // Adaptive Clearing's Transition Type (GitHub #1110).
     QT_TRANSLATE_NOOP("Choice", "Smooth"),
     QT_TRANSLATE_NOOP("Choice", "Straight line"),
+    QT_TRANSLATE_NOOP("Choice", "Zig-Zag"),
 };
 
 namespace mitcad {
@@ -1265,11 +1267,48 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       adaptive.insert(QStringLiteral("lift_height"), lift);
       op.insert(QStringLiteral("kind"), adaptive);
     }
+    // Minimum Ramp Diameter: written only when set, with a helix.
+    if (state.choice(QStringLiteral("entry")) == QStringLiteral("helix")) {
+      const QJsonValue minRamp =
+          value("min_ramp_diameter", ValueKind::Length, MainWindow::tr("Minimum Ramp Diameter"));
+      if (!minRamp.isNull()) {
+        QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+        adaptive.insert(QStringLiteral("min_ramp_diameter"), minRamp);
+        op.insert(QStringLiteral("kind"), adaptive);
+      }
+      // Maximum Ramp Stepdown: written only when set.
+      const QJsonValue rampStep =
+          value("max_ramp_stepdown", ValueKind::Length, MainWindow::tr("Maximum Ramp Stepdown"));
+      if (!rampStep.isNull()) {
+        QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+        adaptive.insert(QStringLiteral("max_ramp_stepdown"), rampStep);
+        op.insert(QStringLiteral("kind"), adaptive);
+      }
+    }
+    // Ramp Clearance Height: written only when set, with a helix
+    // or a zig-zag ramp.
+    if (state.choice(QStringLiteral("entry")) == QStringLiteral("helix") ||
+        state.choice(QStringLiteral("entry")) == QStringLiteral("ramp")) {
+      const QJsonValue rampClearance =
+          value("ramp_clearance", ValueKind::Length, MainWindow::tr("Ramp Clearance Height"));
+      if (!rampClearance.isNull()) {
+        QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+        adaptive.insert(QStringLiteral("ramp_clearance"), rampClearance);
+        op.insert(QStringLiteral("kind"), adaptive);
+      }
+    }
     // Transition Type: written only when Smooth (left out, the
     // straight line older designs cut).
     if (state.choice(QStringLiteral("transition_type")) == QStringLiteral("smooth")) {
       QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
       adaptive.insert(QStringLiteral("transition_type"), QStringLiteral("smooth"));
+      op.insert(QStringLiteral("kind"), adaptive);
+    }
+    // Direction "Both Ways": climb, with the fronts allowed back
+    // the other way; written only when chosen.
+    if (state.choice(QStringLiteral("direction")) == QStringLiteral("both_ways")) {
+      QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
+      adaptive.insert(QStringLiteral("both_ways"), true);
       op.insert(QStringLiteral("kind"), adaptive);
     }
   }
@@ -1297,7 +1336,9 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     }
   }
   if (!drill && !raster) {
-    op.insert(QStringLiteral("direction"), state.choice(QStringLiteral("direction")));
+    const QString direction = state.choice(QStringLiteral("direction"));
+    op.insert(QStringLiteral("direction"),
+              direction == QStringLiteral("both_ways") ? QStringLiteral("climb") : direction);
   }
   // The finishing kinds' angles: the passes' direction and the slope that
   // splits the surfaces between them (left out: every slope).
@@ -1322,12 +1363,23 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     const QString entry = state.choice(QStringLiteral("entry"));
     QJsonObject out{{QStringLiteral("kind"), entry.isEmpty() ? QStringLiteral("plunge") : entry}};
     if (entry == QStringLiteral("ramp")) {
-      out.insert(QStringLiteral("angle"), value("ramp_angle", ValueKind::Angle, MainWindow::tr("Ramp Angle")));
+      out.insert(QStringLiteral("angle"), value("ramp_angle", ValueKind::Angle,
+                                                contour ? MainWindow::tr("Ramp Angle") : MainWindow::tr("Ramping Angle")));
     } else if (entry == QStringLiteral("helix")) {
-      out.insert(QStringLiteral("angle"), value("helix_angle", ValueKind::Angle, MainWindow::tr("Helix Angle")));
-      const QJsonValue radius = value("helix_radius", ValueKind::Length, MainWindow::tr("Helix Radius"));
-      if (!radius.isNull()) {
-        out.insert(QStringLiteral("radius"), radius);
+      out.insert(QStringLiteral("angle"), value("helix_angle", ValueKind::Angle,
+                                                contour ? MainWindow::tr("Helix Angle") : MainWindow::tr("Ramping Angle")));
+      if (contour) {
+        const QJsonValue radius = value("helix_radius", ValueKind::Length, MainWindow::tr("Helix Radius"));
+        if (!radius.isNull()) {
+          out.insert(QStringLiteral("radius"), radius);
+        }
+      } else {
+        // Helical Ramp Diameter.
+        const QJsonValue diameter =
+            value("helix_diameter", ValueKind::Length, MainWindow::tr("Helical Ramp Diameter"));
+        if (!diameter.isNull()) {
+          out.insert(QStringLiteral("diameter"), diameter);
+        }
       }
     }
     op.insert(QStringLiteral("entry"), out);
@@ -3580,7 +3632,17 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           })
                           .withTooltip(tr("Material left on the floor: the bottom is cut this much higher; empty: none")));
   }
-  if (!drill && !raster) {
+  if (type == QStringLiteral("adaptive")) {
+    // Direction for Adaptive Clearing, with Both Ways.
+    def.inputs.append(choiceInput(QStringLiteral("direction"), tr("Direction"),
+                                  {{QStringLiteral("climb"), QStringLiteral("Climb")},
+                                   {QStringLiteral("conventional"), QStringLiteral("Conventional")},
+                                   {QStringLiteral("both_ways"), QStringLiteral("Both Ways")}},
+                                  QStringLiteral("climb"))
+                          .withTooltip(tr("Climb or conventional milling. Both Ways: climb, but a cut from wall to "
+                                          "wall may go back the other way where that saves the move back across "
+                                          "the cleared floor (always within the maximum engagement)")));
+  } else if (!drill && !raster) {
     def.inputs.append(choiceInput(QStringLiteral("direction"), tr("Direction"),
                                   {{QStringLiteral("climb"), QStringLiteral("Climb")},
                                    {QStringLiteral("conventional"), QStringLiteral("Conventional")}},
@@ -3628,23 +3690,69 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                             .withTooltip(tr("The feed of the laps going down; empty: the cutting feed"))
                             .withVisible(rampOn));
     }
-    def.inputs.append(choiceInput(QStringLiteral("entry"), tr("Entry"),
+    // Clearing and roughing take the Ramp names (Ramp Type, Zig-Zag,
+    // Ramping Angle); the contour keeps its Entry.
+    def.inputs.append(choiceInput(QStringLiteral("entry"), contour ? tr("Entry") : tr("Ramp Type"),
                                   {{QStringLiteral("plunge"), QStringLiteral("Plunge")},
-                                   {QStringLiteral("ramp"), QStringLiteral("Ramp")},
+                                   {QStringLiteral("ramp"), contour ? QStringLiteral("Ramp") : QStringLiteral("Zig-Zag")},
                                    {QStringLiteral("helix"), QStringLiteral("Helix")}},
                                   QStringLiteral("plunge"))
-                          .withHeading(contour ? QString() : tr("Entry"))
-                          .withTooltip(tr("How the tool goes down into the material"))
+                          .withHeading(contour ? QString() : tr("Ramp"))
+                          .withTooltip(contour ? tr("How the tool goes down into the material")
+                                               : tr("How the tool goes down into the material: straight down, back "
+                                                    "and forth along the cut, or round a helix"))
                           .withVisible([rampOn](const CommandState& state) { return !rampOn(state); }));
-    def.inputs.append(valueInput(QStringLiteral("ramp_angle"), tr("Ramp Angle"), ValueKind::Angle, QStringLiteral("3 deg"))
+    def.inputs.append(valueInput(QStringLiteral("ramp_angle"), contour ? tr("Ramp Angle") : tr("Ramping Angle"),
+                                 ValueKind::Angle, QStringLiteral("3 deg"))
                           .withVisible(entryIs("ramp")));
-    def.inputs.append(valueInput(QStringLiteral("helix_radius"), tr("Helix Radius"), ValueKind::Length, QString())
-                          .withAutoFromModel(worked("helix_radius"))
-                          .withAutoSource(source("helix_radius"))
-                          .withTooltip(tr("Empty: a quarter of the tool's diameter"))
+    if (contour) {
+      def.inputs.append(valueInput(QStringLiteral("helix_radius"), tr("Helix Radius"), ValueKind::Length, QString())
+                            .withAutoFromModel(worked("helix_radius"))
+                            .withAutoSource(source("helix_radius"))
+                            .withTooltip(tr("Empty: a quarter of the tool's diameter"))
+                            .withVisible(entryIs("helix")));
+    } else {
+      def.inputs.append(
+          valueInput(QStringLiteral("helix_diameter"), tr("Helical Ramp Diameter"), ValueKind::Length, QString())
+              .withAutoFromModel(worked("helix_diameter"))
+              .withAutoSource(source("helix_diameter"))
+              .withTooltip(tr("The diameter of the circle the tool's centre goes round on the helix; empty: half "
+                              "the tool's diameter"))
+              .withVisible(entryIs("helix")));
+    }
+    def.inputs.append(valueInput(QStringLiteral("helix_angle"), contour ? tr("Helix Angle") : tr("Ramping Angle"),
+                                 ValueKind::Angle, QStringLiteral("3 deg"))
                           .withVisible(entryIs("helix")));
-    def.inputs.append(valueInput(QStringLiteral("helix_angle"), tr("Helix Angle"), ValueKind::Angle, QStringLiteral("3 deg"))
-                          .withVisible(entryIs("helix")));
+    // Minimum Ramp Diameter; empty: the helix shrinks to fit.
+    if (type == QStringLiteral("adaptive")) {
+      def.inputs.append(
+          valueInput(QStringLiteral("min_ramp_diameter"), tr("Minimum Ramp Diameter"), ValueKind::Length, QString())
+              .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("none"); })
+              .withTooltip(tr("The smallest helix allowed: where the helix would have to be smaller than this to "
+                              "fit an area, the toolpath is refused and the area named, instead of a smaller helix "
+                              "or a plunge; empty: the helix shrinks to fit and plunges where none fits"))
+              .withVisible(entryIs("helix")));
+      // Maximum Ramp Stepdown; empty: the ramping angle alone.
+      def.inputs.append(
+          valueInput(QStringLiteral("max_ramp_stepdown"), tr("Maximum Ramp Stepdown"), ValueKind::Length, QString())
+              .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("none"); })
+              .withTooltip(tr("The most the helix goes down in one turn: a wide helix turns at a shallower angle "
+                              "to keep to it; empty: the ramping angle alone"))
+              .withVisible(entryIs("helix")));
+      // Ramp Clearance Height; empty: the ramp starts at the top.
+      const auto ramps = [](const CommandState& state) {
+        return (state.choice(QStringLiteral("entry")) == QLatin1String("helix") ||
+                                     state.choice(QStringLiteral("entry")) == QLatin1String("ramp"));
+      };
+      def.inputs.append(
+          valueInput(QStringLiteral("ramp_clearance"), tr("Ramp Clearance Height"), ValueKind::Length, QString())
+              .withAutoFromModel([](const CommandState&, const CommandContext& context) {
+                return cmd::lengthText(0.0, context);
+              })
+              .withTooltip(tr("How far above the top of each level the helix or ramp starts, at most at the "
+                              "retract height; empty: at the top"))
+              .withVisible(ramps));
+    }
   }
   if (contour) {
     const auto checked = [](const char* id) {
@@ -3805,6 +3913,12 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                  ValueKind::Length, context);
     loadCamValue(state, QStringLiteral("lift_height"), kind.value(QStringLiteral("lift_height")), ValueKind::Length,
                  context);
+    loadCamValue(state, QStringLiteral("min_ramp_diameter"), kind.value(QStringLiteral("min_ramp_diameter")),
+                 ValueKind::Length, context);
+    loadCamValue(state, QStringLiteral("max_ramp_stepdown"), kind.value(QStringLiteral("max_ramp_stepdown")),
+                 ValueKind::Length, context);
+    loadCamValue(state, QStringLiteral("ramp_clearance"), kind.value(QStringLiteral("ramp_clearance")),
+                 ValueKind::Length, context);
     state.setChoice(QStringLiteral("transition_type"), kind.value(QStringLiteral("transition_type")).toString() ==
                                                                QStringLiteral("smooth")
                                                            ? QStringLiteral("smooth")
@@ -3858,6 +3972,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
         state.setChoice(QString::fromLatin1(key), chosen);
       }
     }
+    // Adaptive Clearing's Both Ways is saved as climb + both_ways.
+    if (op.value(QStringLiteral("kind")).toObject().value(QStringLiteral("both_ways")).toBool()) {
+      state.setChoice(QStringLiteral("direction"), QStringLiteral("both_ways"));
+    }
     const QJsonObject entry = op.value(QStringLiteral("entry")).toObject();
     if (!entry.isEmpty()) {
       state.setChoice(QStringLiteral("entry"), str(entry, "kind"));
@@ -3865,6 +3983,24 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                                                              : QStringLiteral("helix_angle");
       loadCamValue(state, angleKey, entry.value(QStringLiteral("angle")), ValueKind::Angle, context);
       loadCamValue(state, QStringLiteral("helix_radius"), entry.value(QStringLiteral("radius")), ValueKind::Length, context);
+      // The clearing operations show the helix's diameter: a saved radius
+      // (older files) shows doubled.
+      const QJsonValue radius = entry.value(QStringLiteral("radius"));
+      if (entry.contains(QStringLiteral("diameter"))) {
+        loadCamValue(state, QStringLiteral("helix_diameter"), entry.value(QStringLiteral("diameter")),
+                     ValueKind::Length, context);
+      } else if (radius.isDouble()) {
+        loadCamValue(state, QStringLiteral("helix_diameter"), 2.0 * radius.toDouble(), ValueKind::Length, context);
+      } else if (radius.isString()) {
+        // "1.5 mm" shows "3 mm"; an expression of parameters doubled.
+        static const QRegularExpression plain(QStringLiteral(R"(^\s*(\d*\.?\d+)\s*([A-Za-z"]*)\s*$)"));
+        const QRegularExpressionMatch number = plain.match(radius.toString());
+        state.setText(QStringLiteral("helix_diameter"),
+                      number.hasMatch()
+                          ? (cam::shortNumber(2.0 * number.captured(1).toDouble()) +
+                             (number.captured(2).isEmpty() ? QString() : QStringLiteral(" ") + number.captured(2)))
+                          : QStringLiteral("(%1) * 2").arg(radius.toString()));
+      }
     }
     const QJsonObject tabs = op.value(QStringLiteral("tabs")).toObject();
     state.setChecked(QStringLiteral("tabs"), !tabs.isEmpty());

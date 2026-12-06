@@ -20618,7 +20618,7 @@ step that recomputes nothing (none when nothing changes).
 - **Operations:** `kind` `{"type": "facing"}`, `{"type": "contour",
   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
   "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
-  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed", "lift_height"}` (mitcad#2824), `{"type":
+  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed", "lift_height", "both_ways", "min_ramp_diameter", "max_ramp_stepdown", "ramp_clearance"}` (mitcad#2824), `{"type":
   "rest", "from_tool", "source"}` (`source` below); `tool` the number in the setup's machine's
   library (generating refuses a cutter the kind does not take: a flat
   or bull nose end mill, Drill any; a contour with `side` `on` also an
@@ -20689,7 +20689,12 @@ step that recomputes nothing (none when nothing changes).
   `direction` (`climb`, `conventional`), `spindle`
   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",
-  "radius", "angle"}`), `tabs` `{count, width, height}` (contours), `lead`
+  "radius" | "diameter", "angle"}`: `diameter` is the Helical Ramp
+  Diameter, the tool centre's circle, taken in place of `radius` when
+  given, which the clearing operations' panel writes; 0 or less is
+  refused with "The Helical Ramp Diameter must be more than 0."; the
+  `cam_operation_auto` query gives `helix_diameter` beside
+  `helix_radius`), `tabs` `{count, width, height}` (contours), `lead`
   `{radius}`, `tangential_extension` (a Contour's, mm; see [A Contour
   beside an open outline](#a-contour-beside-an-open-outline-mitcad3016)),
   `flipped_outlines` (a Contour's outlines cut on the other
@@ -33819,6 +33824,42 @@ while nothing set the engagement.
   Left out or 0, it stays at the floor as older designs cut. Less than 0
   is refused with "The Lift Height must be zero or more.". Passed to the
   engine as `adaptive.lift_height`.
+- **`{"type": "adaptive", "both_ways": true}`:** Direction
+  "Both Ways": a front that runs from wall to wall may be cut from its
+  end back (the other way to the operation's `direction`) where its end
+  is nearer the tool than its start by more than a tool diameter, and
+  only where the tool then stays down within the maximum engagement;
+  closed rings and the wall loops keep `direction`. It saves the way back
+  across the cleared floor. Left out or false, every front runs in
+  `direction` as older designs cut. The Adaptive Clearing panel shows it
+  as a third Direction choice, saved as `direction` `climb` with
+  `both_ways` true. Passed to the engine as `adaptive.both_ways`.
+- **`{"type": "adaptive", "min_ramp_diameter"}`:** Minimum
+  Ramp Diameter (a length, more than 0), with a helix entry: the helix
+  down into each closed area is made smaller where the area is too tight
+  for it, and where it would come out smaller than this (or not fit at
+  all, where the tool would plunge), generating is refused with "The
+  helix does not fit the Minimum Ramp Diameter of … mm in the area round
+  X… Y…: at most … mm fits there.". Areas entered from outside the stock
+  need no helix. Left out, the helix shrinks as far as it must and the
+  tool plunges where none fits, as older designs cut. 0 or less is
+  refused with "The Minimum Ramp Diameter must be more than 0.". Passed
+  to the engine as `adaptive.min_ramp_diameter`.
+- **`{"type": "adaptive", "max_ramp_stepdown"}`:** Maximum Ramp
+  Stepdown (a length, more than 0), with a helix entry: no turn of the
+  helix goes down more than this; a wide helix whose turn at the ramping
+  angle would drop more turns at a shallower angle. Left out, the angle
+  alone, as older designs cut. 0 or less is refused with "The Maximum
+  Ramp Stepdown must be more than 0.". Passed to the engine as
+  `adaptive.max_ramp_stepdown`.
+- **`{"type": "adaptive", "ramp_clearance"}`:** Ramp Clearance
+  Height (a length, 0 or more): the helix or the zig-zag ramp of each
+  level starts this far above the level's top (the stock's top, or the
+  floor of the level above), at most at the retract height, and feeds
+  down from there through the air at the ramp's slope. Left out or 0, it
+  starts at the top as older designs cut. Less than 0 is refused with
+  "The Ramp Clearance Height must be zero or more.". Passed to the
+  engine as `adaptive.ramp_clearance`.
 - **No stepover for adaptive clearing and rest machining:** their
   generation no longer passes the operation's `stepover` to the engine
   (neither engine uses one). A `stepover` an older design saved with
