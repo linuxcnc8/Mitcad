@@ -22,6 +22,7 @@ enum class Cutters {
   EndMill,       // a flat or bull nose end mill
   EndMillOrVBit, // Contour on the line: also an engraving cutter or a chamfer mill
   Finishing,     // a flat, ball or bull nose end mill
+  VBit,          // 2D Chamfer: a chamfer mill or an engraving cutter
 };
 
 // The cutters of an operation of `type` (the model's kind: `facing`,

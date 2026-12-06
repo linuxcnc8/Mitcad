@@ -163,3 +163,6 @@ mod simulate_readout_3629_tests;
 // Router Edge milling on each nested copy, and parts linked from two
 // projects nested together (mitcad#3698).
 mod nest_3698_tests;
+// 2D Chamfer: a chamfer mill's cone on the top edge, checked against the
+// setup's bodies.
+mod chamfer_2d_tests;

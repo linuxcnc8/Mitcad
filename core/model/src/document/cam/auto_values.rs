@@ -112,6 +112,7 @@ impl<K: Kernel> Document<K> {
         }
         if let Some(tool) = tool {
             self.cam_tool_values(op, tool, &mut values);
+            self.cam_chamfer_auto(op, tool, &mut values);
         }
         let uses_stock_to_leave = matches!(
             op.kind,
@@ -135,7 +136,10 @@ impl<K: Kernel> Document<K> {
     fn cam_tool_values(&self, op: &CamOperation, tool: &CamTool, values: &mut Map<String, Value>) {
         let length = |v| self.cam_value(v, ValueKind::Length);
         let given = |value: f64| entry(value, "set");
-        let uses_levels = !matches!(op.kind, OperationKind::RasterFinish { .. });
+        let uses_levels = !matches!(
+            op.kind,
+            OperationKind::RasterFinish { .. } | OperationKind::Chamfer2d { .. }
+        );
         match length(&op.depths.step_down) {
             Ok(Some(v)) => {
                 values.insert("step_down".into(), given(v));
@@ -226,6 +230,41 @@ impl<K: Kernel> Document<K> {
                 Err(_) => {}
             }
         }
+    }
+
+    /// A 2D Chamfer's Chamfer Width, Chamfer Tip Offset and Chamfer
+    /// Clearance (`chamfer_width`, `chamfer_tip_offset`,
+    /// `chamfer_clearance`): set, or by default (`default`; the tip offset
+    /// `sharp_tip` or `flat_tip` by the chamfer mill's tip).
+    fn cam_chamfer_auto(&self, op: &CamOperation, tool: &CamTool, values: &mut Map<String, Value>) {
+        let OperationKind::Chamfer2d {
+            width,
+            tip_offset,
+            clearance,
+            ..
+        } = &op.kind
+        else {
+            return;
+        };
+        let Ok(engine_tool) = tool.engine() else {
+            return;
+        };
+        let Ok((w, t, c)) = self.cam_chamfer_values(op, &engine_tool) else {
+            return;
+        };
+        let source = |given: &Option<crate::cam::CamValue>, default: &str| {
+            if given.is_some() { "set" } else { default }.to_owned()
+        };
+        values.insert("chamfer_width".into(), entry(w, &source(width, "default")));
+        let tip = if t > 0.0 { "sharp_tip" } else { "flat_tip" };
+        values.insert(
+            "chamfer_tip_offset".into(),
+            entry(t, &source(tip_offset, tip)),
+        );
+        values.insert(
+            "chamfer_clearance".into(),
+            entry(c, &source(clearance, "default")),
+        );
     }
 
     /// Bottom as the toolpath resolves it on a mill: `{value, source}`, or

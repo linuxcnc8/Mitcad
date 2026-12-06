@@ -519,6 +519,15 @@ fn contour_outlines(outlines: &Outlines, side: Side) -> &[(Contour, f64)] {
     }
 }
 
+/// The bodies could not be cut to check a 2D Chamfer's cone.
+const CHAMFER_UNCUT: &str = "The part cannot be cut to check the chamfer mill against it.";
+
+/// A 2D Chamfer's Chamfer Width when left out (mm).
+pub(crate) const CHAMFER_WIDTH: f64 = 0.5;
+
+/// A 2D Chamfer's Chamfer Tip Offset when left out, for a sharp tip (mm).
+pub(crate) const CHAMFER_TIP_OFFSET: f64 = 0.5;
+
 /// A flipped outline past a Contour's outlines (mitcad#3018).
 const FLIPPED_PAST: &str =
     "A flipped outline is not one of the contour's outlines: take it out of Flipped Outlines.";
@@ -1453,6 +1462,34 @@ impl<K: Kernel> Document<K> {
         Ok((self.cam_outlines(op, sf)?, false))
     }
 
+    /// A 2D Chamfer's Chamfer Width, Chamfer Tip Offset and Chamfer
+    /// Clearance, the left out ones by default: 0.5 mm wide, the tip 0.5 mm
+    /// below a sharp tip's chamfer (0 below a flat tip's), no clearance.
+    pub(super) fn cam_chamfer_values(
+        &self,
+        op: &CamOperation,
+        tool: &engine::tool::Tool,
+    ) -> Result<(f64, f64, f64), String> {
+        let OperationKind::Chamfer2d {
+            width,
+            tip_offset,
+            clearance,
+            ..
+        } = &op.kind
+        else {
+            return Err("The operation is not a 2D Chamfer.".to_owned());
+        };
+        let sharp = !matches!(tool.shape, engine::tool::ToolShape::VBit { tip_diameter, .. } if tip_diameter > 0.0);
+        let width = self
+            .cam_value(width, ValueKind::Length)?
+            .unwrap_or(CHAMFER_WIDTH);
+        let tip_offset = self
+            .cam_value(tip_offset, ValueKind::Length)?
+            .unwrap_or(if sharp { CHAMFER_TIP_OFFSET } else { 0.0 });
+        let clearance = self.cam_value(clearance, ValueKind::Length)?.unwrap_or(0.0);
+        Ok((width, tip_offset, clearance))
+    }
+
     /// An operation's top, clearance and retract heights ([`OpLevels`]).
     fn cam_op_levels(&self, op: &CamOperation, sf: &SetupFrame) -> Result<OpLevels, String> {
         let top = self
@@ -1635,6 +1672,41 @@ impl<K: Kernel> Document<K> {
                     Some(&sf.frame),
                     |o| engine::ops::contour_with_part(o, &engine_tool, &part),
                 )?
+            }
+            OperationKind::Chamfer2d { side, .. } => {
+                if *side == Side::On {
+                    return Err("A 2D Chamfer is cut outside or inside its edges.".to_owned());
+                }
+                let source = contour_outlines(&outlines, *side);
+                if source.is_empty() {
+                    return Err(NO_OUTLINES.to_owned());
+                }
+                // Each edge at its own height, on its own side (flipped
+                // outlines as a Contour's); an open one with the part on its
+                // left.
+                let sides = contour_sides(op, *side, source.len())?;
+                let mut edges = Vec::new();
+                for (k, (c, z)) in source.iter().enumerate() {
+                    let keep = c.closed || self.cam_part_on_left(setup, sf, c, *z)?;
+                    edges.push(json!({
+                        "contour": if keep { c.clone() } else { c.reversed() },
+                        "top": z,
+                        "side": sides.get(k).copied().unwrap_or(*side),
+                    }));
+                }
+                let (width, tip_offset, clearance) = self.cam_chamfer_values(op, &engine_tool)?;
+                let value = json!({"edges": edges, "direction": op.direction,
+                                   "heights": heights, "cutting": cutting, "width": width,
+                                   "tip_offset": tip_offset, "clearance": clearance});
+                // The cone and the shank are checked against the setup's
+                // bodies cut at the heights the chamfer asks for.
+                let probe: engine::ops::ChamferOp = read(value.clone(), &extra)?;
+                let at = engine::ops::chamfer_check_heights(&probe, &engine_tool)
+                    .map_err(|e| e.message)?;
+                let part = self.cam_part_sections(setup, sf, &at, CHAMFER_UNCUT)?;
+                run_placed::<engine::ops::ChamferOp>(value, &extra, Some(&sf.frame), |o| {
+                    engine::ops::chamfer(o, &engine_tool, &part)
+                })?
             }
             OperationKind::Pocket | OperationKind::Adaptive { .. } | OperationKind::Rest { .. } => {
                 // Open chains of edges or sketch curves: open pockets, open
@@ -2109,8 +2181,10 @@ impl<K: Kernel> Document<K> {
         // So does a Contour beside the line with a lead or a tangential
         // extension: they are checked against the setup's bodies
         // (mitcad#3079).
-        let contour_checked = matches!(op.kind, OperationKind::Contour { side } if side != Side::On)
-            && (op.lead.is_some() || op.tangential_extension.is_some());
+        // A 2D Chamfer's cone always is.
+        let contour_checked = (matches!(op.kind, OperationKind::Contour { side } if side != Side::On)
+            && (op.lead.is_some() || op.tangential_extension.is_some()))
+            || matches!(op.kind, OperationKind::Chamfer2d { .. });
         if ((op.kind.machines_surfaces() || op.kind.is_turning() || on_lathe)
             && !op.inputs.iter().any(|i| matches!(i, CamInput::Body { .. })))
             || contour_checked
@@ -2722,6 +2796,7 @@ impl<K: Kernel> Document<K> {
                 op.kind,
                 OperationKind::Drill { .. }
                     | OperationKind::Facing
+                    | OperationKind::Chamfer2d { .. }
                     | OperationKind::RasterFinish { .. }
                     | OperationKind::WaterlineFinish { .. }
                     | OperationKind::RouterEdge { .. }
@@ -2760,6 +2835,43 @@ impl<K: Kernel> Document<K> {
         }
         if op.tabs.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
             return Err(invalid("Holding tabs are for contours."));
+        }
+        if let OperationKind::Chamfer2d {
+            width,
+            tip_offset,
+            clearance,
+            ..
+        } = &op.kind
+        {
+            let mm = |v: &Option<CamValue>| {
+                v.as_ref()
+                    .map(|v| v.evaluate(self.parameters(), ValueKind::Length))
+                    .transpose()
+                    .map_err(invalid)
+            };
+            if mm(width)?.is_some_and(|w| !(w.is_finite() && w > 0.0)) {
+                return Err(invalid("The Chamfer Width must be more than 0."));
+            }
+            if mm(tip_offset)?.is_some_and(|t| !(t.is_finite() && t >= 0.0)) {
+                return Err(invalid("The Chamfer Tip Offset must be 0 or more."));
+            }
+            if mm(clearance)?.is_some_and(|c| !(c.is_finite() && c >= 0.0)) {
+                return Err(invalid("The Chamfer Clearance must be 0 or more."));
+            }
+            if self.cam_on_lathe(setup) {
+                return Err(invalid("A 2D Chamfer is cut on a mill."));
+            }
+        }
+        // A 2D Chamfer goes as deep as its width asks, at each edge's own
+        // height.
+        if matches!(op.kind, OperationKind::Chamfer2d { .. })
+            && (op.depths.bottom.is_some()
+                || op.depths.step_down.is_some()
+                || op.stock_to_leave.is_some())
+        {
+            return Err(invalid(
+                "A 2D Chamfer has no Bottom, Stepdown or Stock to Leave: its Chamfer Width and Chamfer Tip Offset set how deep it goes.",
+            ));
         }
         let finishing = op.finishing_passes.is_some()
             || op.finish_feedrate.is_some()

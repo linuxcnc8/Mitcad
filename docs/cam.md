@@ -545,6 +545,34 @@ it); the step down must fit the flutes and the depth the stick-out.
   on its side, each with its leads and extension on its own cut side,
   and the panel's arrow on each says so. A flip follows its outline, not
   its number, when the picks change.
+- **2D Chamfer:** a chamfer mill (or an engraving cutter: a V-bit) breaks
+  the top edge of walls in one pass, its cone lying on the chamfer face.
+  The picks are Contour's (edges, faces, sketch profiles and curves),
+  cut Outside (a boss) or Inside (a hole), each outline flipped to its
+  other side as a Contour's, each at its own height (the edge's), with
+  Contour's leads and Tangential Extension. With the tool's half angle
+  *a* (a 90-degree tool cuts a 45-degree chamfer), its tip's radius
+  *rt*, the **Chamfer Width** *w* (across, from the edge; 0.5 mm when
+  left out) and the **Chamfer Tip Offset** *t* (how far the tip goes
+  below the chamfer, so that a sharp tip does not cut it; 0.5 mm when
+  left out with a sharp tip, 0 with a flat one), the tip runs
+  `w / tan(a) + t` below the edge and the tool's center `rt + t tan(a)`
+  from it on the waste side. A chamfer wider than the cone takes (with
+  that offset), deeper than the flutes, or with a tool that is no V-bit
+  is refused in words. Before anything is cut the cone and the shank
+  are checked against the setup's bodies, cut level at heights from just
+  above the tip up as far as the tool sticks out: below the edge the
+  part may touch the cone only where the chamfer itself takes it off
+  (the wall and, within the chamfer's reach, the part's own side of it:
+  the corners at an open edge's ends, a wall thinner than the chamfer),
+  everything else, and all of the part above the edge, is kept the
+  cone's radius at that height plus the **Chamfer Clearance** away (0
+  when left out), and the tip may not stand in material; else Generate
+  fails in words ("The chamfer mill would cut into the part beside the
+  chamfer. ...", "The tip of the chamfer mill would go into the part
+  below the chamfer. ...") with the place. It has no Bottom, Stepdown,
+  Stock to Leave or ramp entry: it comes down beside the edge at the
+  plunge feed.
 - **Pocket (offset):** loops at equal offsets from the walls and
   islands, from the middle outwards, each cutting at most the stepover;
   the last loop is the wall's. A pocket that falls into parts (a waist

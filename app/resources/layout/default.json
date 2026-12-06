@@ -646,6 +646,7 @@
           "entries": [
             "make.cam_facing",
             {"command": "make.cam_contour", "button": true},
+            "make.cam_chamfer_2d",
             "make.cam_pocket",
             "make.cam_adaptive",
             "make.cam_rest",

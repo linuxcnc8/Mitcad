@@ -174,6 +174,7 @@ struct OperationKind {
 constexpr OperationKind kOperationKinds[] = {
     {"facing", "cnc-facing"}, {"contour", "cnc-contour"}, {"pocket", "cnc-pocket"},
     {"adaptive", "cnc-adaptive"}, {"rest", "cnc-rest"},   {"drill", "cnc-drill"},
+    {"chamfer_2d", "cnc-chamfer-2d"},
     // 3-axis machining of the bodies' surfaces (mitcad#1013, phase 3).
     {"roughing_3d", "cnc-roughing-3d"}, {"raster_finish", "cnc-raster"}, {"waterline_finish", "cnc-waterline"},
 };
@@ -181,6 +182,7 @@ constexpr OperationKind kOperationKinds[] = {
 QString operationName(const QString& type) {
   if (type == QStringLiteral("facing")) return MainWindow::tr("Facing");
   if (type == QStringLiteral("contour")) return MainWindow::tr("Contour");
+  if (type == QStringLiteral("chamfer_2d")) return MainWindow::tr("2D Chamfer");
   if (type == QStringLiteral("pocket")) return MainWindow::tr("Pocket");
   if (type == QStringLiteral("adaptive")) return MainWindow::tr("Adaptive Clearing");
   if (type == QStringLiteral("rest")) return MainWindow::tr("Rest Machining");
@@ -194,6 +196,8 @@ QString operationTooltip(const QString& type) {
   if (type == QStringLiteral("facing")) return MainWindow::tr("Adds rows that face the stock's top flat");
   if (type == QStringLiteral("contour"))
     return MainWindow::tr("Adds a cut along outlines: outside, inside or on the line");
+  if (type == QStringLiteral("chamfer_2d"))
+    return MainWindow::tr("Adds a chamfer along the top edges of walls with a chamfer mill");
   if (type == QStringLiteral("pocket")) return MainWindow::tr("Adds offset loops that clear an area with its islands");
   if (type == QStringLiteral("adaptive")) return MainWindow::tr("Adds clearing that keeps the tool's engagement even");
   if (type == QStringLiteral("rest")) return MainWindow::tr("Adds clearing of what earlier cutting left in an area");
@@ -346,6 +350,9 @@ QString toolProblem(const CommandState& state, const QString& type) {
     case cam::Cutters::Finishing:
       return MainWindow::tr("The setup's machine has no flat, ball or bull nose end mill for this operation: add "
                             "one with Machines and Tools….");
+    case cam::Cutters::VBit:
+      return MainWindow::tr("The setup's machine has no chamfer mill or engraving cutter for a 2D Chamfer: add one "
+                            "with Machines and Tools….");
     case cam::Cutters::EndMill:
     case cam::Cutters::Any:
       break;
@@ -370,6 +377,8 @@ QString toolProblem(const CommandState& state, const QString& type) {
                           "chamfer mill: choose one as the Tool.");
   case cam::Cutters::Finishing:
     return MainWindow::tr("This operation cuts with a flat, ball or bull nose end mill: choose one as the Tool.");
+  case cam::Cutters::VBit:
+    return MainWindow::tr("A 2D Chamfer cuts with a chamfer mill or an engraving cutter: choose one as the Tool.");
   case cam::Cutters::EndMill:
   case cam::Cutters::Any:
     break;
@@ -1120,6 +1129,7 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   const bool edit = editing(state);
   const bool drill = type == QStringLiteral("drill");
   const bool contour = type == QStringLiteral("contour");
+  const bool chamfer = type == QStringLiteral("chamfer_2d");
   const bool surface = machinesSurfaces(type);
   const bool raster = type == QStringLiteral("raster_finish");
   const bool roughing = type == QStringLiteral("roughing_3d");
@@ -1129,7 +1139,7 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     op.insert(QStringLiteral("name"), name);
   }
   QJsonObject kind{{QStringLiteral("type"), type}};
-  if (contour) {
+  if (contour || chamfer) {
     kind.insert(QStringLiteral("side"), state.choice(QStringLiteral("side")));
   } else if (drill) {
     kind.insert(QStringLiteral("peck"), state.checked(QStringLiteral("peck")));
@@ -1233,9 +1243,27 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       op.insert(QLatin1String(key), out);
     }
   };
-  group("depths", {{"top", {ValueKind::Length, MainWindow::tr("Top")}},
-                   {"bottom", {ValueKind::Length, MainWindow::tr("Bottom")}},
-                   {"step_down", {ValueKind::Length, MainWindow::tr("Step Down")}}});
+  // A 2D Chamfer goes as deep as its width asks, at each edge's height.
+  if (!chamfer) {
+    group("depths", {{"top", {ValueKind::Length, MainWindow::tr("Top")}},
+                     {"bottom", {ValueKind::Length, MainWindow::tr("Bottom")}},
+                     {"step_down", {ValueKind::Length, MainWindow::tr("Step Down")}}});
+  }
+  // A 2D Chamfer's Chamfer Width, Chamfer Tip Offset and Chamfer
+  // Clearance, each written only when set.
+  if (chamfer) {
+    QJsonObject values = op.value(QStringLiteral("kind")).toObject();
+    for (const auto& [id, key, label] :
+         {std::tuple{"chamfer_width", "width", MainWindow::tr("Chamfer Width")},
+          std::tuple{"chamfer_tip_offset", "tip_offset", MainWindow::tr("Chamfer Tip Offset")},
+          std::tuple{"chamfer_clearance", "clearance", MainWindow::tr("Chamfer Clearance")}}) {
+      const QJsonValue v = value(id, ValueKind::Length, label);
+      if (!v.isNull()) {
+        values.insert(QLatin1String(key), v);
+      }
+    }
+    op.insert(QStringLiteral("kind"), values);
+  }
   if ((contour || drill) && editingLegacyAutoBottom(state) &&
       state.checked(QStringLiteral("auto_bottom_from_selection"))) {
     op.insert(QStringLiteral("auto_bottom_from_selection"), true);
@@ -1434,7 +1462,7 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   } else if (edit) {
     op.insert(QStringLiteral("tabs"), QJsonValue(QJsonValue::Null));
   }
-  if (contour && state.checked(QStringLiteral("lead"))) {
+  if ((contour || chamfer) && state.checked(QStringLiteral("lead"))) {
     op.insert(QStringLiteral("lead"),
               QJsonObject{{QStringLiteral("radius"), value("lead_radius", ValueKind::Length, MainWindow::tr("Lead Radius"))}});
   } else if (edit) {
@@ -1442,7 +1470,7 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   }
   // The run on past the ends of an open outline cut beside it (the
   // tangential extension); empty: none.
-  if (contour) {
+  if (contour || chamfer) {
     const QJsonValue extension =
         value("tangential_extension", ValueKind::Length, MainWindow::tr("Tangential Extension"));
     if (!extension.isNull()) {
@@ -1523,7 +1551,7 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   }
   // The outlines cut on the other side of their line (mitcad#3018), by
   // number; none on the line.
-  if (contour) {
+  if (contour || chamfer) {
     const QJsonArray flipped = state.choice(QStringLiteral("side")) == QStringLiteral("on")
                                    ? QJsonArray()
                                    : flippedOutlineNumbers(state);
@@ -1794,6 +1822,16 @@ QString camAutoSource(const QJsonObject& entry, const CommandContext& context) {
   }
   if (source == QStringLiteral("bodies_top")) {
     return MainWindow::tr("Auto: the top of the bodies");
+  }
+  // A 2D Chamfer's values.
+  if (source == QStringLiteral("default")) {
+    return MainWindow::tr("Auto: the default");
+  }
+  if (source == QStringLiteral("sharp_tip")) {
+    return MainWindow::tr("Auto: below the chamfer, so that the sharp tip does not cut it");
+  }
+  if (source == QStringLiteral("flat_tip")) {
+    return MainWindow::tr("Auto: none, the tip is flat");
   }
   if (source == QStringLiteral("stock_bottom")) {
     return MainWindow::tr("Auto: the stock's bottom");
@@ -2433,7 +2471,9 @@ bool MainWindow::camChainOffered(const SelectionItem& item) const {
   // Only Contour's Outlines take edges as outlines: not the setup's axes,
   // not Drill's round edges (points), not another command's edges.
   return m_session && item.kind == SelectKind::Edge && !item.owner.isEmpty() && !item.name.isEmpty() &&
-         m_session->def().id == QStringLiteral("make.cam_contour") && m_session->activeAccepts(item);
+         (m_session->def().id == QStringLiteral("make.cam_contour") ||
+          m_session->def().id == QStringLiteral("make.cam_chamfer_2d")) &&
+         m_session->activeAccepts(item);
 }
 
 void MainWindow::selectCamEdgeChain(const SelectionItem& item) {
@@ -3124,6 +3164,7 @@ bool MainWindow::acceptCamSetup(const CommandState& state) {
 CommandDef MainWindow::camOperationCommand(const QString& type) {
   const bool drill = type == QStringLiteral("drill");
   const bool contour = type == QStringLiteral("contour");
+  const bool chamfer = type == QStringLiteral("chamfer_2d");
   const bool pocket = type == QStringLiteral("pocket");
   const bool facing = type == QStringLiteral("facing");
   const bool clearing = clears(type);
@@ -3145,6 +3186,9 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     def.keywords << QStringLiteral("hole") << QStringLiteral("peck");
   } else if (contour) {
     def.keywords << QStringLiteral("profile") << QStringLiteral("outline") << QStringLiteral("cut out");
+  } else if (chamfer) {
+    def.keywords << QStringLiteral("chamfer") << QStringLiteral("bevel") << QStringLiteral("deburr")
+                 << QStringLiteral("edge") << QStringLiteral("v-bit");
   } else if (facing) {
     def.keywords << QStringLiteral("face") << QStringLiteral("surface");
   } else if (surface) {
@@ -3177,6 +3221,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     picks = picks | SelectKind::Edge | SelectKind::SketchCurve;
     pickLabel = tr("Outlines");
     pickTip = tr("Faces, sketch profiles, edges or sketch curves the tool goes along");
+  } else if (chamfer) {
+    picks = picks | SelectKind::Edge | SelectKind::SketchCurve;
+    pickLabel = tr("Edges");
+    pickTip = tr("Top edges of walls, or faces and sketch profiles whose outlines are chamfered");
   } else if (type == QStringLiteral("pocket") || type == QStringLiteral("adaptive")) {
     // Pocket Selection: also chains of edges or sketch curves; an
     // open chain is an open pocket (with Stock Contours).
@@ -3336,7 +3384,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                                                                : QStringLiteral("plane"));
                               })
                           .withTooltip(pickTip);
-  if (contour) {
+  if (contour || chamfer) {
     // A click on a sketch text in Outlines: what to pick instead
     // (mitcad#2588), on the face, the diameter or a plane alike.
     geometry.withRefusedHint([](const SelectionItem& item, const CommandState&) {
@@ -3396,12 +3444,14 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       }
     };
   }
-  if (contour) {
-    def.inputs.append(choiceInput(QStringLiteral("side"), tr("Side"),
-                                  {{QStringLiteral("outside"), QStringLiteral("Outside")},
-                                   {QStringLiteral("inside"), QStringLiteral("Inside")},
-                                   {QStringLiteral("on"), QStringLiteral("On the Line")}},
-                                  QStringLiteral("outside"))
+  if (contour || chamfer) {
+    // A 2D Chamfer is cut outside or inside its edges, never on them.
+    QList<QPair<QString, QString>> sides{{QStringLiteral("outside"), QStringLiteral("Outside")},
+                                         {QStringLiteral("inside"), QStringLiteral("Inside")}};
+    if (contour) {
+      sides.append({QStringLiteral("on"), QStringLiteral("On the Line")});
+    }
+    def.inputs.append(choiceInput(QStringLiteral("side"), tr("Side"), sides, QStringLiteral("outside"))
                           .withOnChange(recheckTool)
                           .withTooltip(tr("Which side of the outline the tool runs on")));
     // An arrow halfway along each closed outline in the view, pointing to
@@ -3526,6 +3576,26 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                             .withTooltip(tr("Cuts only where the surface is at least this steep; empty: every slope")));
     }
   }
+  // A 2D Chamfer's size (in place of the depths: it goes as deep as its
+  // width asks, at each edge's own height).
+  if (chamfer) {
+    def.inputs.append(valueInput(QStringLiteral("chamfer_width"), tr("Chamfer Width"), ValueKind::Length, QString())
+                          .withHeading(tr("Chamfer"))
+                          .withAutoFromModel(worked("chamfer_width"))
+                          .withAutoSource(source("chamfer_width"))
+                          .withTooltip(tr("How wide the chamfer is across, from the edge")));
+    def.inputs.append(valueInput(QStringLiteral("chamfer_tip_offset"), tr("Chamfer Tip Offset"), ValueKind::Length,
+                                 QString())
+                          .withAutoFromModel(worked("chamfer_tip_offset"))
+                          .withAutoSource(source("chamfer_tip_offset"))
+                          .withTooltip(tr("How far the tool's tip goes below the chamfer")));
+    def.inputs.append(valueInput(QStringLiteral("chamfer_clearance"), tr("Chamfer Clearance"), ValueKind::Length,
+                                 QString())
+                          .withAutoFromModel(worked("chamfer_clearance"))
+                          .withAutoSource(source("chamfer_clearance"))
+                          .withTooltip(tr("How far the tool keeps from the part beside the chamfer")));
+  }
+  if (!chamfer) {
   def.inputs.append(valueInput(QStringLiteral("top"), tr("Top"), ValueKind::Length, QString())
                         .withHeading(tr("Depths"))
                         .withAutoFromModel(worked("top"))
@@ -3573,6 +3643,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withAutoSource(source("step_down"))
                           .withTooltip(stepTip));
   }
+  } // !chamfer
   // A Contour's or a Pocket's bottom depths cut finer (Finishing
   // Stepdowns), beside the Step Down.
   if (contour || pocket) {
@@ -3795,11 +3866,13 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
               .withVisible(rampsDown));
     }
   }
-  if (contour) {
-    const auto checked = [](const char* id) {
-      return [id](const CommandState& state) { return state.checked(QLatin1String(id)); };
-    };
+  const auto checked = [](const char* id) {
+    return [id](const CommandState& state) { return state.checked(QLatin1String(id)); };
+  };
+  if (contour || chamfer) {
+    // (A 2D Chamfer has no entry: its leads start their own heading.)
     def.inputs.append(checkInput(QStringLiteral("lead"), tr("Lead In and Out"))
+                          .withHeading(chamfer ? tr("Leads") : QString())
                           .withTooltip(tr("Arcs into and out of the wall")));
     def.inputs.append(valueInput(QStringLiteral("lead_radius"), tr("Lead Radius"), ValueKind::Length, QStringLiteral("2 mm"))
                           .withVisible(checked("lead")));
@@ -3811,6 +3884,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withVisible([](const CommandState& state) {
                             return state.choice(QStringLiteral("side")) != QStringLiteral("on");
                           }));
+  }
+  if (contour) {
     def.inputs.append(checkInput(QStringLiteral("tabs"), tr("Holding Tabs"))
                           .withHeading(tr("Tabs"))
                           .withTooltip(tr("Leaves bridges that hold the part in the stock")));
@@ -3967,6 +4042,13 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     if (kind.contains(QStringLiteral("side"))) {
       state.setChoice(QStringLiteral("side"), str(kind, "side"));
     }
+    // A 2D Chamfer's values.
+    loadCamValue(state, QStringLiteral("chamfer_width"), kind.value(QStringLiteral("width")), ValueKind::Length,
+                 context);
+    loadCamValue(state, QStringLiteral("chamfer_tip_offset"), kind.value(QStringLiteral("tip_offset")),
+                 ValueKind::Length, context);
+    loadCamValue(state, QStringLiteral("chamfer_clearance"), kind.value(QStringLiteral("clearance")),
+                 ValueKind::Length, context);
     state.setChecked(QStringLiteral("peck"), kind.value(QStringLiteral("peck")).toBool());
     state.setChecked(QStringLiteral("canned"), kind.value(QStringLiteral("canned_cycle")).toBool());
     // A rest machining's source (mitcad#2821); none written: the bigger

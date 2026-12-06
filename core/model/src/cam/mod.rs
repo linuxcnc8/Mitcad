@@ -1621,6 +1621,26 @@ pub enum OperationKind {
     },
     /// Offset loops clearing a region with its islands.
     Pocket,
+    /// 2D Chamfer: a chamfer mill (a V-bit) breaks the top edge of the
+    /// picked walls in one pass, its cone lying on the chamfer face, each
+    /// edge at its own height and on its `side` (outside a boss, inside a
+    /// hole; flipped outlines as a Contour's). Chamfer Width `width` (a
+    /// length, more than 0; 0.5 mm when left out), Chamfer Tip Offset
+    /// `tip_offset` (how far the tip goes below the chamfer, 0 or more;
+    /// left out, 0.5 mm for a sharp tip and 0 for a flat one) and Chamfer
+    /// Clearance `clearance` (how far the cone keeps from the part beside
+    /// the chamfer, 0 or more; 0 when left out).
+    #[serde(rename = "chamfer_2d")]
+    Chamfer2d {
+        #[serde(default = "outside")]
+        side: Side,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<CamValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tip_offset: Option<CamValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clearance: Option<CamValue>,
+    },
     /// Holes at points, in one go or in pecks (`chip_break`: pecks that
     /// back off a little instead of leaving the hole). `canned_cycle`
     /// allows the post to write the holes as the controller's drilling
@@ -1878,6 +1898,7 @@ impl OperationKind {
             OperationKind::Facing => "facing",
             OperationKind::Contour { .. } => "contour",
             OperationKind::Pocket => "pocket",
+            OperationKind::Chamfer2d { .. } => "chamfer_2d",
             OperationKind::Drill { .. } => "drill",
             OperationKind::Adaptive { .. } => "adaptive",
             OperationKind::Rest { .. } => "rest",
@@ -1950,6 +1971,9 @@ impl OperationKind {
 
     /// Whether a live tool on a lathe cuts it (mitcad#2067): facing,
     /// contours, pockets, adaptive clearing and drilling.
+    ///
+    /// (Not a 2D Chamfer: its cone is checked against the part's sections
+    /// on a mill's work plane.)
     pub fn cuts_live(&self) -> bool {
         matches!(
             self,
@@ -1961,12 +1985,22 @@ impl OperationKind {
         )
     }
 
+    /// The side a Contour or a 2D Chamfer cuts its outlines on (the
+    /// operations whose outlines are flipped one by one, mitcad#3018).
+    pub fn contour_side(&self) -> Option<Side> {
+        match self {
+            OperationKind::Contour { side } | OperationKind::Chamfer2d { side, .. } => Some(*side),
+            _ => None,
+        }
+    }
+
     /// The default name, before its number: `Pocket 2`.
     pub fn words(&self) -> &'static str {
         match self {
             OperationKind::Facing => "Facing",
             OperationKind::Contour { .. } => "Contour",
             OperationKind::Pocket => "Pocket",
+            OperationKind::Chamfer2d { .. } => "2D Chamfer",
             OperationKind::Drill { .. } => "Drill",
             OperationKind::Adaptive { .. } => "Adaptive",
             OperationKind::Rest { .. } => "Rest",
@@ -2373,6 +2407,19 @@ impl CamOperation {
                 out.extend(min_cutting_radius.iter().map(|v| (v, Length)));
                 out.extend(no_engagement_feed.iter().map(|v| (v, Length)));
             }
+            OperationKind::Chamfer2d {
+                width,
+                tip_offset,
+                clearance,
+                ..
+            } => {
+                out.extend(
+                    [width, tip_offset, clearance]
+                        .into_iter()
+                        .flatten()
+                        .map(|v| (v, Length)),
+                );
+            }
             _ => {}
         }
         // Turning (mitcad#1869).
@@ -2528,6 +2575,19 @@ impl CamOperation {
                 out.extend(optimal_load.iter_mut().map(|v| (v, Length)));
                 out.extend(min_cutting_radius.iter_mut().map(|v| (v, Length)));
                 out.extend(no_engagement_feed.iter_mut().map(|v| (v, Length)));
+            }
+            OperationKind::Chamfer2d {
+                width,
+                tip_offset,
+                clearance,
+                ..
+            } => {
+                out.extend(
+                    [width, tip_offset, clearance]
+                        .into_iter()
+                        .flatten()
+                        .map(|v| (v, Length)),
+                );
             }
             // Turning (mitcad#1869).
             OperationKind::TurnGroove { z_from, z_to, .. } => {
@@ -3054,15 +3114,30 @@ pub fn check_operation(op: &CamOperation) -> Result<(), String> {
     {
         return Err("An outline has 1 to 64 holding tabs.".to_owned());
     }
-    if op.tangential_extension.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
-        return Err("Only a Contour runs on past the ends of an open outline.".to_owned());
+    if op.tangential_extension.is_some()
+        && !matches!(
+            op.kind,
+            OperationKind::Contour { .. } | OperationKind::Chamfer2d { .. }
+        )
+    {
+        return Err(
+            "Only a Contour or a 2D Chamfer runs on past the ends of an open outline.".to_owned(),
+        );
     }
     if op.contour_ramp.is_some() && !matches!(op.kind, OperationKind::Contour { .. }) {
         return Err("Only a Contour ramps down its outlines.".to_owned());
     }
     // Outlines cut on their other side (mitcad#3018).
-    if !op.flipped_outlines.is_empty() && !matches!(op.kind, OperationKind::Contour { .. }) {
-        return Err("Only a Contour's outlines are flipped to their other side.".to_owned());
+    if !op.flipped_outlines.is_empty()
+        && !matches!(
+            op.kind,
+            OperationKind::Contour { .. } | OperationKind::Chamfer2d { .. }
+        )
+    {
+        return Err(
+            "Only a Contour's or a 2D Chamfer's outlines are flipped to their other side."
+                .to_owned(),
+        );
     }
     if op.flipped_outlines.contains(&0) {
         return Err("Flipped outlines are numbered from 1.".to_owned());

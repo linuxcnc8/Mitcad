@@ -26531,11 +26531,11 @@ and a bore in it inside.
   ascending, each once (given unsorted or twice, they are sorted and kept
   once); empty or left out: none, and the operation cuts as it did before
   this field existed (its toolpath, fingerprint and posted program
-  unchanged). Refused: on another operation than a Contour ("Only a
-  Contour's outlines are flipped to their other side."), 0 ("Flipped
-  outlines are numbered from 1."), in a lathe's live tool Contour
-  ("Outlines are flipped to their other side only in a Contour on a
-  mill."), and a number past the outlines ("A flipped outline is not one
+  unchanged). Refused: on another operation than a Contour or a 2D
+  Chamfer ("Only a Contour's or a 2D Chamfer's outlines are flipped to
+  their other side."), 0 ("Flipped outlines are numbered from 1."), in a
+  lathe's live tool Contour ("Outlines are flipped to their other side
+  only in a Contour or a 2D Chamfer on a mill."), and a number past the outlines ("A flipped outline is not one
   of the contour's outlines: take it out of Flipped Outlines.") when the
   operation is added, edited or moved and its outlines can be read, and
   by Generate (the outlines follow the design). With `side` `on` the
@@ -26944,7 +26944,7 @@ outline was refused unless cut on the line.
   outline, straight along its direction at each end, so it starts and
   ends clear of the part. Negative values are refused ("The tangential
   extension must be zero or more."); on any other operation than a
-  Contour: "Only a Contour runs on past the ends of an open outline."
+  Contour or a 2D Chamfer: "Only a Contour or a 2D Chamfer runs on past the ends of an open outline."
   Closed outlines ignore it. Cut outside, it must keep clear of the
   setup's bodies ([mitcad#3079](#a-contours-leads-and-extension-checked-against-the-part-mitcad3079)).
 - **Lead In and Out** (`lead`) on an open outline cut beside it: a quarter

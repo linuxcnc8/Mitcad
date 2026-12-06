@@ -3,6 +3,7 @@
 //! heights and a tool (docs/cam.md, "Operations"). All values are in the
 //! work coordinates (mm), Z up, the stock's top usually at Z 0.
 
+pub mod chamfer;
 pub mod contour;
 pub mod drill;
 pub mod face;
@@ -15,6 +16,7 @@ use crate::CamError;
 use crate::geom::POS_EPS;
 use crate::tool::{Cutting, Tool, ToolShape};
 
+pub use chamfer::{ChamferEdge, ChamferOp, chamfer, chamfer_check_heights};
 pub use contour::{ContourOp, Side, contour};
 pub use drill::{DrillOp, drill};
 pub use face::{FaceOp, face};

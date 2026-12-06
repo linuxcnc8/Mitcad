@@ -7503,7 +7503,7 @@ collapse as the toolbar panel's do).
 | 3D Print › Prepare | **Print Analysis** (`inspect.print_analysis`, its home; also in Solid › Inspect), a button; **Split for Print Bed** (`make.split_for_bed`, mitcad#2691, [Split for Print Bed](#split-for-print-bed)), a button labelled **Split** (a word of its name, mitcad#2691) |
 | Laser › Export | **Export Flat Pattern…** (`sheet.export_dxf`), **Export Bend Table…** (`sheet.export_bend_table`), and **Export Face as DXF…** (`make.export_face_dxf`), each a button |
 | CNC › Setup | **New Setup** (`make.cam_setup`, a button), **Machines and Tools…** (`make.cam_machines`); [The CNC group](#the-cnc-group) |
-| CNC › 2D Milling | **Facing**, **Contour** (a button), **Pocket**, **Adaptive Clearing**, **Rest Machining**, **Drill** (`make.cam_facing`, `make.cam_contour`, `make.cam_pocket`, `make.cam_adaptive`, `make.cam_rest`, `make.cam_drill`) |
+| CNC › 2D Milling | **Facing**, **Contour** (a button), **2D Chamfer**, **Pocket**, **Adaptive Clearing**, **Rest Machining**, **Drill** (`make.cam_facing`, `make.cam_contour`, `make.cam_chamfer_2d`, `make.cam_pocket`, `make.cam_adaptive`, `make.cam_rest`, `make.cam_drill`) |
 | CNC › 3D Milling | **3D Roughing** (a button), **Raster Finishing**, **Waterline Finishing** (`make.cam_roughing_3d`, `make.cam_raster_finish`, `make.cam_waterline_finish`) |
 | CNC › Turning | the lathe's **Turn Facing**, **Turn Roughing** (a button), **Turn Finishing**, **Grooving**, **Parting Off**, **Threading** (`make.cam_turn_face`, `make.cam_turn_rough`, `make.cam_turn_finish`, `make.cam_turn_groove`, `make.cam_turn_part_off`, `make.cam_turn_thread`, mitcad#1869) |
 | CNC › Toolpath | **Generate** (`make.cam_generate`, a button), **Simulate** (`make.cam_simulate`, a button), **Post Process…** (`make.cam_post`) |
@@ -12296,7 +12296,7 @@ tabs](#the-make-tabs)):
 | Group | Commands (ids) |
 |---|---|
 | Setup | **New Setup** (`make.cam_setup`, a button), **Machines and Tools…** (`make.cam_machines`) |
-| 2D Milling | **Facing** (`make.cam_facing`), **Contour** (`make.cam_contour`, a button), **Pocket** (`make.cam_pocket`), **Adaptive Clearing** (`make.cam_adaptive`), **Rest Machining** (`make.cam_rest`), **Drill** (`make.cam_drill`) |
+| 2D Milling | **Facing** (`make.cam_facing`), **Contour** (`make.cam_contour`, a button), **2D Chamfer** (`make.cam_chamfer_2d`), **Pocket** (`make.cam_pocket`), **Adaptive Clearing** (`make.cam_adaptive`), **Rest Machining** (`make.cam_rest`), **Drill** (`make.cam_drill`) |
 | 3D Milling | **3D Roughing** (`make.cam_roughing_3d`, a button), **Raster Finishing** (`make.cam_raster_finish`), **Waterline Finishing** (`make.cam_waterline_finish`) |
 | Turning | on a lathe ([Turning in the CNC group](#turning-in-the-cnc-group-mitcad1869)) **Turn Facing** (`make.cam_turn_face`), **Turn Roughing** (`make.cam_turn_rough`, a button), **Turn Finishing** (`make.cam_turn_finish`), **Grooving** (`make.cam_turn_groove`), **Parting Off** (`make.cam_turn_part_off`), **Threading** (`make.cam_turn_thread`) |
 | Toolpath | **Generate** (`make.cam_generate`, a button), **Simulate** (`make.cam_simulate`, a button), **Post Process…** (`make.cam_post`) |
@@ -12383,7 +12383,13 @@ every program starts with the same notice as comments.
   left click still toggles one edge); Areas of Pocket,
   Adaptive Clearing and Rest Machining, planar faces and profiles; Holes
   of Drill, vertices, sketch and construction points, cylindrical faces,
-  circular edges, each a `point` input), Side (Contour), Flipped Outlines
+  circular edges, each a `point` input; Edges of 2D Chamfer, as Contour's
+  Outlines, Select Chain too), Side (Contour; 2D Chamfer Outside or
+  Inside), the Chamfer heading of 2D Chamfer in place of Depths (Chamfer
+  Width, Chamfer Tip Offset, Chamfer Clearance, their Auto values from
+  `cam_operation_auto`; its Leads heading: Lead In and Out, Lead Radius,
+  Tangential Extension; a chamfer mill first as its Tool, an engraving
+  cutter else), Flipped Outlines
   (Contour with Side Outside or Inside, mitcad#3018: the numbers of the
   outlines cut on the other side, as text `2, 3`; an arrow halfway along
   each closed outline and each open one whose part side can be told (mitcad#3016) in the view, from the `cam_contour_outlines` query,
