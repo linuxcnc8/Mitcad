@@ -6,7 +6,8 @@
 //! that copies the rest, a field given back to the library; a save over
 //! another refused; a design's copy marked when its crib changed and
 //! updated in one undo step; a library taken out leaves its entries
-//! working.
+//! working; a library built from the cribs, its entries linked with
+//! their values unchanged.
 
 use serde_json::{Value, json};
 
@@ -349,6 +350,164 @@ fn a_whole_machine_saved_keeps_the_entries_edits_as_their_own() {
     assert!(
         profile.iter().any(|p| p == &json!([4.0, 20.0])),
         "{profile:?}"
+    );
+    remove_temp(&project);
+}
+
+#[test]
+fn a_library_built_from_the_cribs_links_them_without_a_value_changed() {
+    let project = unique_temp_dir("standard-tool-library-from-cribs");
+    let folder = project.display().to_string();
+    let mut doc = machined();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_machine_to_library", "machine": "router", "library": "project",
+               "project": folder}),
+    );
+    let read = |doc: &mitcad_model::Document<mitcad_model::testing::MockKernel>, id: &str| {
+        query(
+            doc,
+            json!({"query": "cam_library_machine", "library": "project", "id": id,
+                   "project": folder}),
+        )["machine"]
+            .clone()
+    };
+    // A second crib with the router's tools, T1 sticking out further.
+    let mut second = read(&doc, "router");
+    second["id"] = json!("router2");
+    let longer = second["tools"]["tools"][0]["length"].as_f64().unwrap() + 5.0;
+    second["tools"]["tools"][0]["length"] = json!(longer);
+    command(
+        &mut doc,
+        json!({"cmd": "cam_library_put", "library": "project", "project": folder,
+               "machine": second}),
+    );
+    let before = (read(&doc, "router"), read(&doc, "router2"));
+
+    // Two groups: T1 of both (router2's stick-out its own), T2 of both.
+    let groups = query(
+        &doc,
+        json!({"query": "cam_crib_groups", "library": "project", "project": folder}),
+    );
+    let groups = groups["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "{groups:?}");
+    let owns: Vec<Value> = groups[0]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| json!([m["machine"], m["number"], m["own"]]))
+        .collect();
+    assert_eq!(
+        owns,
+        vec![json!(["router", 1, []]), json!(["router2", 1, ["length"]])]
+    );
+
+    let refs =
+        |n: u64| json!([{"machine": "router", "number": n}, {"machine": "router2", "number": n}]);
+    let built = command(
+        &mut doc,
+        json!({"cmd": "cam_tool_library_from_cribs", "library": "project", "project": folder,
+               "file": "shop", "name": "Shop", "new": true, "groups": [refs(1), refs(2)]}),
+    );
+    assert_eq!(built["linked"], json!(4));
+    assert_eq!(built["tools"].as_array().unwrap().len(), 2);
+    let library = &libraries(&doc, &folder)["libraries"][0];
+    assert_eq!(library["tools"].as_array().unwrap().len(), 2);
+
+    // Every value as it was; only the source and own values added.
+    for (id, then) in [("router", &before.0), ("router2", &before.1)] {
+        let now = read(&doc, id);
+        for (a, b) in now["tools"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(then["tools"]["tools"].as_array().unwrap())
+        {
+            let mut a = a.clone();
+            assert_eq!(a["source"]["file"], json!("shop"));
+            a.as_object_mut().unwrap().remove("source");
+            a.as_object_mut().unwrap().remove("own");
+            assert_eq!(&a, b, "{id}");
+        }
+        let changes = query(
+            &doc,
+            json!({"query": "cam_crib_changes", "library": "project", "project": folder,
+                   "machine": id}),
+        );
+        for tool in changes["tools"].as_array().unwrap() {
+            assert_eq!(tool["status"], json!("up_to_date"), "{id}: {tool}");
+        }
+    }
+    assert_eq!(
+        read(&doc, "router2")["tools"]["tools"][0]["own"],
+        json!(["length"])
+    );
+
+    // Linked now: not offered again, and refused.
+    let again = query(
+        &doc,
+        json!({"query": "cam_crib_groups", "library": "project", "project": folder}),
+    );
+    assert_eq!(again["groups"], json!([]));
+    assert!(
+        refused(
+            &mut doc,
+            json!({"cmd": "cam_tool_library_from_cribs", "library": "project",
+                   "project": folder, "file": "shop", "groups": [refs(1)]})
+        )
+        .contains("from a tool library already")
+    );
+    remove_temp(&project);
+}
+
+#[test]
+fn crib_groups_never_join_two_tools_of_one_machine_or_other_names() {
+    let project = unique_temp_dir("standard-tool-library-groups");
+    let folder = project.display().to_string();
+    let mut doc = machined();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_machine_to_library", "machine": "router", "library": "project",
+               "project": folder}),
+    );
+    let read = query(
+        &doc,
+        json!({"query": "cam_library_machine", "library": "project", "id": "router",
+               "project": folder}),
+    )["machine"]
+        .clone();
+    // T7 as T1 (an up-cut beside a down-cut bit), T8 as T1 named otherwise.
+    let mut machine = read.clone();
+    let mut twin = machine["tools"]["tools"][0].clone();
+    twin["number"] = json!(7);
+    machine["tools"]["tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(twin.clone());
+    twin["number"] = json!(8);
+    twin["name"] = json!("Something else");
+    machine["tools"]["tools"].as_array_mut().unwrap().push(twin);
+    command(
+        &mut doc,
+        json!({"cmd": "cam_library_put", "library": "project", "project": folder,
+               "machine": machine}),
+    );
+    let groups = query(
+        &doc,
+        json!({"query": "cam_crib_groups", "library": "project", "project": folder}),
+    );
+    for group in groups["groups"].as_array().unwrap() {
+        assert_eq!(group["members"].as_array().unwrap().len(), 1, "{group}");
+    }
+    assert!(
+        refused(
+            &mut doc,
+            json!({"cmd": "cam_tool_library_from_cribs", "library": "project",
+                   "project": folder, "file": "shop", "name": "Shop", "new": true,
+                   "groups": [[{"machine": "router", "number": 1},
+                               {"machine": "router", "number": 7}]]})
+        )
+        .contains("a machine holds a tool once")
     );
     remove_temp(&project);
 }

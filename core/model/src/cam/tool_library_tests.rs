@@ -213,3 +213,35 @@ fn a_library_tool_without_machine_defaults_leaves_the_cribs() {
     assert_eq!(status, CribStatus::LibraryChanged);
     assert_eq!(changes[0].field, "holder");
 }
+
+#[test]
+fn the_same_tool_in_two_cribs_makes_one_library_tool() {
+    // Within a thousandth: the same tool; another diameter is not.
+    let a = tool(json!({"holder": "ER32", "length": 35}));
+    let b = tool(json!({"diameter": 10.0004, "holder": "ER32", "length": 40, "name": "ten"}));
+    let c = tool(json!({"holder": "ER25", "name": "ten"}));
+    assert_eq!(same_tool_key(&a), same_tool_key(&b));
+    assert_ne!(
+        same_tool_key(&a),
+        same_tool_key(&tool(json!({"diameter": 10.01})))
+    );
+    // The name most of them have; the holder they do not share is left to
+    // each crib, the first one's stick-out kept.
+    let made = group_library_tool(&[&a, &b, &c]);
+    assert_eq!(made.name, "ten");
+    assert_eq!(made.holder, None);
+    assert_eq!(made.length, 35.0);
+    assert_eq!(made.number, 0);
+    let shared = group_library_tool(&[&a, &b]);
+    assert_eq!(shared.holder.as_deref(), Some("ER32"));
+    // Linked: the values as they were, the differences its own.
+    let lib = LibraryTool {
+        id: "t-1".to_owned(),
+        version: 1,
+        tool: shared,
+    };
+    let linked = linked_entry(&b, &lib, CamLibrary::User, "shop");
+    assert_eq!(linked.own, vec!["name", "diameter", "length"]);
+    assert_eq!(linked.length, 40.0);
+    assert_eq!(linked.source.as_ref().map(|s| s.tool.as_str()), Some("t-1"));
+}

@@ -16,7 +16,7 @@ use mitcad_model::Document;
 use mitcad_model::cam::engine::{self, Units};
 use mitcad_model::cam::library::{CamLibrary, EXAMPLES};
 use mitcad_model::cam::tool_files::ToolRenumber;
-use mitcad_model::cam::tool_library::LibraryToolRef;
+use mitcad_model::cam::tool_library::{CribToolRef, LibraryToolRef};
 use mitcad_model::cam::{
     CamInput, CamMachine, CamOperationInput, CamSetupInput, CamTool, CamToolInput, SetupRef,
 };
@@ -256,6 +256,28 @@ named_enum! {
             number: u32,
             /// A tool field (`length`, `holder`, `cutting`...).
             field: String,
+            #[serde(default)]
+            expected_version: Option<u32>,
+        },
+        // A standard library built from the cribs' tools, each entry
+        // linked to its library tool without a value changed.
+        "cam_tool_library_from_cribs" => ToolLibraryFromCribs {
+            /// The cribs' and the standard library's library: `user` or
+            /// `project`.
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            /// The standard library's file id.
+            file: String,
+            /// A new library's name (`new`).
+            #[serde(default)]
+            name: Option<String>,
+            /// Makes the file (refused when it is there); else the tools
+            /// are added to it.
+            #[serde(default)]
+            new: bool,
+            /// Each group: the same tool in several cribs (`cam_crib_groups`).
+            groups: Vec<Vec<CribToolRef>>,
             #[serde(default)]
             expected_version: Option<u32>,
         },
@@ -700,6 +722,23 @@ pub(super) fn run_cam_command<K: Kernel>(
             )?;
             json!({"version": version})
         }
+        CamCommand::ToolLibraryFromCribs {
+            library: of,
+            project,
+            file,
+            name,
+            new,
+            groups,
+            expected_version,
+        } => doc.build_cam_tool_library_from_cribs(
+            library(&of)?,
+            project.as_deref().map(Path::new),
+            &file,
+            name.as_deref(),
+            new,
+            &groups,
+            expected_version,
+        )?,
         CamCommand::DesignToolUpdate {
             machine,
             numbers,
@@ -758,6 +797,28 @@ pub(super) struct ToolLibrariesQuery {
 /// The `cam_tool_libraries` query: the standard libraries.
 pub(super) fn tool_libraries<K: Kernel>(doc: &Document<K>, query: &ToolLibrariesQuery) -> Value {
     doc.cam_tool_libraries_json(query.project.as_deref().map(Path::new))
+}
+
+/// The `cam_crib_groups` query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CribGroupsQuery {
+    /// The cribs' library: `user` or `project`.
+    library: String,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// The `cam_crib_groups` query: the cribs' tools not from a library,
+/// grouped by the same tool.
+pub(super) fn crib_groups<K: Kernel>(
+    doc: &Document<K>,
+    query: &CribGroupsQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_crib_groups_json(
+        library(&query.library)?,
+        query.project.as_deref().map(Path::new),
+    )?)
 }
 
 /// The `cam_crib_changes` query.

@@ -12820,6 +12820,19 @@ every program starts with the same notice as comments.
   Crib (asks). This Design: Same as crib / Crib changed / Not in crib and
   the operations; **Update from Crib…** (the same dialog with the
   operations that regenerate; `cam_design_tool_update`, one undo step).
+  **Build from Cribs…** (`camToolLibraryFromCribs`, `camFromCribsDialog`):
+  your machines' tools not from a library (lathe tools left out), the same
+  tool of the same name grouped (never two of one machine), shown with what
+  each machine's tool would keep as its own; the checked groups become
+  library tools of a new library (`camFromCribsName`) or one chosen
+  (`camFromCribsTarget`), each machine's tool linked with its values
+  unchanged (`cam_crib_groups`, `cam_tool_library_from_cribs`). **Import
+  Tools…** (`camToolLibraryImport`): a tool library exported as JSON, a `.tools`
+  file, a tools or machine file read (`cam_tools_read`), its milling tools
+  added to the library shown after asking. Logged `CAM tool library: crib
+  groups N`, `… build from cribs asked: N group(s), M tool(s)`, `… Made N
+  library tool(s) …`, `… import read <file>: N tool(s), M skipped`, `…
+  Imported N tool(s) from <file> into <library>.`
   **Add Tool / Edit Tool** for every tool, in Tool Library… and
   Machines and Tools… alike (`cam/CamToolEditor.cpp`, `camToolEditor`;
   the old single-form dialog is gone): tabs Cutter (`camToolShape`, a router bit's profile (no bearing),

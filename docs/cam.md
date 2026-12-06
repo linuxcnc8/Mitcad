@@ -355,6 +355,12 @@ groove. The face the router sits on must face up the setup's Z.
   and own values, update a crib from its library or a design from its crib after seeing every
   changed value, and give an own value back to the library. Machines and Tools… still edits
   the cribs' tools as before.
+- **Build from Cribs…** makes library tools of your machines' tools: the same tool of the same
+  name in several machines becomes one library tool (never two tools of one machine: an up-cut
+  and a down-cut bit look alike), each machine's tool linked with its values unchanged and the
+  fields where it differs (stick-out, a name) kept as its own; a holder or speeds the machines do
+  not share stay each machine's. **Import Tools…** adds a file's milling tools (a tool
+  library, `.tools`, a tools or machine file) to the library shown.
 - Its **Add Tool / Edit Tool** (also Machines and Tools…') has tabs: Cutter, Insert (a
   turning tool or boring bar: ISO insert and holder codes, angles, hand, back angle), Shaft,
   Holder, Cutting Data and Info, with a live picture (a router bit's profile, a lathe tool's

@@ -98,6 +98,11 @@ private:
   void newLibrary();
   void renameLibrary();
   void deleteLibrary();
+  // Getting started: a library from the cribs' tools (`cam_crib_groups`,
+  // `cam_tool_library_from_cribs`), a file's tools into the library shown
+  // (`cam_tools_read`).
+  void buildFromCribs();
+  void importTools();
   void newTool();
   void editTool();
   void duplicateTools();
@@ -154,6 +159,8 @@ private:
   QPushButton* m_newLibrary = nullptr;
   QPushButton* m_renameLibrary = nullptr;
   QPushButton* m_deleteLibrary = nullptr;
+  QPushButton* m_fromCribs = nullptr;
+  QPushButton* m_importTools = nullptr;
   QLabel* m_heading = nullptr;
   QComboBox* m_kindFilter = nullptr;
   QLineEdit* m_search = nullptr;

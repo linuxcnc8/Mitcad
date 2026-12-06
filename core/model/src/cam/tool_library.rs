@@ -20,12 +20,16 @@
 //!   in a field it does not keep as its own. An update shows those fields
 //!   first and changes nothing by itself; a design's copy follows its
 //!   crib the same way ([`crate::document`], `cam_design_tool_changes`).
+//! - **A library from the cribs**: the cribs' tools that are the same tool
+//!   ([`same_tool_key`]) grouped, one library tool made per group
+//!   ([`group_library_tool`]) and each crib entry linked to it
+//!   ([`linked_entry`]) without changing a value.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::library::{CamLibrary, MAX_FILE};
 use super::{CamTool, MAX_NAME, ToolSource, valid_id};
@@ -517,6 +521,99 @@ pub fn entry_back_to_library(
         s.version = e.version;
     }
     Ok(out)
+}
+
+// A standard library built from the cribs' tools.
+
+/// The fields that make two crib tools the same tool of a standard
+/// library: the kind with its values and the cutter's sizes (stick-out,
+/// holder, speeds, name and the rest may differ: they become the entries'
+/// own values).
+pub const SAME_TOOL_FIELDS: &[&str] = &[
+    "shape",
+    "diameter",
+    "shank_diameter",
+    "flute_length",
+    "flutes",
+    "neck",
+];
+
+/// A crib's tool by its machine and number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CribToolRef {
+    pub machine: String,
+    pub number: u32,
+}
+
+/// Numbers to a thousandth (of a millimetre or a degree).
+fn rounded(value: &Value) -> Value {
+    match value {
+        Value::Number(n) => n
+            .as_f64()
+            .map_or_else(|| value.clone(), |x| json!((x * 1000.0).round() / 1000.0)),
+        Value::Array(a) => Value::Array(a.iter().map(rounded).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), rounded(v))).collect()),
+        other => other.clone(),
+    }
+}
+
+/// What two crib tools share when they are the same tool: their
+/// [`SAME_TOOL_FIELDS`] to a thousandth.
+pub fn same_tool_key(tool: &CamTool) -> String {
+    let f = fields(tool);
+    let key: Map<String, Value> = SAME_TOOL_FIELDS
+        .iter()
+        .map(|k| ((*k).to_owned(), rounded(&f[*k])))
+        .collect();
+    Value::Object(key).to_string()
+}
+
+/// The library tool a group of the same crib tools makes: the first one's
+/// values with the name most of them have; the holder and the speeds and
+/// feeds only when they all have the same (else each crib keeps its own,
+/// [`MACHINE_DEFAULTS`]).
+pub fn group_library_tool(members: &[&CamTool]) -> CamTool {
+    let first = members[0];
+    let mut kept = as_library_tool(first);
+    let mut most = 0;
+    for m in members {
+        let n = members.iter().filter(|o| o.name == m.name).count();
+        if n > most {
+            most = n;
+            kept.name = m.name.clone();
+        }
+    }
+    if members.iter().any(|m| m.holder != first.holder) {
+        kept.holder = None;
+    }
+    if members.iter().any(|m| m.cutting != first.cutting) {
+        kept.cutting = None;
+    }
+    kept
+}
+
+/// A crib entry linked to a library tool made from it: its values as they
+/// are, naming the library tool, keeping as its own every field where it
+/// differs from it.
+pub fn linked_entry(
+    entry: &CamTool,
+    library_tool: &LibraryTool,
+    library: CamLibrary,
+    file: &str,
+) -> CamTool {
+    let mut out = entry.clone();
+    out.source = Some(ToolSource {
+        library: library.id().to_owned(),
+        file: file.to_owned(),
+        tool: library_tool.id.clone(),
+        version: library_tool.version,
+    });
+    out.own = library_differences(entry, &library_tool.tool)
+        .into_iter()
+        .map(|c| c.field)
+        .collect();
+    out
 }
 
 #[cfg(test)]

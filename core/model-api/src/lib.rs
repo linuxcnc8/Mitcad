@@ -1963,6 +1963,7 @@ named_enum! {
         // against their cribs.
         "cam_tool_libraries" => CamToolLibraries(cam::ToolLibrariesQuery),
         "cam_crib_changes" => CamCribChanges(cam::CribChangesQuery),
+        "cam_crib_groups" => CamCribGroups(cam::CribGroupsQuery),
         "cam_design_tool_changes" => CamDesignToolChanges(cam::DesignToolChangesQuery),
         "cam_tools_read" => CamToolsRead(cam::ToolsReadQuery),
         "cam_tools_place" => CamToolsPlace(cam::ToolsPlaceQuery),
@@ -3087,6 +3088,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamToolUses(query) => cam::tool_uses(self, &query),
             Query::CamToolLibraries(query) => cam::tool_libraries(self, &query),
             Query::CamCribChanges(query) => cam::crib_changes(self, &query)?,
+            Query::CamCribGroups(query) => cam::crib_groups(self, &query)?,
             Query::CamDesignToolChanges(query) => cam::design_tool_changes(self, &query)?,
             Query::CamToolsRead(query) => cam::tools_read(self, &query)?,
             Query::CamToolsPlace(query) => cam::tools_place(self, query),

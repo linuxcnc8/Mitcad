@@ -12,6 +12,10 @@
 //!   tool with the fields that differ (`cam_crib_changes`), entries updated
 //!   from the library (`cam_crib_update`), and a field given back to the
 //!   library (`cam_crib_back_to_library`).
+//! - **A library from the cribs**: the cribs' tools that are not from a
+//!   library, grouped by the same tool (`cam_crib_groups`), and a standard
+//!   library made or added to from the groups chosen, each entry linked to
+//!   its library tool without a value changed (`cam_tool_library_from_cribs`).
 //! - **The design's copy** of a machine against its crib
 //!   (`cam_design_tool_changes`) and tools updated from it
 //!   (`cam_design_tool_update`, one undo step; the operations that cut with
@@ -29,8 +33,8 @@ use super::super::{Document, ModelError, invalid};
 use crate::cam::library::{self, CamLibrary, LibraryMachine};
 use crate::cam::tool_files;
 use crate::cam::tool_library::{
-    self as tl, CribStatus, LibraryTool, LibraryToolRef, ToolLibrary, as_library_tool, crib_entry,
-    crib_status,
+    self as tl, CribStatus, CribToolRef, LibraryTool, LibraryToolRef, ToolLibrary, as_library_tool,
+    crib_entry, crib_status,
 };
 use crate::cam::{CamMachine, CamTool, CamToolInput, MAX_TOOLS, OperationKind};
 use crate::kernel::Kernel;
@@ -103,6 +107,42 @@ fn source_tool<'a>(
         .iter()
         .find(|l| l.id == source.file)
         .and_then(|l| l.get(&source.tool))
+}
+
+/// The cribs' tools that could join a standard library: not from one
+/// already and not lathe tools, grouped by the same tool
+/// ([`tl::same_tool_key`]) of the same name (case and spaces aside), never
+/// two of one machine (an up-cut and a down-cut bit look the same to the
+/// model: a machine holding both holds two tools), in the order they are
+/// first met (machines by id, tools by number): (machine index, tool) per
+/// member.
+fn crib_groups(machines: &[LibraryMachine]) -> Vec<Vec<(usize, &CamTool)>> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut groups: Vec<Vec<(usize, &CamTool)>> = Vec::new();
+    for (m, machine) in machines.iter().enumerate() {
+        for tool in &machine.tools.tools {
+            if tool.source.is_some() || tool.shape.is_turning() {
+                continue;
+            }
+            let name: String = tool
+                .name
+                .to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let key = format!("{name}\n{}", tl::same_tool_key(tool));
+            let found = (0..groups.len())
+                .find(|&i| keys[i] == key && groups[i].iter().all(|(other, _)| *other != m));
+            match found {
+                Some(i) => groups[i].push((m, tool)),
+                None => {
+                    keys.push(key);
+                    groups.push(vec![(m, tool)]);
+                }
+            }
+        }
+    }
+    groups
 }
 
 fn library_json(l: &ToolLibrary) -> Value {
@@ -312,6 +352,204 @@ impl<K: Kernel> Document<K> {
         )
         .map_err(invalid)?;
         Ok((placed.to, version))
+    }
+
+    /// The `cam_crib_groups` query: the tools of a library's cribs that are
+    /// not from a standard library (lathe tools left out), grouped by the
+    /// same tool of the same name, never two of one machine, `{groups: [{tool, members: [{machine, machine_name,
+    /// number, name, own: [field]}]}]}`: `tool` the library tool the group
+    /// would make, `own` the fields a member would keep as its own.
+    pub fn cam_crib_groups_json(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+    ) -> Result<Value, ModelError> {
+        let folder = folder(kind, project)?;
+        let (machines, _) = library::read_library(kind, &folder);
+        let groups: Vec<Value> = crib_groups(&machines)
+            .iter()
+            .map(|group| {
+                let tools: Vec<&CamTool> = group.iter().map(|(_, t)| *t).collect();
+                let made = LibraryTool {
+                    id: String::new(),
+                    version: 1,
+                    tool: tl::group_library_tool(&tools),
+                };
+                let members: Vec<Value> = group
+                    .iter()
+                    .map(|(m, t)| {
+                        let linked = tl::linked_entry(t, &made, kind, "");
+                        json!({
+                            "machine": machines[*m].id,
+                            "machine_name": machines[*m].machine.name,
+                            "number": t.number,
+                            "name": t.name,
+                            "own": linked.own,
+                        })
+                    })
+                    .collect();
+                json!({"tool": made.tool, "members": members})
+            })
+            .collect();
+        Ok(json!({"groups": groups}))
+    }
+
+    /// Builds a standard library from crib tools
+    /// (`cam_tool_library_from_cribs`): one library tool per group of
+    /// `groups` (the same tool in the cribs of library `kind`, none from a
+    /// library yet), into the library file `file` (made, named `name`, when
+    /// `new`), and every member linked to it: its values unchanged, the
+    /// fields where it differs kept as its own, so nothing cuts or posts
+    /// differently. Returns `{file, version, tools: [id], linked,
+    /// machines: [{machine, version}]}`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_cam_tool_library_from_cribs(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        file: &str,
+        name: Option<&str>,
+        new: bool,
+        groups: &[Vec<CribToolRef>],
+        expected: Option<u32>,
+    ) -> Result<Value, ModelError> {
+        let folder = folder(kind, project)?;
+        let (machines, _) = library::read_library(kind, &folder);
+        // Every member found, not from a library, in one group only, and
+        // each group the same tool.
+        let mut seen: Vec<&CribToolRef> = Vec::new();
+        let mut found: Vec<Vec<(usize, &CamTool)>> = Vec::new();
+        for group in groups {
+            if group.is_empty() {
+                return Err(invalid("A group of tools is empty."));
+            }
+            let mut members = Vec::new();
+            for r in group {
+                if seen.contains(&r) {
+                    return Err(invalid(format!(
+                        "Tool {} of {} is in two groups.",
+                        r.number, r.machine
+                    )));
+                }
+                seen.push(r);
+                let m = machines
+                    .iter()
+                    .position(|m| m.id == r.machine)
+                    .ok_or_else(|| invalid(format!("The library has no machine {}.", r.machine)))?;
+                let tool = machines[m].tools.get(r.number).ok_or_else(|| {
+                    invalid(format!(
+                        "The machine {} has no tool {}.",
+                        r.machine, r.number
+                    ))
+                })?;
+                if tool.source.is_some() {
+                    return Err(invalid(format!(
+                        "Tool {} of {} is from a tool library already.",
+                        r.number, r.machine
+                    )));
+                }
+                if tool.shape.is_turning() {
+                    return Err(invalid("A standard library holds milling tools only."));
+                }
+                if members.iter().any(|(other, _)| *other == m) {
+                    return Err(invalid(format!(
+                        "Two tools of {} are in one group: a machine holds a tool once.",
+                        r.machine
+                    )));
+                }
+                members.push((m, tool));
+            }
+            let key = tl::same_tool_key(members[0].1);
+            if let Some((m, t)) = members.iter().find(|(_, t)| tl::same_tool_key(t) != key) {
+                return Err(invalid(format!(
+                    "Tool {} of {} is not the same tool as the rest of its group.",
+                    t.number, machines[*m].id
+                )));
+            }
+            found.push(members);
+        }
+        // The library: made, or the tools added to it.
+        let (mut tools, library_name, read_version) = if new {
+            let name = name.map(str::trim).unwrap_or_default();
+            if name.is_empty() {
+                return Err(invalid("A tool library needs a name."));
+            }
+            (Vec::new(), name.to_owned(), 0)
+        } else {
+            let (_, item) = tool_library(kind, file, project)?;
+            (item.tools, item.name, item.version)
+        };
+        if tools.len() + found.len() > tl::MAX_LIBRARY_TOOLS {
+            return Err(invalid(format!(
+                "A standard library holds at most {} tools.",
+                tl::MAX_LIBRARY_TOOLS
+            )));
+        }
+        let mut made = Vec::new();
+        for members in &found {
+            let mut id = tl::new_tool_id();
+            while tools.iter().any(|t: &LibraryTool| t.id == id) {
+                id = tl::new_tool_id();
+            }
+            let group: Vec<&CamTool> = members.iter().map(|(_, t)| *t).collect();
+            let tool = LibraryTool {
+                id,
+                version: 1,
+                tool: tl::group_library_tool(&group),
+            };
+            tools.push(tool.clone());
+            made.push(tool);
+        }
+        let (_, version) = tl::write_tool_library(
+            &folder,
+            file,
+            &library_name,
+            &tools,
+            Some(if new {
+                0
+            } else {
+                expected.unwrap_or(read_version)
+            }),
+        )
+        .map_err(invalid)?;
+        // The cribs: each machine written once, its members linked.
+        let mut written = Vec::new();
+        let mut linked = 0;
+        for (m, machine) in machines.iter().enumerate() {
+            let mut kept = as_machine(machine);
+            let mut changed = false;
+            for (members, tool) in found.iter().zip(&made) {
+                for (_, entry) in members.iter().filter(|(i, _)| *i == m) {
+                    if let Some(slot) = kept
+                        .tools
+                        .tools
+                        .iter_mut()
+                        .find(|t| t.number == entry.number)
+                    {
+                        *slot = tl::linked_entry(entry, tool, kind, file);
+                        changed = true;
+                        linked += 1;
+                    }
+                }
+            }
+            if changed {
+                let (_, v) = library::write_machine_expecting(
+                    &folder,
+                    &machine.id,
+                    &kept,
+                    Some(machine.version),
+                )
+                .map_err(invalid)?;
+                written.push(json!({"machine": machine.id, "version": v}));
+            }
+        }
+        Ok(json!({
+            "file": file,
+            "version": version,
+            "tools": made.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+            "linked": linked,
+            "machines": written,
+        }))
     }
 
     /// The `cam_crib_changes` query: how each tool of a crib stands to its
