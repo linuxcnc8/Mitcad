@@ -16,6 +16,7 @@ use mitcad_model::Document;
 use mitcad_model::cam::engine::{self, Units};
 use mitcad_model::cam::library::{CamLibrary, EXAMPLES};
 use mitcad_model::cam::tool_files::ToolRenumber;
+use mitcad_model::cam::tool_library::LibraryToolRef;
 use mitcad_model::cam::{
     CamInput, CamMachine, CamOperationInput, CamSetupInput, CamTool, CamToolInput, SetupRef,
 };
@@ -172,6 +173,99 @@ named_enum! {
             project: Option<String>,
             machine: String,
             number: u32,
+        },
+        // Standard tool libraries and tool cribs: their files written, the
+        // design not changed (no undo step); a save may name the version
+        // it read (`expected_version`), refused when the file changed since
+        // (a folder the shop shares).
+        "cam_tool_library_put" => ToolLibraryPut {
+            /// `user` or `project`.
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            /// The library file's id.
+            id: String,
+            name: String,
+            /// A new, empty library (refused when the id is taken); else a
+            /// rename.
+            #[serde(default)]
+            new: bool,
+            #[serde(default)]
+            expected_version: Option<u32>,
+        },
+        "cam_tool_library_delete" => ToolLibraryDelete {
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            id: String,
+        },
+        "cam_tool_library_tool_put" => ToolLibraryToolPut {
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            /// The library file's id.
+            file: String,
+            /// The tool replaced; a new tool when left out.
+            #[serde(default)]
+            tool_id: Option<String>,
+            /// As `cam_tool_put` takes it; its number is not kept.
+            tool: Box<CamToolInput>,
+            #[serde(default)]
+            expected_version: Option<u32>,
+        },
+        "cam_tool_library_tool_delete" => ToolLibraryToolDelete {
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            file: String,
+            tool_id: String,
+            #[serde(default)]
+            expected_version: Option<u32>,
+        },
+        "cam_crib_add" => CribAdd {
+            /// The crib's library: `user` or `project`.
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            /// The library machine's id.
+            machine: String,
+            /// The standard library's tool.
+            from: LibraryToolRef,
+            /// The next free number when left out.
+            #[serde(default)]
+            number: Option<u32>,
+            #[serde(default)]
+            expected_version: Option<u32>,
+        },
+        "cam_crib_update" => CribUpdate {
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            machine: String,
+            /// Every tool whose library changed when left out.
+            #[serde(default)]
+            numbers: Option<Vec<u32>>,
+            #[serde(default)]
+            expected_version: Option<u32>,
+        },
+        "cam_crib_back_to_library" => CribBackToLibrary {
+            library: String,
+            #[serde(default)]
+            project: Option<String>,
+            machine: String,
+            number: u32,
+            /// A tool field (`length`, `holder`, `cutting`...).
+            field: String,
+            #[serde(default)]
+            expected_version: Option<u32>,
+        },
+        // The design's tools updated from their crib (one undo step).
+        "cam_design_tool_update" => DesignToolUpdate {
+            /// The design's machine.
+            machine: String,
+            numbers: Vec<u32>,
+            #[serde(default)]
+            project: Option<String>,
         },
         "cam_machines_put" => MachinesPut {
             machines: Vec<CamMachine>,
@@ -494,6 +588,127 @@ pub(super) fn run_cam_command<K: Kernel>(
             )?;
             json!({"version": version})
         }
+        CamCommand::ToolLibraryPut {
+            library: to,
+            project,
+            id,
+            name,
+            new,
+            expected_version,
+        } => {
+            let (path, version) = doc.put_cam_tool_library(
+                library(&to)?,
+                project.as_deref().map(Path::new),
+                &id,
+                &name,
+                new,
+                expected_version,
+            )?;
+            json!({"path": path.display().to_string(), "version": version})
+        }
+        CamCommand::ToolLibraryDelete {
+            library: from,
+            project,
+            id,
+        } => {
+            doc.delete_cam_tool_library(library(&from)?, project.as_deref().map(Path::new), &id)?;
+            json!({})
+        }
+        CamCommand::ToolLibraryToolPut {
+            library: to,
+            project,
+            file,
+            tool_id,
+            tool,
+            expected_version,
+        } => {
+            let (tool, version) = doc.put_cam_tool_library_tool(
+                library(&to)?,
+                project.as_deref().map(Path::new),
+                &file,
+                tool_id.as_deref(),
+                &tool,
+                expected_version,
+            )?;
+            json!({"tool": tool, "version": version})
+        }
+        CamCommand::ToolLibraryToolDelete {
+            library: from,
+            project,
+            file,
+            tool_id,
+            expected_version,
+        } => {
+            let version = doc.delete_cam_tool_library_tool(
+                library(&from)?,
+                project.as_deref().map(Path::new),
+                &file,
+                &tool_id,
+                expected_version,
+            )?;
+            json!({"version": version})
+        }
+        CamCommand::CribAdd {
+            library: to,
+            project,
+            machine,
+            from,
+            number,
+            expected_version,
+        } => {
+            let (number, version) = doc.add_cam_crib_tool(
+                library(&to)?,
+                project.as_deref().map(Path::new),
+                &machine,
+                &from,
+                number,
+                expected_version,
+            )?;
+            json!({"number": number, "version": version})
+        }
+        CamCommand::CribUpdate {
+            library: of,
+            project,
+            machine,
+            numbers,
+            expected_version,
+        } => {
+            let (updated, version) = doc.update_cam_crib(
+                library(&of)?,
+                project.as_deref().map(Path::new),
+                &machine,
+                numbers.as_deref(),
+                expected_version,
+            )?;
+            json!({"updated": updated, "version": version})
+        }
+        CamCommand::CribBackToLibrary {
+            library: of,
+            project,
+            machine,
+            number,
+            field,
+            expected_version,
+        } => {
+            let version = doc.cam_crib_back_to_library(
+                library(&of)?,
+                project.as_deref().map(Path::new),
+                &machine,
+                number,
+                &field,
+                expected_version,
+            )?;
+            json!({"version": version})
+        }
+        CamCommand::DesignToolUpdate {
+            machine,
+            numbers,
+            project,
+        } => {
+            let updated =
+                doc.update_cam_design_tools(&machine, &numbers, project.as_deref().map(Path::new))?;
+            json!({"updated": updated})
+        }
         CamCommand::MachinesPut {
             machines,
             renumbered,
@@ -530,6 +745,61 @@ pub(super) fn library_machine<K: Kernel>(
         &query.id,
         query.project.as_deref().map(Path::new),
     )?)
+}
+
+/// The `cam_tool_libraries` query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ToolLibrariesQuery {
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// The `cam_tool_libraries` query: the standard libraries.
+pub(super) fn tool_libraries<K: Kernel>(doc: &Document<K>, query: &ToolLibrariesQuery) -> Value {
+    doc.cam_tool_libraries_json(query.project.as_deref().map(Path::new))
+}
+
+/// The `cam_crib_changes` query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CribChangesQuery {
+    /// The crib's library: `user` or `project`.
+    library: String,
+    machine: String,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// The `cam_crib_changes` query: each crib entry against its library tool.
+pub(super) fn crib_changes<K: Kernel>(
+    doc: &Document<K>,
+    query: &CribChangesQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_crib_changes_json(
+        library(&query.library)?,
+        query.project.as_deref().map(Path::new),
+        &query.machine,
+    )?)
+}
+
+/// The `cam_design_tool_changes` query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DesignToolChangesQuery {
+    /// The design's machine.
+    machine: String,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// The `cam_design_tool_changes` query: the design's tools against their
+/// crib.
+pub(super) fn design_tool_changes<K: Kernel>(
+    doc: &Document<K>,
+    query: &DesignToolChangesQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_design_tool_changes_json(&query.machine, query.project.as_deref().map(Path::new))?)
 }
 
 /// The `cam_tool_uses` query (mitcad#2839).

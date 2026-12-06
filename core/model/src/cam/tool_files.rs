@@ -505,6 +505,8 @@ fn record_tool(entry: &Value, number: u32, name: &str) -> Result<CamTool, String
         neck: None,
         tool_material: None,
         catalog: None,
+        source: None,
+        own: Vec::new(),
     };
     // Checked as if numbered: the number is given when it is placed.
     let mut numbered = tool.clone();

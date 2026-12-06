@@ -30,6 +30,9 @@ mod auto_bottom_tests;
 // Machines and Tools…' libraries and tool tables (mitcad#2839).
 #[path = "tool_library_2839_tests.rs"]
 mod tool_library_2839_tests;
+// Standard tool libraries and tool cribs.
+#[path = "standard_tool_library_tests.rs"]
+mod standard_tool_library_tests;
 // Open outlines cut beside the line, away from the part or on its side,
 // with their tangential extension.
 #[path = "open_contour_tests.rs"]

@@ -1959,6 +1959,11 @@ named_enum! {
         // the texts of its files.
         "cam_library_machine" => CamLibraryMachine(cam::LibraryMachineQuery),
         "cam_tool_uses" => CamToolUses(cam::ToolUsesQuery),
+        // Standard tool libraries, tool cribs and the design's copies
+        // against their cribs.
+        "cam_tool_libraries" => CamToolLibraries(cam::ToolLibrariesQuery),
+        "cam_crib_changes" => CamCribChanges(cam::CribChangesQuery),
+        "cam_design_tool_changes" => CamDesignToolChanges(cam::DesignToolChangesQuery),
         "cam_tools_read" => CamToolsRead(cam::ToolsReadQuery),
         "cam_tools_place" => CamToolsPlace(cam::ToolsPlaceQuery),
         "cam_tools_export" => CamToolsExport(cam::ToolsExportQuery),
@@ -3080,6 +3085,9 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             // Machines and Tools…' libraries and tool tables (mitcad#2839).
             Query::CamLibraryMachine(query) => cam::library_machine(self, &query)?,
             Query::CamToolUses(query) => cam::tool_uses(self, &query),
+            Query::CamToolLibraries(query) => cam::tool_libraries(self, &query),
+            Query::CamCribChanges(query) => cam::crib_changes(self, &query)?,
+            Query::CamDesignToolChanges(query) => cam::design_tool_changes(self, &query)?,
             Query::CamToolsRead(query) => cam::tools_read(self, &query)?,
             Query::CamToolsPlace(query) => cam::tools_place(self, query),
             Query::CamToolsExport(query) => cam::tools_export(self, &query)?,

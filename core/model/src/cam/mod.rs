@@ -36,6 +36,7 @@ pub mod tool_files;
 // Parts nested on stock sheets, a setup per sheet (mitcad#3362).
 pub mod nest;
 pub use nest::{CamNest, NestSheetRef};
+pub mod tool_library;
 mod tool_profile;
 
 use serde::{Deserialize, Serialize};
@@ -348,6 +349,20 @@ pub struct ToolCatalog {
     pub notes: String,
 }
 
+/// Where a tool crib's entry comes from: a standard library's tool, and
+/// the version of it that was taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolSource {
+    /// `user` or `project`.
+    pub library: String,
+    /// The library file's id.
+    pub file: String,
+    /// The tool's id in it.
+    pub tool: String,
+    #[serde(default)]
+    pub version: u32,
+}
+
 impl ToolCatalog {
     pub fn is_empty(&self) -> bool {
         self.vendor.is_empty() && self.part_number.is_empty() && self.notes.is_empty()
@@ -496,6 +511,14 @@ pub struct CamTool {
     /// Vendor, part number and notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog: Option<ToolCatalog>,
+    /// The standard library's tool this one was taken from (a tool crib's
+    /// entry, [`tool_library`]); none: a tool of this machine only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ToolSource>,
+    /// The fields this tool keeps as its own: an update from the library
+    /// leaves them ([`tool_library::OWN_FIELDS`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<String>,
     /// A milling tool on a lathe's turret is a live tool (mitcad#2067):
     /// its holder along the spindle (axial, cutting the face) or across it
     /// (radial, cutting the diameter); axial when left out.
@@ -636,6 +659,15 @@ impl CamTool {
                     "Tool {n}'s neck must have a length above zero and end within its stick-out."
                 ));
             }
+        }
+        if let Some(bad) = self
+            .own
+            .iter()
+            .find(|f| !tool_library::OWN_FIELDS.contains(&f.as_str()))
+        {
+            return Err(format!(
+                "Tool {n} keeps “{bad}” as its own, which is no tool field."
+            ));
         }
         if let Some(catalog) = &self.catalog
             && [&catalog.vendor, &catalog.part_number, &catalog.notes]
@@ -4381,6 +4413,8 @@ impl CamToolInput {
             },
             tool_material: self.tool_material,
             catalog: self.catalog.clone().filter(|c| !c.is_empty()),
+            source: None,
+            own: Vec::new(),
         };
         if tool.name.is_empty() {
             tool.name = tool.default_name();

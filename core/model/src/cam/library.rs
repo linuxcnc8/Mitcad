@@ -279,6 +279,18 @@ pub fn write_machine(
     id: &str,
     machine: &CamMachine,
 ) -> Result<(PathBuf, u32), String> {
+    write_machine_expecting(folder, id, machine, None)
+}
+
+/// [`write_machine`], refused when the file's version is no longer
+/// `expected` (another save in between: a library folder the shop shares;
+/// 0 for a file that must be new).
+pub fn write_machine_expecting(
+    folder: &Path,
+    id: &str,
+    machine: &CamMachine,
+    expected: Option<u32>,
+) -> Result<(PathBuf, u32), String> {
     if !valid_id(id) {
         return Err(
             "A machine's id is 1 to 64 letters, digits, underscores or hyphens.".to_owned(),
@@ -287,11 +299,11 @@ pub fn write_machine(
     let dir = folder.join(MACHINES_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| format!("The library folder cannot be made: {e}"))?;
     let path = dir.join(format!("{id}.json"));
-    let version = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| parse_machine(id, &text).ok())
-        .map_or(0, |(version, _)| version)
-        + 1;
+    let now = super::tool_library::current_version(&path, |text| {
+        parse_machine(id, text).ok().map(|(version, _)| version)
+    });
+    super::tool_library::check_expected(&format!("The machine {id}"), expected, now)?;
+    let version = now + 1;
     crate::file::write_atomically(&path, machine_text(machine, version).as_bytes())
         .map_err(|e| format!("The machine file cannot be written: {e}"))?;
     Ok((path, version))

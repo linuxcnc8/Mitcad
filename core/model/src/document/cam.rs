@@ -69,6 +69,8 @@ mod live;
 // Machines and Tools…' libraries edited in place and tool tables
 // (mitcad#2839).
 mod tools;
+// Standard tool libraries, tool cribs and the design's copies.
+mod tool_libraries;
 use crate::cam::{LiveMount, LivePlace};
 // Posts of the user's own and the program last posted (mitcad#2838).
 mod my_post;
@@ -3365,6 +3367,13 @@ impl<K: Kernel> Document<K> {
                 "A tool library has at most {} tools.",
                 crate::cam::MAX_TOOLS
             )));
+        }
+        // An edit knows nothing of where the tool came from: the tool it
+        // replaces keeps telling.
+        let mut tool = tool;
+        if let Some(previous) = tools.get(tool.number) {
+            tool.source = previous.source.clone();
+            tool.own = previous.own.clone();
         }
         tools.put(tool.clone());
         self.commit_cam(cam, "Set CAM Tool", tool)

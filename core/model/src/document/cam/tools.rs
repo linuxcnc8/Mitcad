@@ -131,6 +131,24 @@ impl<K: Kernel> Document<K> {
         let tool = tool.resolve(self.parameters()).map_err(invalid)?;
         crate::cam::tool_fits(&tool, &item.machine).map_err(invalid)?;
         let mut kept = as_machine(item);
+        // A crib entry taken from a standard library: the fields the edit
+        // changed become its own, unless they are the library's again.
+        let tool = match kept.tools.get(tool.number) {
+            Some(previous) if previous.source.is_some() => {
+                let found = previous.source.as_ref().and_then(|s| {
+                    let kind = CamLibrary::parse(&s.library)?;
+                    let folder = library::library_folder(kind, project).ok()?;
+                    let (libraries, _) =
+                        crate::cam::tool_library::read_tool_libraries(kind, &folder);
+                    libraries
+                        .into_iter()
+                        .find(|l| l.id == s.file)
+                        .and_then(|l| l.get(&s.tool).cloned())
+                });
+                crate::cam::tool_library::edited_entry(previous, tool, found.as_ref())
+            }
+            _ => tool,
+        };
         if kept.tools.get(tool.number).is_none() && kept.tools.tools.len() >= MAX_TOOLS {
             return Err(invalid(format!(
                 "A tool library has at most {MAX_TOOLS} tools."

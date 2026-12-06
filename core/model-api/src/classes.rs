@@ -653,6 +653,16 @@ const COMMANDS: &[(&str, ApiClass)] = &[
     ("cam_library_tool_put", FileIo),
     ("cam_library_tool_delete", FileIo),
     ("cam_machines_put", Model),
+    // Standard tool libraries and tool cribs, by their folders' files; the
+    // design's tools updated from their cribs.
+    ("cam_tool_library_put", FileIo),
+    ("cam_tool_library_delete", FileIo),
+    ("cam_tool_library_tool_put", FileIo),
+    ("cam_tool_library_tool_delete", FileIo),
+    ("cam_crib_add", FileIo),
+    ("cam_crib_update", FileIo),
+    ("cam_crib_back_to_library", FileIo),
+    ("cam_design_tool_update", FileIo),
     // Panel joints: BUILD panels cut and grown (mitcad#2604).
     ("build_panel_joint", Model),
     // A planar sketch pasted as a sketch of its own (mitcad#2904).
@@ -1115,6 +1125,9 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_library_machine", FileIo),
     ("cam_tools_read", FileIo),
     ("cam_tool_uses", Model),
+    ("cam_tool_libraries", FileIo),
+    ("cam_crib_changes", FileIo),
+    ("cam_design_tool_changes", FileIo),
     ("cam_tools_place", Model),
     ("cam_tools_export", Model),
     // Purchased items of a design (mitcad#2913).

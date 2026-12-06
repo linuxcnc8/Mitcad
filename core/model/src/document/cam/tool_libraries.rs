@@ -1,0 +1,595 @@
+// SPDX-License-Identifier: MIT
+//! Standard tool libraries, tool cribs and the design's copies
+//! ([`crate::cam::tool_library`]; docs/cam.md, "Standard tool libraries
+//! and tool cribs"):
+//!
+//! - **Standard libraries** listed (`cam_tool_libraries`), made, renamed
+//!   or taken out (`cam_tool_library_put`, `cam_tool_library_delete`), and
+//!   their tools put or taken out (`cam_tool_library_tool_put`,
+//!   `cam_tool_library_tool_delete`). Only the files change.
+//! - **Tool cribs** (a library machine's tools): a library tool added as a
+//!   numbered entry (`cam_crib_add`), how each entry stands to its library
+//!   tool with the fields that differ (`cam_crib_changes`), entries updated
+//!   from the library (`cam_crib_update`), and a field given back to the
+//!   library (`cam_crib_back_to_library`).
+//! - **The design's copy** of a machine against its crib
+//!   (`cam_design_tool_changes`) and tools updated from it
+//!   (`cam_design_tool_update`, one undo step; the operations that cut with
+//!   them regenerate).
+//!
+//! Every file save may name the version it read (`expected_version`): one
+//! made elsewhere in between refuses it, for a library folder the shop
+//! shares.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use super::super::{Document, ModelError, invalid};
+use crate::cam::library::{self, CamLibrary, LibraryMachine};
+use crate::cam::tool_files;
+use crate::cam::tool_library::{
+    self as tl, CribStatus, LibraryTool, LibraryToolRef, ToolLibrary, as_library_tool, crib_entry,
+    crib_status,
+};
+use crate::cam::{CamMachine, CamTool, CamToolInput, MAX_TOOLS, OperationKind};
+use crate::kernel::Kernel;
+
+fn folder(kind: CamLibrary, project: Option<&Path>) -> Result<PathBuf, ModelError> {
+    library::library_folder(kind, project).map_err(invalid)
+}
+
+fn library_kind(text: &str) -> Result<CamLibrary, ModelError> {
+    CamLibrary::parse(text)
+        .ok_or_else(|| invalid(format!("“{text}” is no library: user or project")))
+}
+
+/// A standard library by its id.
+fn tool_library(
+    kind: CamLibrary,
+    id: &str,
+    project: Option<&Path>,
+) -> Result<(PathBuf, ToolLibrary), ModelError> {
+    let folder = folder(kind, project)?;
+    let (found, _) = tl::read_tool_libraries(kind, &folder);
+    let item = found
+        .into_iter()
+        .find(|l| l.id == id)
+        .ok_or_else(|| invalid("There is no such tool library."))?;
+    Ok((folder, item))
+}
+
+/// A library machine (a crib) by its id.
+fn crib(
+    kind: CamLibrary,
+    id: &str,
+    project: Option<&Path>,
+) -> Result<(PathBuf, LibraryMachine), ModelError> {
+    let folder = folder(kind, project)?;
+    let (found, _) = library::read_library(kind, &folder);
+    let item = found
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| invalid("The library has no such machine."))?;
+    Ok((folder, item))
+}
+
+fn as_machine(item: &LibraryMachine) -> CamMachine {
+    CamMachine {
+        id: item.id.clone(),
+        machine: item.machine.clone(),
+        tools: item.tools.clone(),
+        origin: None,
+    }
+}
+
+/// The library tool a crib entry's source names, if it is still there
+/// (libraries read once per call: `cache`).
+fn source_tool<'a>(
+    tool: &CamTool,
+    project: Option<&Path>,
+    cache: &'a mut Vec<(CamLibrary, Vec<ToolLibrary>)>,
+) -> Option<&'a LibraryTool> {
+    let source = tool.source.as_ref()?;
+    let kind = CamLibrary::parse(&source.library)?;
+    if !cache.iter().any(|(k, _)| *k == kind) {
+        let found = library::library_folder(kind, project)
+            .map(|f| tl::read_tool_libraries(kind, &f).0)
+            .unwrap_or_default();
+        cache.push((kind, found));
+    }
+    let (_, libraries) = cache.iter().find(|(k, _)| *k == kind)?;
+    libraries
+        .iter()
+        .find(|l| l.id == source.file)
+        .and_then(|l| l.get(&source.tool))
+}
+
+fn library_json(l: &ToolLibrary) -> Value {
+    json!({
+        "library": l.library.id(),
+        "id": l.id,
+        "name": l.name,
+        "version": l.version,
+        "path": l.path.display().to_string(),
+        "tools": l.tools,
+    })
+}
+
+impl<K: Kernel> Document<K> {
+    /// The `cam_tool_libraries` query: the standard libraries of the
+    /// user's folder and the project's, `{libraries: [{library, id, name,
+    /// version, path, tools: [{id, version, tool}]}], problems}`.
+    pub fn cam_tool_libraries_json(&self, project: Option<&Path>) -> Value {
+        let mut libraries = Vec::new();
+        let mut problems = Vec::new();
+        for kind in CamLibrary::ALL {
+            let Ok(folder) = library::library_folder(kind, project) else {
+                continue;
+            };
+            let (found, trouble) = tl::read_tool_libraries(kind, &folder);
+            libraries.extend(found.iter().map(library_json));
+            problems.extend(trouble);
+        }
+        json!({"libraries": libraries, "problems": problems})
+    }
+
+    /// Makes a standard library (`new`, empty; refused when the id is
+    /// taken) or renames one (`cam_tool_library_put`). Returns the file and
+    /// its version.
+    pub fn put_cam_tool_library(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        id: &str,
+        name: &str,
+        new: bool,
+        expected: Option<u32>,
+    ) -> Result<(PathBuf, u32), ModelError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(invalid("A tool library needs a name."));
+        }
+        if new {
+            let folder = folder(kind, project)?;
+            return tl::write_tool_library(&folder, id, name, &[], Some(0)).map_err(invalid);
+        }
+        let (folder, item) = tool_library(kind, id, project)?;
+        tl::write_tool_library(
+            &folder,
+            id,
+            name,
+            &item.tools,
+            Some(expected.unwrap_or(item.version)),
+        )
+        .map_err(invalid)
+    }
+
+    /// Takes a standard library's file out (`cam_tool_library_delete`); the
+    /// cribs that took tools from it keep them (`library_tool_gone`).
+    pub fn delete_cam_tool_library(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        id: &str,
+    ) -> Result<(), ModelError> {
+        let folder = folder(kind, project)?;
+        tl::remove_tool_library(&folder, id).map_err(invalid)
+    }
+
+    /// Puts a tool into a standard library (`cam_tool_library_tool_put`):
+    /// the tool of `tool_id` replaced (its version counted up when it
+    /// changed), or a new tool with a new id. Lengths with units as
+    /// `cam_tool_put` takes them; the number is not kept. Returns the tool
+    /// as kept and the file's new version.
+    pub fn put_cam_tool_library_tool(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        file: &str,
+        tool_id: Option<&str>,
+        tool: &CamToolInput,
+        expected: Option<u32>,
+    ) -> Result<(LibraryTool, u32), ModelError> {
+        let (folder, mut item) = tool_library(kind, file, project)?;
+        let mut numbered = tool.clone();
+        numbered.number = numbered.number.max(1);
+        let resolved = numbered.resolve(self.parameters()).map_err(invalid)?;
+        if resolved.shape.is_turning() {
+            return Err(invalid("A standard library holds milling tools only."));
+        }
+        let kept = as_library_tool(&resolved);
+        let stored = match tool_id {
+            Some(id) => {
+                let slot = item
+                    .tools
+                    .iter_mut()
+                    .find(|t| t.id == id)
+                    .ok_or_else(|| invalid("The tool library has no such tool."))?;
+                if slot.tool != kept {
+                    slot.tool = kept;
+                    slot.version += 1;
+                }
+                slot.clone()
+            }
+            None => {
+                if item.tools.len() >= tl::MAX_LIBRARY_TOOLS {
+                    return Err(invalid(format!(
+                        "A standard library holds at most {} tools.",
+                        tl::MAX_LIBRARY_TOOLS
+                    )));
+                }
+                let mut id = tl::new_tool_id();
+                while item.get(&id).is_some() {
+                    id = tl::new_tool_id();
+                }
+                let new = LibraryTool {
+                    id,
+                    version: 1,
+                    tool: kept,
+                };
+                item.tools.push(new.clone());
+                new
+            }
+        };
+        let (_, version) = tl::write_tool_library(
+            &folder,
+            file,
+            &item.name,
+            &item.tools,
+            Some(expected.unwrap_or(item.version)),
+        )
+        .map_err(invalid)?;
+        Ok((stored, version))
+    }
+
+    /// Takes a tool out of a standard library
+    /// (`cam_tool_library_tool_delete`); the file's new version.
+    pub fn delete_cam_tool_library_tool(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        file: &str,
+        tool_id: &str,
+        expected: Option<u32>,
+    ) -> Result<u32, ModelError> {
+        let (folder, mut item) = tool_library(kind, file, project)?;
+        let before = item.tools.len();
+        item.tools.retain(|t| t.id != tool_id);
+        if item.tools.len() == before {
+            return Err(invalid("The tool library has no such tool."));
+        }
+        let (_, version) = tl::write_tool_library(
+            &folder,
+            file,
+            &item.name,
+            &item.tools,
+            Some(expected.unwrap_or(item.version)),
+        )
+        .map_err(invalid)?;
+        Ok(version)
+    }
+
+    /// Adds a library tool to a crib (`cam_crib_add`): a numbered entry
+    /// naming its library tool, at `number` when it is free, else the
+    /// next free one ([`tool_files::place_tools`]). Returns the number and
+    /// the machine file's new version.
+    pub fn add_cam_crib_tool(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        machine: &str,
+        from: &LibraryToolRef,
+        number: Option<u32>,
+        expected: Option<u32>,
+    ) -> Result<(u32, u32), ModelError> {
+        let from_kind = library_kind(&from.library)?;
+        let (_, source) = tool_library(from_kind, &from.file, project)?;
+        let found = source
+            .get(&from.tool)
+            .ok_or_else(|| invalid("The tool library has no such tool."))?;
+        let (folder, item) = crib(kind, machine, project)?;
+        let mut kept = as_machine(&item);
+        let entry = crib_entry(found, from_kind, &from.file, number.unwrap_or(1).max(1));
+        let (placed, left_out) = tool_files::place_tools(&mut kept, vec![entry], &[]);
+        let Some(placed) = placed.first() else {
+            let reason = left_out
+                .first()
+                .map_or("it does not fit".to_owned(), |l| l.reason.clone());
+            return Err(invalid(format!("The tool is not added: {reason}.")));
+        };
+        if number.is_some_and(|n| n != placed.to) {
+            return Err(invalid(format!(
+                "The machine has a tool {} already.",
+                number.unwrap_or_default()
+            )));
+        }
+        let (_, version) = library::write_machine_expecting(
+            &folder,
+            machine,
+            &kept,
+            Some(expected.unwrap_or(item.version)),
+        )
+        .map_err(invalid)?;
+        Ok((placed.to, version))
+    }
+
+    /// The `cam_crib_changes` query: how each tool of a crib stands to its
+    /// library tool, `{machine, version, tools: [{number, name, status,
+    /// source, library_version, changes: [{field, now, then, own}]}]}`
+    /// (`status`: `crib_only`, `up_to_date`, `library_changed`,
+    /// `library_tool_gone`).
+    pub fn cam_crib_changes_json(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        machine: &str,
+    ) -> Result<Value, ModelError> {
+        let (_, item) = crib(kind, machine, project)?;
+        let mut cache = Vec::new();
+        let tools: Vec<Value> = item
+            .tools
+            .tools
+            .iter()
+            .map(|t| {
+                let found = source_tool(t, project, &mut cache);
+                let (status, changes) = crib_status(t, found);
+                json!({
+                    "number": t.number,
+                    "name": t.name,
+                    "status": status,
+                    "source": t.source,
+                    "library_version": found.map(|f| f.version),
+                    "changes": changes,
+                })
+            })
+            .collect();
+        Ok(json!({"machine": machine, "version": item.version, "tools": tools}))
+    }
+
+    /// Updates crib entries from their library tools (`cam_crib_update`):
+    /// those of `numbers`, or every one whose library changed; an entry
+    /// keeps its number and own values. Returns the numbers updated and
+    /// the file's new version (none written when nothing changed).
+    pub fn update_cam_crib(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        machine: &str,
+        numbers: Option<&[u32]>,
+        expected: Option<u32>,
+    ) -> Result<(Vec<u32>, u32), ModelError> {
+        let (folder, item) = crib(kind, machine, project)?;
+        let mut kept = as_machine(&item);
+        let mut cache = Vec::new();
+        let mut updated = Vec::new();
+        if let Some(numbers) = numbers
+            && let Some(n) = numbers.iter().find(|n| kept.tools.get(**n).is_none())
+        {
+            return Err(invalid(format!("The machine has no tool {n}.")));
+        }
+        for tool in &mut kept.tools.tools {
+            if numbers.is_some_and(|n| !n.contains(&tool.number)) {
+                continue;
+            }
+            let found = source_tool(tool, project, &mut cache).cloned();
+            let (status, _) = crib_status(tool, found.as_ref());
+            match (status, found) {
+                (CribStatus::LibraryChanged, Some(found)) => {
+                    *tool = tl::updated_entry(tool, &found).map_err(invalid)?;
+                    updated.push(tool.number);
+                }
+                (CribStatus::LibraryToolGone, _) if numbers.is_some() => {
+                    return Err(invalid(format!(
+                        "Tool {}'s library tool is gone: it cannot be updated.",
+                        tool.number
+                    )));
+                }
+                (CribStatus::CribOnly, _) if numbers.is_some() => {
+                    return Err(invalid(format!(
+                        "Tool {} is not from a tool library.",
+                        tool.number
+                    )));
+                }
+                _ => {}
+            }
+        }
+        if updated.is_empty() {
+            return Ok((updated, item.version));
+        }
+        let (_, version) = library::write_machine_expecting(
+            &folder,
+            machine,
+            &kept,
+            Some(expected.unwrap_or(item.version)),
+        )
+        .map_err(invalid)?;
+        Ok((updated, version))
+    }
+
+    /// Gives a crib entry's own field back to its library tool
+    /// (`cam_crib_back_to_library`): the library's value, kept as its own
+    /// no longer. The file's new version.
+    pub fn cam_crib_back_to_library(
+        &self,
+        kind: CamLibrary,
+        project: Option<&Path>,
+        machine: &str,
+        number: u32,
+        field: &str,
+        expected: Option<u32>,
+    ) -> Result<u32, ModelError> {
+        let (folder, item) = crib(kind, machine, project)?;
+        let mut kept = as_machine(&item);
+        let mut cache = Vec::new();
+        let tool = kept
+            .tools
+            .tools
+            .iter_mut()
+            .find(|t| t.number == number)
+            .ok_or_else(|| invalid(format!("The machine has no tool {number}.")))?;
+        let found = source_tool(tool, project, &mut cache)
+            .cloned()
+            .ok_or_else(|| invalid(format!("Tool {number} has no library tool to follow.")))?;
+        *tool = tl::entry_back_to_library(tool, &found, field).map_err(invalid)?;
+        let (_, version) = library::write_machine_expecting(
+            &folder,
+            machine,
+            &kept,
+            Some(expected.unwrap_or(item.version)),
+        )
+        .map_err(invalid)?;
+        Ok(version)
+    }
+
+    /// The crib a design's machine was copied from, if it is still there.
+    fn design_crib(
+        &self,
+        machine: &str,
+        project: Option<&Path>,
+    ) -> Result<(CamMachine, Option<LibraryMachine>), ModelError> {
+        let design = self
+            .state
+            .cam
+            .machines
+            .iter()
+            .find(|m| m.id == machine)
+            .cloned()
+            .ok_or_else(|| invalid("The design keeps no such machine."))?;
+        let found = design.origin.as_ref().and_then(|o| {
+            let kind = CamLibrary::parse(&o.library)?;
+            crib(kind, &o.id, project).ok().map(|(_, item)| item)
+        });
+        Ok((design, found))
+    }
+
+    /// The `cam_design_tool_changes` query: each tool of the design's
+    /// machine against its crib (the library machine it was copied from),
+    /// `{machine, crib: {library, id, version} | null, tools: [{number,
+    /// name, status, changes, used_by}]}` (`status`: `same`,
+    /// `crib_changed`, `not_in_crib`; `used_by`: the operations that cut
+    /// with it).
+    pub fn cam_design_tool_changes_json(
+        &self,
+        machine: &str,
+        project: Option<&Path>,
+    ) -> Result<Value, ModelError> {
+        let (design, found) = self.design_crib(machine, project)?;
+        let tools: Vec<Value> = design
+            .tools
+            .tools
+            .iter()
+            .map(|t| {
+                let in_crib = found.as_ref().and_then(|c| c.tools.get(t.number));
+                let (status, changes) = match in_crib {
+                    None => ("not_in_crib", Vec::new()),
+                    Some(c) if c == t => ("same", Vec::new()),
+                    Some(c) => ("crib_changed", design_changes(t, c)),
+                };
+                json!({
+                    "number": t.number,
+                    "name": t.name,
+                    "status": status,
+                    "changes": changes,
+                    "used_by": self.cam_operations_using(machine, t.number),
+                })
+            })
+            .collect();
+        let crib = found
+            .as_ref()
+            .map(|c| json!({"library": c.library.id(), "id": c.id, "version": c.version}));
+        Ok(json!({"machine": machine, "crib": crib, "tools": tools}))
+    }
+
+    /// Updates the design's tools of `numbers` from the machine's crib
+    /// (`cam_design_tool_update`, one undo step, `Update CAM Tools`); the
+    /// operations that cut with them regenerate. Returns the numbers
+    /// updated.
+    pub fn update_cam_design_tools(
+        &mut self,
+        machine: &str,
+        numbers: &[u32],
+        project: Option<&Path>,
+    ) -> Result<Vec<u32>, ModelError> {
+        if numbers.is_empty() {
+            return Err(invalid("No tool was given."));
+        }
+        let (mut design, found) = self.design_crib(machine, project)?;
+        let crib = found
+            .ok_or_else(|| invalid("The machine's library machine is not there to update from."))?;
+        let mut updated = Vec::new();
+        for n in numbers {
+            let from = crib
+                .tools
+                .get(*n)
+                .ok_or_else(|| invalid(format!("The library machine has no tool {n}.")))?;
+            if design.tools.get(*n).is_none() && design.tools.tools.len() >= MAX_TOOLS {
+                return Err(invalid(format!(
+                    "A tool library has at most {MAX_TOOLS} tools."
+                )));
+            }
+            if design.tools.get(*n) != Some(from) {
+                design.tools.put(from.clone());
+                updated.push(*n);
+            }
+        }
+        if updated.is_empty() {
+            return Ok(updated);
+        }
+        design.check().map_err(invalid)?;
+        let mut cam = self.state.cam.clone();
+        if let Some(m) = cam.machines.iter_mut().find(|m| m.id == machine) {
+            *m = design;
+        }
+        self.commit_cam(cam, "Update CAM Tools", updated)
+    }
+
+    /// The operations (id and name) of the setups on `machine` that cut
+    /// with tool `number` (or follow it, a rest machining).
+    fn cam_operations_using(&self, machine: &str, number: u32) -> Vec<Value> {
+        let mut out = Vec::new();
+        for setup in self
+            .state
+            .cam
+            .setups
+            .iter()
+            .filter(|s| s.machine.as_deref() == Some(machine))
+        {
+            for op in &setup.operations {
+                let rest = matches!(op.kind, OperationKind::Rest { from_tool: Some(n), .. } if n == number);
+                if op.tool == number || rest {
+                    out.push(json!({"operation": op.id, "name": op.name, "setup": setup.id}));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The fields where a design's tool differs from its crib's: the tool
+/// fields, then anything else (number-level values) as `other`.
+fn design_changes(design: &CamTool, crib: &CamTool) -> Vec<tl::FieldChange> {
+    let mut changes = tl::differences(design, crib);
+    for c in &mut changes {
+        c.own = false;
+    }
+    let strip = |t: &CamTool| {
+        let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() {
+            for f in tl::OWN_FIELDS {
+                o.remove(*f);
+            }
+        }
+        v
+    };
+    let (a, b) = (strip(design), strip(crib));
+    if a != b {
+        changes.push(tl::FieldChange {
+            field: "other".to_owned(),
+            now: a,
+            then: b,
+            own: false,
+        });
+    }
+    changes
+}

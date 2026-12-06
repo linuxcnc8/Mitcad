@@ -322,7 +322,33 @@ cutting length). A bit that narrows going up, such as a dovetail, cuts in
 one pass at its full depth: a pass above it would cut wider than the
 groove. The face the router sits on must face up the setup's Z.
 
-### Tool tables and files
+### Standard tool libraries and tool cribs
+
+`core/model/src/cam/tool_library.rs`, `core/model/src/document/cam/tool_libraries.rs`.
+
+- A **standard library** holds tools without numbers: `cam/tools/<id>.json` beside the machine
+  files, in the user's library folder (which may be a folder the shop shares) or a project's
+  `cam-library`. Several may exist (a shop library, router bits, a vendor's). Each tool has an
+  `id` (`t-` and 12 hexadecimal digits, made once) and a `version` counting its edits; lathe
+  tools are not kept there.
+- A **tool crib** is a library machine's numbered tools, as before. An entry added from a
+  standard library (`cam_crib_add`) names it in `source` (library, file, tool id, version) and
+  may keep fields as its own (`own`: `name`, `shape`, `diameter`, `shank_diameter`,
+  `flute_length`, `flutes`, `neck`, `tool_material`, `catalog`, `holder`, `length`, `cutting`).
+  Editing an entry (`cam_library_tool_put`) makes the fields the edit changed its own, unless
+  they then have the library tool's value; `cam_crib_back_to_library` gives one back. A tool
+  without `source` is the machine's only, as every tool was before.
+- **Library changed**: an entry whose library tool differs in a field it does not keep as its
+  own (`cam_crib_changes`, with each field's value now and after an update). Nothing follows
+  by itself: `cam_crib_update` copies those fields (the number and own fields stay) when asked.
+  An entry whose library or tool is gone works on (`library_tool_gone`).
+- **The design's copy** of a machine is compared with the crib it came from
+  (`cam_design_tool_changes`: `same`, `crib_changed`, `not_in_crib`, with the operations that
+  cut with each tool) and updated when asked (`cam_design_tool_update`, one undo step); only
+  then do its toolpaths and programs change.
+- Every save of a library or crib file may name the version it read (`expected_version`); a
+  save made elsewhere in between refuses it in words, for a library folder the shop shares.
+
 
 Machines and Tools… works on a design's machines or, as *Machine
 Library*, on your library's or the project's (mitcad#2839, GitHub
