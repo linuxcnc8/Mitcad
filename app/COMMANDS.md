@@ -12820,19 +12820,30 @@ every program starts with the same notice as comments.
   Crib (asks). This Design: Same as crib / Crib changed / Not in crib and
   the operations; **Update from Crib…** (the same dialog with the
   operations that regenerate; `cam_design_tool_update`, one undo step).
-  **Edit Tool** for milling kinds (`cam/CamToolEditor.cpp`,
-  `camToolEditor`): tabs Cutter (`camToolEditorKind`, name, diameter,
+  **Add Tool / Edit Tool** for every tool, in Tool Library… and
+  Machines and Tools… alike (`cam/CamToolEditor.cpp`, `camToolEditor`;
+  the old single-form dialog is gone): tabs Cutter (`camToolShape`, a router bit's profile (no bearing),
+  a lathe tool's nose radius, width, thread angle, tip radius, inside, holder
+  size or bar diameter and depth of cut; name, diameter,
   flute length, flutes and each kind's values: corner radius, point or
   included angle, tip diameter, taper angle per side and tip, dovetail
   angle, a tap's pitch, tap drill, left hand, forming, a thread mill's
   angle and pitch, a counterbore's pilot, a boring head's smallest and
   largest bore), Shaft (shank, neck), Holder (holder, stick-out), Cutting
   Data (all three or none), Info (tool material, vendor, part number,
-  notes) and, for a crib's tool, Machine (number); the picture beside it
+  notes) and, for a turning tool or boring bar, Insert (insert and holder
+  codes, insert and approach angles, hand, back angle, Use Code Values, the
+  insert on its holder as the picture); above the tabs a machine's tool
+  has its number (`camToolNumber`, a lathe's turret station), a lathe
+  tool its offset number (`camToolOffset`), a live tool its holder on the
+  turret (`camToolMount`); the picture beside it
   drawn again as values change (`cam_tool_shape`), what the model refuses
   said under it, OK refused until it takes the tool. A crib entry's own
   values named at the top, **Library Value** puts a library value back.
-  Router bits and lathe tools keep Machines and Tools…' dialog. Logged
+  A field left as shown sends the stored number back exactly; a stored
+  turning tool's insert angles or hand its codes do not give are shown
+  typed so that saving keeps them. Logged `CAM tool dialog: lathe kinds:
+  …`, `CAM tool editor: insert values kept as typed: …`,
   `CAM tool editor opened: Edit Tool tap`, `CAM tool editor refused:
   <why>`, `CAM tool editor: library value for length`.
   Logged `CAM tool library opened`, `CAM tool library shows: crib user

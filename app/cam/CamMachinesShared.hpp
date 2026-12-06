@@ -58,13 +58,5 @@ QString listed(const QStringList& lines, int most = 15);
 CamMachinesDialog::Host libraryHost(const CamMachinesDialog::Host& design);
 // A library in words: "My library", "This project's library".
 QString libraryLabel(const QString& library);
-// The Add Tool / Edit Tool dialog: `tool` as stored (empty: a new one),
-// `toolNumber` and the numbers `taken` by other tools, a lathe's fields
-// (`lathe`; `mills`: its live tools), `query` the model's. Without
-// `numbered` (a standard library's tool) no number or offset is asked.
-// The tool as `cam_tool_put` takes it; none when cancelled.
-std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int toolNumber, const QList<int>& taken,
-                                   bool lathe, bool mills,
-                                   const std::function<QJsonValue(const QJsonObject&)>& query, bool numbered = true);
 
 } // namespace mitcad::cammachines

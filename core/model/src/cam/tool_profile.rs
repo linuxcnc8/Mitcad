@@ -2,12 +2,13 @@
 //! A milling tool's outline as a revolved profile: points `[r, h]` from
 //! the tip up (`r` from the axis, `h` above the tip, millimetres), starting
 //! at the axis at the tip and ending on the axis at the stick-out: the
-//! cutting end, the neck when the tool has one, then the shank.
+//! cutting end, the neck when the tool has one, then the shank. A router
+//! bit's cutting end is its bit's cutting edge (`RouterBit::envelope`).
 //!
 //! What the tool editor draws, and later what the holder collision check
 //! reads. The simulation and today's collision check do not read it yet.
 
-use super::{CamTool, TaperTip, ToolKind};
+use super::{CamTool, TaperTip, ToolKind, engine};
 
 /// Segments of a quarter circle.
 const ARC_STEPS: usize = 8;
@@ -42,9 +43,9 @@ fn cone(out: &mut Vec<[f64; 2]>, tip: f64, angle: f64, r: f64, top: f64) {
 
 impl CamTool {
     /// The tool's revolved outline (module documentation); none for lathe
-    /// tools and router bits (which have their own profile).
+    /// tools.
     pub fn profile(&self) -> Option<Vec<[f64; 2]>> {
-        if self.shape.is_turning() || matches!(self.shape, ToolKind::Router { .. }) {
+        if self.shape.is_turning() {
             return None;
         }
         let r = self.diameter / 2.0;
@@ -153,8 +154,23 @@ impl CamTool {
                 arc(&mut p, 0.0, r, r, -90.0, 90.0 - meet);
                 p.push([stem, f]);
             }
-            ToolKind::Router { .. }
-            | ToolKind::Turning { .. }
+            ToolKind::Router { ref bit } => {
+                // The cutting edge, its arcs in steps.
+                for segment in bit.envelope() {
+                    let steps = if matches!(segment, engine::BitSegment::Arc { .. }) {
+                        ARC_STEPS
+                    } else {
+                        1
+                    };
+                    if p.len() == 1 {
+                        p.push(segment.start());
+                    }
+                    for i in 1..=steps {
+                        p.push(segment.at(i as f64 / steps as f64));
+                    }
+                }
+            }
+            ToolKind::Turning { .. }
             | ToolKind::Boring { .. }
             | ToolKind::Grooving { .. }
             | ToolKind::Parting { .. }

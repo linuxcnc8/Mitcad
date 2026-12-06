@@ -1002,16 +1002,10 @@ void CamToolLibraryDialog::editTool() {
   }
   const QJsonObject row = m_rows.at(index).toObject();
   const QJsonObject stored = row.value(QStringLiteral("tool")).toObject();
-  std::optional<QJsonObject> tool;
-  if (camToolEditorTakes(text(stored.value(QStringLiteral("shape")).toObject(), "kind"))) {
-    CamToolEditorOptions options;
-    options.title = tr("Edit Tool");
-    options.query = m_host.query;
-    tool = editCamTool(this, stored, options);
-  } else {
-    // A router bit: Machines and Tools…' dialog, without a number.
-    tool = askTool(this, stored, 1, {}, false, false, m_host.query, false);
-  }
+  CamToolEditorOptions options;
+  options.title = tr("Edit Tool");
+  options.query = m_host.query;
+  const std::optional<QJsonObject> tool = editCamTool(this, stored, options);
   if (!tool) {
     return;
   }
@@ -1186,12 +1180,14 @@ void CamToolLibraryDialog::editCribTool() {
   }
   const QJsonObject body = m_cribMachine.value(QStringLiteral("machine")).toObject();
   std::optional<QJsonObject> changed;
-  if (camToolEditorTakes(text(tool.value(QStringLiteral("shape")).toObject(), "kind"))) {
+  {
     CamToolEditorOptions options;
     options.title = tr("Edit Tool");
     options.numbered = true;
     options.number = number;
     options.taken = taken;
+    options.lathe = m_cribLathe;
+    options.mills = latheMills(body);
     options.query = m_host.query;
     for (const QJsonValue& field : tool.value(QStringLiteral("own")).toArray()) {
       options.own << field.toString();
@@ -1205,9 +1201,6 @@ void CamToolLibraryDialog::editCribTool() {
       }
     }
     changed = editCamTool(this, tool, options);
-  } else {
-    // A lathe tool or a router bit: Machines and Tools…' dialog.
-    changed = askTool(this, tool, number, taken, m_cribLathe, latheMills(body), m_host.query, true);
   }
   if (!changed) {
     return;

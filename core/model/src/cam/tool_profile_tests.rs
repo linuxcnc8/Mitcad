@@ -153,10 +153,22 @@ fn the_shapes_have_their_sizes() {
 }
 
 #[test]
-fn lathe_tools_and_router_bits_have_none() {
+fn lathe_tools_have_none() {
     assert!(
         tool(json!({"kind": "turning"}), json!({}))
             .profile()
             .is_none()
     );
+}
+
+#[test]
+fn a_router_bits_outline_is_its_cutting_edge() {
+    // A roundover of 6 mm radius from the axis: a quarter circle out to
+    // 6 mm at 6 mm up, then the shank.
+    let p = well_formed(&tool(
+        json!({"kind": "router", "bit": {"profile": "roundover", "radius": 6}}),
+        json!({"diameter": 12, "shank_diameter": 6.35}),
+    ));
+    assert!(p.iter().any(|q| close(*q, [6.0, 6.0])), "{p:?}");
+    assert!(p.iter().any(|q| close(*q, [3.175, 40.0])), "{p:?}");
 }

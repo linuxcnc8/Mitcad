@@ -1,23 +1,32 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-// The Edit Tool dialog of Tool Library… (CamToolLibraryDialog; docs/cam.md
-// "Standard tool libraries and tool cribs") for milling tools, in tabs:
+// The Add Tool / Edit Tool dialog of Tool Library… and Machines and Tools…
+// (docs/cam.md "Standard tool libraries and tool cribs") for every tool, in
+// tabs:
 //
 // - **Cutter**: the kind and the values of each kind (corner radius, point
 //   or tip angle, tip diameter, a tap's pitch and tap drill, a thread
 //   mill's pitch, a counterbore's pilot, a boring head's range…), the
-//   name, diameter, flute length and flutes; the tool's picture beside it,
-//   drawn again as values change, and what the model refuses said there.
+//   name, diameter, flute length and flutes; a router bit's profile (no
+//   bearing: CNC routers never run bearing bits); a lathe tool's nose
+//   radius, width, thread angle and tip radius, holder size or bar
+//   diameter and depth of cut. The tool's picture beside it, drawn again
+//   as values change, and what the model refuses said there.
+// - **Insert** (a turning tool or boring bar): the ISO insert and holder
+//   codes, the angles and hand typed over them, the back angle; the
+//   insert on its holder as the picture.
 // - **Shaft**: the shank diameter and a neck.
-// - **Holder**: the holder and the stick-out.
+// - **Holder**: the holder and the stick-out (a lathe tool's overhang).
 // - **Cutting Data**: spindle speed, feed and plunge feed (all or none).
 // - **Info**: tool material, vendor, part number and notes.
-// - **Machine** (a crib's tool): its number.
 //
-// A crib entry's own values are marked, and Library Value puts the
-// library tool's value back in a field (saved, it is the library's again).
-// Lathe tools and router bits keep Machines and Tools…' dialog.
+// Above the tabs a machine's tool has its number (a lathe's turret
+// station), a lathe tool its own offset number and a live tool its holder
+// on the turret. A crib entry's own values are marked, and Library Value
+// puts the library tool's value back in a field (saved, it is the
+// library's again). Values with no field are not kept; a kind with no
+// fields here is kept with its values.
 
 #include <functional>
 #include <optional>
@@ -26,6 +35,7 @@
 #include <QJsonValue>
 #include <QList>
 #include <QPointF>
+#include <QPolygonF>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -50,9 +60,27 @@ private:
   double m_flute = 0.0;
 };
 
+// A turning tool's or boring bar's insert on its holder, from
+// `cam_tool_shape`'s `outline` (`[x, z]` polygons from the controlled
+// point): Z to the right and X up, the controlled point marked.
+class CamInsertPicture : public QWidget {
+public:
+  explicit CamInsertPicture(QWidget* parent = nullptr);
+  void setOutline(const QJsonObject& outline);
+
+protected:
+  void paintEvent(QPaintEvent* event) override;
+
+private:
+  QPolygonF m_insert;
+  QPolygonF m_holder;
+};
+
 struct CamToolEditorOptions {
-  QString title;          // "New Tool", "Edit Tool"
-  bool numbered = false;  // a crib's tool: the Machine tab with its number
+  QString title;          // "New Tool", "Add Tool", "Edit Tool"
+  bool numbered = false;  // a machine's tool: its number above the tabs
+  bool lathe = false;     // a lathe's tools: its kinds, turret station, offset
+  bool mills = false;     // a lathe that mills: its live tools too
   int number = 1;
   QList<int> taken;       // the numbers of the crib's other tools
   QStringList own;        // the fields a crib entry keeps as its own
@@ -60,11 +88,7 @@ struct CamToolEditorOptions {
   std::function<QJsonValue(const QJsonObject&)> query; // the model's
 };
 
-// Whether the dialog edits tools of `kind` (milling kinds, not router bits
-// or lathe tools).
-bool camToolEditorTakes(const QString& kind);
-
-// `tool` as stored (empty: a new flat end mill) edited; the tool as
+// `tool` as stored (empty: a new tool of the first kind) edited; the tool as
 // `cam_tool_put` takes it, checked by the model (`cam_tool_shape`); none
 // when cancelled.
 std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool, const CamToolEditorOptions& options);
