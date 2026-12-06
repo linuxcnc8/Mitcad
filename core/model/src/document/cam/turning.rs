@@ -1439,6 +1439,7 @@ impl<K: Kernel> Document<K> {
                 z_end,
                 depth: thread_depth,
                 thread,
+                tip_radius: op_tip,
             } => {
                 use crate::cam::threading::{ThreadCut, auto_depth};
                 let pitch = pitch.evaluate(self.parameters(), Length)?;
@@ -1490,6 +1491,14 @@ impl<K: Kernel> Document<K> {
                 // The depth: given, else the standard thread's form at this
                 // pitch with a partial-profile insert's tip correction;
                 // without a standard, from the pitch as before.
+                // The insert's tip radius typed on the operation, in place
+                // of the tool's.
+                let op_tip = match self.cam_value(op_tip, Length)? {
+                    Some(r) if !(r.is_finite() && r >= 0.0) => {
+                        return Err("The Insert Tip Radius must be zero or more.".to_owned());
+                    }
+                    r => r,
+                };
                 let height = match self.cam_value(thread_depth, Length)? {
                     Some(h) => h,
                     None => {
@@ -1499,6 +1508,8 @@ impl<K: Kernel> Document<K> {
                         else {
                             return Err("Threading needs a threading tool.".to_owned());
                         };
+                        // The operation's tip radius in place of the tool's.
+                        let tip_radius = op_tip.or(tip_radius);
                         auto_depth(
                             cut.as_ref().map(|c| c.form),
                             pitch,

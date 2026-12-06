@@ -19806,9 +19806,13 @@ section of the same name).
   Trapezoidal Threads, ISO Taper Pipe Threads (R, Rc)), *Size* (its
   designations, shown with a standard; choosing a standard picks its
   first), *Z Start*, *Z End*, *X1 Start Diameter*, *X2 End Diameter*,
-  *Pitch* and *Thread Depth*, sent as `kind.z_start`, `z_end`,
-  `diameter`, `diameter_end`, `pitch`, `depth` and `thread` `{standard,
-  designation}` (with a standard).
+  *Pitch*, *Insert Tip Radius* and *Thread Depth*, sent as
+  `kind.z_start`, `z_end`, `diameter`, `diameter_end`, `pitch`,
+  `tip_radius`, `depth` and `thread` `{standard, designation}` (with a
+  standard). *Insert Tip Radius* empty shows the chosen tool's, "Auto
+  (Full profile, T4)" or "Auto (0.05 mm, T4)", so that an insert left
+  full-profile in the library is seen where the thread is made; typed, it
+  is this operation's in place of the tool's.
 - **A size chosen** fills *Pitch* and *X1* from `cam_thread_standard` (the
   major diameter outside, the bore in a bore) and keeps *Z Start* and *Z
   End*, a face's or typed. With *Z End* empty, a taper pipe thread's
@@ -19826,10 +19830,12 @@ section of the same name).
   span in the panel, "Auto (43.75 mm)" for X1 40 over 60 mm, again when
   any of them is edited ("Auto (1:16 from X1)" while one is empty and the
   face gives it); *Thread Depth* the standard thread's form at the pitch in
-  the panel with the chosen tool's tip radius, "Auto (1.2268 mm)" for
-  M36x2, "Auto (From the pitch)" without a standard, "Auto (Not known for
-  this insert)" for a partial-profile insert the form has no correction
-  for (Generate refuses it in words until a depth is typed). The model
+  the panel with the insert's tip radius (the panel's, else the chosen
+  tool's), "Auto (1.2268 mm)" for M36x2; without a standard the pitch's
+  depth for that tip (`cam_thread_standard` without a designation), "Auto
+  (From the pitch)" while the pitch is empty; "Auto (Not known for this
+  insert)" for a partial-profile insert the form has no correction for
+  (Generate refuses it in words until a depth is typed). The model
   works them out the same way from what is sent, so a reopened operation
   shows the same. An application panel's placeholders were set once;
   `CommandDef::autoTextsFollowInputs` (set for Threading only) asks its

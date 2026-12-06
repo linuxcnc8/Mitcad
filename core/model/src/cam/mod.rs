@@ -1735,6 +1735,12 @@ pub enum OperationKind {
         z_end: Option<CamValue>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         depth: Option<CamValue>,
+        /// The threading insert's tip radius for this operation (a length,
+        /// 0 or more), in place of the tool's: a partial-profile insert's
+        /// tip, which sets how deep the depth left out is cut. Left out,
+        /// the tool's (a full-profile insert when it has none).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tip_radius: Option<CamValue>,
     },
 }
 
@@ -2255,11 +2261,12 @@ impl CamOperation {
                 z_start,
                 z_end,
                 depth,
+                tip_radius,
                 ..
             } => {
                 out.push((pitch, Length));
                 out.extend(
-                    [diameter, diameter_end, z_start, z_end, depth]
+                    [diameter, diameter_end, z_start, z_end, depth, tip_radius]
                         .into_iter()
                         .flatten()
                         .map(|v| (v, Length)),
@@ -2394,11 +2401,12 @@ impl CamOperation {
                 z_start,
                 z_end,
                 depth,
+                tip_radius,
                 ..
             } => {
                 out.push((pitch, Length));
                 out.extend(
-                    [diameter, diameter_end, z_start, z_end, depth]
+                    [diameter, diameter_end, z_start, z_end, depth, tip_radius]
                         .into_iter()
                         .flatten()
                         .map(|v| (v, Length)),

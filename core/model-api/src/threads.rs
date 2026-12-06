@@ -947,12 +947,15 @@ pub(super) fn thread_undercut_json(query: &ThreadUndercutQuery) -> Result<Value,
 /// X2 over `length` (its standard length when left out), the depth left out
 /// at `pitch` (the standard's when left out) for a tool of `tool_angle`
 /// (the form's when left out) and, a partial-profile insert, `tip_radius`.
+/// Without `designation`, a thread typed without a standard: only the
+/// depths at `pitch`, as the generation takes them.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CamThreadStandardQuery {
     #[serde(default)]
     standard: ThreadStandard,
-    designation: String,
+    #[serde(default)]
+    designation: Option<String>,
     #[serde(default)]
     inside: bool,
     #[serde(default)]
@@ -974,13 +977,38 @@ pub(super) fn cam_thread_standard_json(query: &CamThreadStandardQuery) -> Result
     if query.length.is_some_and(|l| !(l.is_finite() && l > 0.0)) {
         return Err(ApiError("A thread's length must be above zero.".to_owned()));
     }
-    let cut = ThreadCut::lookup(
-        query.standard,
-        &query.designation,
-        query.inside,
-        query.length,
-    )
-    .map_err(ApiError)?;
+    if query
+        .tip_radius
+        .is_some_and(|r| !(r.is_finite() && r >= 0.0))
+    {
+        return Err(ApiError(
+            "The Insert Tip Radius must be zero or more.".to_owned(),
+        ));
+    }
+    let Some(designation) = &query.designation else {
+        // No standard: the pitch's depths for the tool.
+        let pitch = query
+            .pitch
+            .filter(|p| p.is_finite() && *p > 0.0)
+            .ok_or_else(|| ApiError("Give the thread's pitch.".to_owned()))?;
+        let mut value = json!({
+            "full_depth": auto_depth(None, pitch, query.inside, 60.0, None)
+                .map_err(ApiError)?,
+        });
+        match auto_depth(
+            None,
+            pitch,
+            query.inside,
+            query.tool_angle.unwrap_or(60.0),
+            query.tip_radius,
+        ) {
+            Ok(depth) => value["depth"] = json!(depth),
+            Err(problem) => value["depth_problem"] = json!(problem),
+        }
+        return Ok(value);
+    };
+    let cut = ThreadCut::lookup(query.standard, designation, query.inside, query.length)
+        .map_err(ApiError)?;
     let pitch = query
         .pitch
         .filter(|p| p.is_finite() && *p > 0.0)

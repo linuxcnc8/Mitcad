@@ -134,9 +134,12 @@ impl Form {
 /// standard thread chosen at the pitch in use, with a partial-profile
 /// insert's correction for its tip radius (`tip`); without a standard, the
 /// depth from the pitch on the 60-degree rule (0.6134 P outside, 0.5413 P
-/// inside), whatever the tool, as Threading always took it. A
-/// partial-profile insert whose angle is not the form's, or on a
-/// trapezoidal thread, is refused in words: its correction is not known.
+/// inside) for a full-profile insert, whatever the tool, as Threading
+/// always took it, and for a partial-profile insert that depth corrected
+/// for its tip as an ISO thread's (a 60-degree insert) or a Whitworth's (a
+/// 55-degree one). A partial-profile insert whose angle is not the form's,
+/// of another angle without a standard, or on a trapezoidal thread, is
+/// refused in words: its correction is not known.
 pub fn auto_depth(
     form: Option<Form>,
     pitch: f64,
@@ -145,11 +148,30 @@ pub fn auto_depth(
     tip: Option<f64>,
 ) -> Result<f64, String> {
     let Some(form) = form else {
-        return Ok(if inside {
-            internal_thread_height(pitch)
-        } else {
-            external_thread_height(pitch)
-        });
+        let Some(tip) = tip else {
+            return Ok(if inside {
+                internal_thread_height(pitch)
+            } else {
+                external_thread_height(pitch)
+            });
+        };
+        // A partial-profile insert's tip sits deeper than a full-profile
+        // insert's root: without its correction the thread is cut too
+        // shallow and its nut does not go on.
+        let form = [Form::Iso, Form::Whitworth]
+            .into_iter()
+            .find(|f| (tool_angle - f.angle()).abs() <= 0.5)
+            .ok_or_else(|| {
+                "A partial-profile insert's depth is known for 60 and 55-degree inserts: \
+                 choose the thread's standard or give the thread's depth."
+                    .to_owned()
+            })?;
+        // A 55-degree insert: a Whitworth thread typed without its standard.
+        let full = form.depth(pitch, inside);
+        return form
+            .tip_correction(pitch, inside, tip)
+            .map(|c| full + c)
+            .ok_or_else(|| "The insert's tip correction is not known.".to_owned());
     };
     let full = form.depth(pitch, inside);
     let Some(tip) = tip else {
@@ -274,12 +296,34 @@ mod tests {
         assert!(near(Form::Npt.depth(1.814, false), 1.4512));
         // Tr16x4: 0.5 P + 0.25.
         assert!(near(Form::Trapezoidal.depth(4.0, false), 2.25));
-        // Without a standard: the pitch's 60-degree rule whatever the tool,
-        // a 55-degree one too, as before.
+        // Without a standard: the pitch's 60-degree rule whatever the
+        // full-profile tool, a 55-degree one too, as before.
         assert_eq!(auto_depth(None, 2.0, false, 55.0, None), Ok(0.6134 * 2.0));
+    }
+
+    #[test]
+    fn a_partial_profile_insert_without_a_standard_is_corrected_too() {
+        // 60 degrees, P 2 in a bore, tip 0.1: 0.6495 P less the tip, as
+        // an ISO nut chosen from the table (it was 0.5413 P, too shallow).
+        let bore = auto_depth(None, 2.0, true, 60.0, Some(0.1)).unwrap();
+        assert!(near(bore, 0.6495 * 2.0 - 0.1), "{bore}");
         assert_eq!(
-            auto_depth(None, 2.0, true, 60.0, Some(0.1)),
-            Ok(0.5413 * 2.0)
+            Ok(bore),
+            auto_depth(Some(Form::Iso), 2.0, true, 60.0, Some(0.1))
+        );
+        // Outside, P 1.75, tip 0.05: 0.7578 P less the tip.
+        let bolt = auto_depth(None, 1.75, false, 60.0, Some(0.05)).unwrap();
+        assert!(near(bolt, 0.7578 * 1.75 - 0.05), "{bolt}");
+        // A 55-degree insert: a Whitworth thread's.
+        assert_eq!(
+            auto_depth(None, 1.814, false, 55.0, Some(0.1)),
+            auto_depth(Some(Form::Whitworth), 1.814, false, 55.0, Some(0.1))
+        );
+        // Another angle: refused in words, with what to do.
+        assert!(
+            auto_depth(None, 2.0, false, 29.0, Some(0.1))
+                .unwrap_err()
+                .contains("give the thread's depth")
         );
     }
 

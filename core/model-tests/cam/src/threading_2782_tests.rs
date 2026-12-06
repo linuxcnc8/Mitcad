@@ -447,6 +447,80 @@ fn the_depth_follows_the_form_and_the_insert() {
     }
 }
 
+/// The insert's tip radius on the operation (`tip_radius`), in place of
+/// the tool's: a full-profile tool given a partial-profile tip cuts as the
+/// partial-profile tool does; without a standard a partial-profile tip is
+/// corrected too (it was cut 0.6134 P deep, too shallow for its nut), a
+/// full-profile one is as before; the panel's query gives the same depth
+/// without a designation; a tip below zero is refused in words; the field
+/// is kept in the operation.
+#[test]
+fn the_insert_tip_radius_on_the_operation() {
+    let m20 = json!({"standard": "iso_metric", "designation": "M20x1.5"});
+    let expected = 0.6134 * 1.5 + 0.866025 * 1.5 / 6.0 - 0.05;
+    // The full-profile tool 1 with the tip typed on the operation.
+    let typed_tip = with_thread(
+        "fanuc_turning",
+        json!({"kind": {"type": "turn_thread", "pitch": 1.5, "diameter": 20,
+                        "z_start": 0, "z_end": -8, "thread": m20, "tip_radius": "0.05 mm"},
+               "tool": 1}),
+    );
+    assert!(near(deepest(&passes(&typed_tip), 10.0), expected));
+    let setups = query(&typed_tip, json!({"query": "cam_setups"}));
+    assert_eq!(
+        setups["setups"][0]["operations"][0]["kind"]["tip_radius"],
+        json!("0.05 mm"),
+        "{setups}"
+    );
+    // The partial-profile tool 2 without a standard: corrected as M20x1.5.
+    let no_standard = with_thread(
+        "fanuc_turning",
+        json!({"kind": {"type": "turn_thread", "pitch": 1.5, "diameter": 20,
+                        "z_start": 0, "z_end": -8}, "tool": 2}),
+    );
+    assert!(near(deepest(&passes(&no_standard), 10.0), expected));
+    // The full-profile tool without a standard: 0.6134 P as before.
+    let full = with_thread(
+        "fanuc_turning",
+        json!({"kind": {"type": "turn_thread", "pitch": 1.5, "diameter": 20,
+                        "z_start": 0, "z_end": -8}, "tool": 1}),
+    );
+    assert!(near(deepest(&passes(&full), 10.0), 0.6134 * 1.5));
+    // The panel's query without a designation.
+    let asked = query(
+        &full,
+        json!({"query": "cam_thread_standard", "pitch": 1.5, "tool_angle": 60, "tip_radius": 0.05}),
+    );
+    assert!(near(asked["depth"].as_f64().unwrap(), expected), "{asked}");
+    assert!(
+        near(asked["full_depth"].as_f64().unwrap(), 0.6134 * 1.5),
+        "{asked}"
+    );
+    assert!(
+        query_refused(
+            &full,
+            json!({"query": "cam_thread_standard", "tip_radius": 0.05})
+        )
+        .contains("pitch")
+    );
+    // A tip below zero: refused at Generate, even with the depth typed.
+    let mut doc = threaded("fanuc_turning");
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "kind": {"type": "turn_thread", "pitch": 1.5, "diameter": 20, "z_start": 0,
+                     "z_end": -8, "depth": 0.9, "tip_radius": -0.1}, "tool": 1}}),
+    );
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let op = &generated["setups"][0]["operations"][0];
+    assert_eq!(op["state"], json!("failed"), "{op}");
+    assert_eq!(
+        op["error"],
+        json!("The Insert Tip Radius must be zero or more."),
+        "{op}"
+    );
+}
+
 /// A taper pipe thread on a shaft's span (Z -2 to -62.467) from an X1
 /// of its own (the face's, 36.657): the automatic X2 keeps 1:16 on the
 /// diameter from that X1 over that span, every pass along the cone from

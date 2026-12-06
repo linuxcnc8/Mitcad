@@ -313,6 +313,7 @@ QJsonObject turningFields(const CommandState& state, const QString& type, QStrin
     kindValue("z_start", MainWindow::tr("Z Start"));
     kindValue("z_end", MainWindow::tr("Z End"));
     kindValue("depth", MainWindow::tr("Thread Depth"));
+    kindValue("tip_radius", MainWindow::tr("Insert Tip Radius"));
     // The standard thread it was filled from: its form sets the depth.
     const QString standard = state.choice(QStringLiteral("thread_standard"));
     const QString designation = state.choice(QStringLiteral("thread_size"));
@@ -494,25 +495,43 @@ bool threadInside(const CommandState& state) { return state.choice(QStringLitera
 // The chosen standard thread's numbers (`cam_thread_standard`): X1 and the
 // pitch as the table has them, its taper, its depth at the pitch in the
 // panel for the tool chosen; empty when none is chosen or it is refused.
-QJsonObject standardThread(const CommandState& state, const CommandContext& context) {
+// The insert's tip radius the depth is worked out for: the one typed in
+// the panel (Insert Tip Radius), else the chosen tool's; none for a
+// full-profile insert.
+std::optional<double> threadTip(const CommandState& state) {
+  if (const std::optional<double> typed = typedLength(state, QStringLiteral("tip_radius"))) {
+    return typed;
+  }
+  const QJsonValue tip = threadToolShape(state).value(QStringLiteral("tip_radius"));
+  return tip.isDouble() ? std::optional<double>(tip.toDouble()) : std::nullopt;
+}
+
+// With `pitchOnly` and no standard chosen, the depths at the pitch in the
+// panel alone (`cam_thread_standard` without a designation).
+QJsonObject standardThread(const CommandState& state, const CommandContext& context, bool pitchOnly = false) {
   const QString standard = state.choice(QStringLiteral("thread_standard"));
   const QString designation = state.choice(QStringLiteral("thread_size"));
-  if (standard.isEmpty() || standard == QStringLiteral("none") || designation.isEmpty()) {
+  const bool chosen = !standard.isEmpty() && standard != QStringLiteral("none") && !designation.isEmpty();
+  if (!chosen && !pitchOnly) {
     return {};
   }
   QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_thread_standard")},
-                    {QStringLiteral("standard"), standard},
-                    {QStringLiteral("designation"), designation},
                     {QStringLiteral("inside"), threadInside(state)}};
+  if (chosen) {
+    asked.insert(QStringLiteral("standard"), standard);
+    asked.insert(QStringLiteral("designation"), designation);
+  }
   if (const std::optional<double> pitch = typedLength(state, QStringLiteral("pitch")); pitch && *pitch > 0.0) {
     asked.insert(QStringLiteral("pitch"), *pitch);
+  } else if (!chosen) {
+    return {};
   }
   const QJsonObject shape = threadToolShape(state);
   if (str(shape, "kind") == QStringLiteral("threading")) {
     asked.insert(QStringLiteral("tool_angle"), shape.value(QStringLiteral("angle")).toDouble(60.0));
-    if (const QJsonValue tip = shape.value(QStringLiteral("tip_radius")); tip.isDouble()) {
-      asked.insert(QStringLiteral("tip_radius"), tip.toDouble());
-    }
+  }
+  if (const std::optional<double> tip = threadTip(state)) {
+    asked.insert(QStringLiteral("tip_radius"), *tip);
   }
   try {
     return context.queryObject(asked);
@@ -543,7 +562,7 @@ QString autoEndDiameter(const CommandState& state, const CommandContext& context
 
 // The depth left empty, as the generation works it out.
 QString autoThreadDepth(const CommandState& state, const CommandContext& context) {
-  const QJsonObject thread = standardThread(state, context);
+  const QJsonObject thread = standardThread(state, context, true);
   if (thread.isEmpty()) {
     return MainWindow::tr("From the pitch");
   }
@@ -551,6 +570,21 @@ QString autoThreadDepth(const CommandState& state, const CommandContext& context
     return MainWindow::tr("Not known for this insert");
   }
   return cmd::lengthText(thread.value(QStringLiteral("depth")).toDouble(), context);
+}
+
+// The insert's tip radius left empty: the chosen tool's, named, so that a
+// full-profile insert (no tip radius) is seen where the thread is made.
+QString autoTipRadius(const CommandState& state, const CommandContext& context) {
+  const QJsonObject shape = threadToolShape(state);
+  if (str(shape, "kind") != QStringLiteral("threading")) {
+    return MainWindow::tr("The tool's");
+  }
+  const QString tool = QStringLiteral("T%1").arg(state.choice(QStringLiteral("tool")));
+  const QJsonValue tip = shape.value(QStringLiteral("tip_radius"));
+  if (!tip.isDouble()) {
+    return MainWindow::tr("Full profile, %1").arg(tool);
+  }
+  return MainWindow::tr("%1, %2").arg(cmd::lengthText(tip.toDouble(), context), tool);
 }
 
 // A length set in a field by the panel: its text, expression and value
@@ -1288,10 +1322,15 @@ CommandDef MainWindow::camTurningCommand(const QString& type) {
                           .withTooltip(tr("The crest at Z End; empty: a taper pipe thread's 1:16 from X1, else X1")));
     def.inputs.append(valueInput(QStringLiteral("pitch"), tr("Pitch"), ValueKind::Length, QStringLiteral("1.5 mm"))
                           .withTooltip(tr("The thread's lead per turn")));
+    def.inputs.append(valueInput(QStringLiteral("tip_radius"), tr("Insert Tip Radius"), ValueKind::Length, QString())
+                          .withAuto(autoTipRadius)
+                          .withTooltip(tr("The threading insert's tip radius: a partial-profile insert's small tip "
+                                          "cuts deeper for the same thread; empty: the tool's (a full-profile insert "
+                                          "when it has none)")));
     def.inputs.append(valueInput(QStringLiteral("depth"), tr("Thread Depth"), ValueKind::Length, QString())
                           .withAuto(autoThreadDepth)
                           .withTooltip(tr("How deep the thread is cut on its radius; empty: from its standard or "
-                                          "the pitch")));
+                                          "the pitch, for the insert's tip radius")));
   }
   def.inputs.append(valueInput(QStringLiteral("surface_speed"), tr("Surface Speed (m/min)"), ValueKind::Unitless, QString())
                         .withHeading(tr("Feeds and speeds"))
@@ -1404,7 +1443,8 @@ CommandDef MainWindow::camTurningCommand(const QString& type) {
       state.setChoice(QStringLiteral("thread_standard"), str(thread, "standard"));
       state.setChoice(QStringLiteral("thread_size"), str(thread, "designation"));
     }
-    for (const char* key : {"z_from", "z_to", "z", "pitch", "diameter", "diameter_end", "z_start", "z_end", "depth"}) {
+    for (const char* key : {"z_from", "z_to", "z", "pitch", "diameter", "diameter_end", "z_start", "z_end", "depth",
+                            "tip_radius"}) {
       loadTurningValue(state, QString::fromLatin1(key), kind.value(QLatin1String(key)), ValueKind::Length, context);
     }
     Selection faces;
