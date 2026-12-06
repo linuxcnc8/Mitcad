@@ -12798,6 +12798,31 @@ every program starts with the same notice as comments.
   (`camReplaceMachine`), **Save as a Copy** (`camSaveMachineCopy`, the
   default: `as_id` `<id>-2`, …) or Cancel; saving the entry it came from
   again is its next version, unasked, as before.
+  **Tool Library…** (`tools.cam_tool_library`, `Mode::Any`, icon
+  `cnc-tool-library`; CNC › Libraries beside Materials, and Tools ›
+  Libraries; `cam/CamToolLibraryDialog.cpp`, docs/cam.md "Standard tool
+  libraries and tool cribs"): a tree (`camToolLibraryTree`) of the
+  Standard Libraries, the Tool Cribs (your library's and the project's
+  machines) and This Design's machines (with a design), and the node's
+  tools (`camToolLibraryTable`, kind filter and search, sorted by value)
+  with the tool's picture (`cam_tool_shape`'s `profile`, flutes shaded)
+  and details. A library: New Library…, Rename…, Delete (asks); New
+  Tool…, Edit Tool… (the Edit Tool dialog without a number), Duplicate,
+  Delete Tool (asks), **Add to Crib** (a menu of the cribs, or the tools
+  dragged onto one: one tool asks its number, the next free offered;
+  `cam_crib_add`). A crib: Status (crib only, up to date, library
+  changed, library tool gone; ", own values"); Edit Tool… (changed
+  values become its own; another number writes the machine whole with
+  its link), **Update from Library…** (`camToolLibraryUpdateDialog`: per
+  tool a tick, each field now and after, own values greyed "kept";
+  `cam_crib_update` with the version read), **Back to Library Value**
+  (a menu of its own values, `cam_crib_back_to_library`), Remove from
+  Crib (asks). This Design: Same as crib / Crib changed / Not in crib and
+  the operations; **Update from Crib…** (the same dialog with the
+  operations that regenerate; `cam_design_tool_update`, one undo step).
+  Logged `CAM tool library opened`, `CAM tool library shows: crib user
+  haas-vf3, 12 tools`, `CAM tool library: <what it did>` and
+  `CAM tool library: <cmd> refused: <reason>`.
   The tool table (both windows): **Search tools** (`camToolSearch`,
   Ctrl+F: every word in a row's number, `T<n>`, name, shape, sizes or
   holder), a shape filter (`camToolShapeFilter`: the shapes the machine

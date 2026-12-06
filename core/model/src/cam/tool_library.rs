@@ -369,6 +369,22 @@ pub fn differences(now: &CamTool, then: &CamTool) -> Vec<FieldChange> {
         .collect()
 }
 
+/// The fields a library tool gives as a default a crib usually has its
+/// own of: a library tool without one leaves the crib's as it is (user
+/// 2026-12-07: holder and stick-out are library defaults that cribs
+/// usually own; speeds and feeds alike).
+pub const MACHINE_DEFAULTS: &[&str] = &["holder", "cutting"];
+
+/// The fields where a crib entry differs from its library tool, leaving
+/// out a [`MACHINE_DEFAULTS`] field the library tool has not got.
+pub fn library_differences(entry: &CamTool, library_tool: &CamTool) -> Vec<FieldChange> {
+    let then = fields(library_tool);
+    differences(entry, library_tool)
+        .into_iter()
+        .filter(|c| !(MACHINE_DEFAULTS.contains(&c.field.as_str()) && then[&c.field].is_null()))
+        .collect()
+}
+
 /// How a crib entry stands to its library tool (`library_tool`: the tool
 /// its source names, if that is still there), and the fields that differ.
 pub fn crib_status(
@@ -381,7 +397,7 @@ pub fn crib_status(
     let Some(found) = library_tool else {
         return (CribStatus::LibraryToolGone, Vec::new());
     };
-    let changes = differences(entry, &found.tool);
+    let changes = library_differences(entry, &found.tool);
     let status = if changes.iter().any(|c| !c.own) {
         CribStatus::LibraryChanged
     } else {
@@ -392,7 +408,7 @@ pub fn crib_status(
 
 /// A crib entry updated from its library tool: every field it does not
 /// keep as its own takes the library's value (a field the library tool has
-/// not got is taken away); the number, mount, offset, insert and own
+/// not got is taken away, but for the [`MACHINE_DEFAULTS`]); the number, mount, offset, insert and own
 /// fields stay; the source names the library tool's version.
 pub fn updated_entry(entry: &CamTool, library_tool: &LibraryTool) -> Result<CamTool, String> {
     let mut value = serde_json::to_value(entry).map_err(|e| e.to_string())?;
@@ -403,6 +419,7 @@ pub fn updated_entry(entry: &CamTool, library_tool: &LibraryTool) -> Result<CamT
             continue;
         }
         match &then[*field] {
+            Value::Null if MACHINE_DEFAULTS.contains(field) => {}
             Value::Null => {
                 object.remove(*field);
             }

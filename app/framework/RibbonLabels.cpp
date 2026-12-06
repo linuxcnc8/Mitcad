@@ -83,6 +83,8 @@ const std::pair<const char*, const char*> kShortLabels[] = {
     {"tools.publish_library", QT_TRANSLATE_NOOP("RibbonLabel", "Publish")},
     // The Library Manager (mitcad#2776).
     {"tools.library_manager", QT_TRANSLATE_NOOP("RibbonLabel", "Manager")},
+    // CNC › Libraries' Tool Library….
+    {"tools.cam_tool_library", QT_TRANSLATE_NOOP("RibbonLabel", "Tools")},
     // Manage's Share (mitcad#2777): apart from Libraries' Publish.
     {"cloud.publish_design", QT_TRANSLATE_NOOP("RibbonLabel", "Cloud")},
     // The Manage and Laser tabs' long names, elided under their icons

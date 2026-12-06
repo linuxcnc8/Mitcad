@@ -689,6 +689,12 @@
           ]
         },
         {
+          "group": "LIBRARIES",
+          "entries": [
+            {"command": "tools.cam_tool_library", "button": true}
+          ]
+        },
+        {
           "group": "ANNOTATE",
           "entries": [
             {"command": "make.dimension", "button": true, "repeat": true},
@@ -1261,6 +1267,7 @@
             "tools.printer_library",
             "tools.process_library",
             "tools.cam_machine_library",
+            "tools.cam_tool_library",
             "-",
             "tools.libraries"
           ]

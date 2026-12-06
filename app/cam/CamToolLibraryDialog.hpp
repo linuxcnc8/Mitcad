@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+// Tool Library… (CNC › Libraries and Tools › Libraries; docs/cam.md
+// "Standard tool libraries and tool cribs"): one window over the three
+// layers of tools.
+//
+// - **Standard libraries** (your library folder's and the project's
+//   `cam/tools`): tools without numbers. A library is made, renamed and
+//   deleted; its tools are added, edited, duplicated and deleted, and added
+//   to a crib (Add to Crib, or dragged onto one in the tree) with a number.
+// - **Tool cribs**: a library machine's numbered tools, each marked crib
+//   only, up to date, library changed or library tool gone, with the fields
+//   it keeps as its own. Update from Library… shows each field's value now
+//   and after the update before anything is written; Back to Library Value
+//   gives one own field back; a tool is edited (its changed fields become
+//   its own) or removed from the crib.
+// - **This design**: its machines' tools against the crib each came from,
+//   with the operations that cut with them; Update from Crib… shows the
+//   changes and the operations that regenerate, then updates in one undo
+//   step.
+//
+// Every library or crib file written names the version the window read,
+// so a save made elsewhere in a shared folder is refused, said in words.
+// The picture is the tool's revolved outline (`cam_tool_shape`'s
+// `profile`), the flutes shaded.
+
+#include <QDialog>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+#include "CamMachinesDialog.hpp"
+
+class QComboBox;
+class QEvent;
+class QLabel;
+class QLineEdit;
+class QMenu;
+class QPushButton;
+class QTreeWidget;
+class QTreeWidgetItem;
+
+namespace mitcad {
+
+class CamToolPicture;
+
+class CamToolLibraryDialog : public QDialog {
+  Q_OBJECT
+
+public:
+  // The host as Machines and Tools… takes it: the design's model (or one
+  // holding no design, `design` false), the project folder, lengths in the
+  // design's unit. `library` is not used.
+  explicit CamToolLibraryDialog(CamMachinesDialog::Host host, QWidget* parent = nullptr);
+
+  // Reads the libraries, the cribs and the design's machines again,
+  // keeping the node shown.
+  void refresh();
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+  // A node of the tree: `kind` "library" (a standard library), "crib" (a
+  // library machine) or "design" (a machine of the design); empty for a
+  // heading. `library` "user" or "project" (none for the design's).
+  struct Node {
+    QString kind;
+    QString library;
+    QString id;
+  };
+  // A change to show before an update: a tool's title, its fields' values
+  // now and after (`cam_crib_changes`' or `cam_design_tool_changes`'
+  // `changes`) and the operations that cut with it.
+  struct UpdateEntry {
+    int number = 0;
+    QString title;
+    QJsonArray changes;
+    QStringList usedBy;
+  };
+
+  Node currentNode() const;
+  void fillTree(const Node& keep);
+  void showNode();
+  void fillTable();
+  void filterTools();
+  void showDetails();
+  void updateButtons();
+  // The rows selected (their indexes in m_rows), in the table's order;
+  // the current row when none is.
+  QList<int> selectedRows() const;
+  int currentRow() const;
+
+  // Standard libraries.
+  void newLibrary();
+  void renameLibrary();
+  void deleteLibrary();
+  void newTool();
+  void editTool();
+  void duplicateTools();
+  void deleteTools();
+  void fillAddMenu();
+  // Adds the library tools of `rows` to the crib `machine` of `library`:
+  // one asks its number (the next free one offered), several take the
+  // next free numbers.
+  void addToCrib(const QString& library, const QString& machine, const QList<int>& rows);
+  // Tool cribs.
+  void editCribTool();
+  void updateFromLibrary();
+  void fillBackMenu();
+  void backToLibrary(const QString& field);
+  void removeFromCrib();
+  // The design.
+  void updateDesign();
+
+  // Shows `entries`' changes (`nowLabel`, `thenLabel` the columns' heads)
+  // with a tick for each tool; the numbers ticked when `accept` is chosen,
+  // none when cancelled.
+  QList<int> askUpdate(const QString& title, const QString& intro, const QString& nowLabel,
+                       const QString& thenLabel, const QList<UpdateEntry>& entries, const QString& accept);
+  // A field's value in words (lengths in the design's unit).
+  QString valueText(const QString& field, const QJsonValue& value) const;
+  // A model query; nothing (logged) when refused.
+  QJsonObject ask(QJsonObject query, bool withProject) const;
+  // A model command; on refusal a warning with `what` ("Could not …") and
+  // the model's reason, logged "CAM tool library: <cmd> refused: <reason>".
+  bool run(const QJsonObject& command, const QString& what, QJsonObject* result = nullptr);
+  // `object` with `library` and the project's folder.
+  QJsonObject inPlace(QJsonObject object, const QString& library) const;
+  // A standard library's entry of m_libraries.
+  QJsonObject libraryJson(const QString& library, const QString& id) const;
+  QString libraryName(const QString& library, const QString& id) const;
+  QString cribName(const QString& library, const QString& id) const;
+  void tell(const QString& said);
+
+  CamMachinesDialog::Host m_host;
+  QJsonArray m_libraries;      // `cam_tool_libraries`' libraries
+  QJsonArray m_cribs;          // `cam_library`'s machines of your library and the project's
+  QJsonArray m_designMachines; // `cam_machines`' machines
+  // The node's tools: {tool, id, version} of a library; {tool, change} of a
+  // crib (`change`: its `cam_crib_changes` entry) or of the design.
+  QJsonArray m_rows;
+  Node m_shown;
+  int m_cribVersion = 0; // the crib file's version as read
+  bool m_cribLathe = false;
+  QJsonObject m_cribMachine; // the crib's machine as read (whole)
+  QList<int> m_select;       // tool numbers (crib, design) or rows to select next
+  QStringList m_selectIds;   // library tool ids to select next
+
+  QTreeWidget* m_tree = nullptr;
+  QPushButton* m_newLibrary = nullptr;
+  QPushButton* m_renameLibrary = nullptr;
+  QPushButton* m_deleteLibrary = nullptr;
+  QLabel* m_heading = nullptr;
+  QComboBox* m_kindFilter = nullptr;
+  QLineEdit* m_search = nullptr;
+  QLabel* m_count = nullptr;
+  QTreeWidget* m_table = nullptr;
+  CamToolPicture* m_picture = nullptr;
+  QLabel* m_details = nullptr;
+  QPushButton* m_newTool = nullptr;
+  QPushButton* m_editTool = nullptr;
+  QPushButton* m_duplicateTool = nullptr;
+  QPushButton* m_deleteTool = nullptr;
+  QPushButton* m_addToCrib = nullptr;
+  QMenu* m_addMenu = nullptr;
+  QPushButton* m_update = nullptr;
+  QPushButton* m_back = nullptr;
+  QMenu* m_backMenu = nullptr;
+  QPushButton* m_remove = nullptr;
+  QPushButton* m_updateDesign = nullptr;
+  QLabel* m_status = nullptr;
+};
+
+} // namespace mitcad

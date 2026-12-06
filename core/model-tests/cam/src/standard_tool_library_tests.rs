@@ -226,6 +226,8 @@ fn a_library_tool_goes_into_a_crib_and_follows_the_library_when_asked() {
     );
     let d3 = crib_tool(&design, 3);
     assert_eq!(d3["status"], json!("crib_changed"));
+    // Only the tool's values: not where it came from.
+    assert_eq!(field_names(d3), [("diameter".to_owned(), false)]);
     assert_eq!(d3["used_by"][0]["name"], json!("Drill 1"));
     assert_eq!(crib_tool(&design, 1)["status"], json!("same"));
     let done = command(
@@ -280,6 +282,73 @@ fn a_library_tool_goes_into_a_crib_and_follows_the_library_when_asked() {
                    "machine": "router", "numbers": [3]})
         )
         .contains("library tool is gone")
+    );
+    remove_temp(&project);
+}
+
+/// Several crib entries edited in one save of the machine (Edit Tools,
+/// moves): each keeps the fields it changed as its own, as one edited
+/// alone; a milling tool's outline comes with `cam_tool_shape`.
+#[test]
+fn a_whole_machine_saved_keeps_the_entries_edits_as_their_own() {
+    let project = unique_temp_dir("standard-tool-library-machine");
+    let folder = project.display().to_string();
+    let mut doc = machined();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_machine_to_library", "machine": "router", "library": "project",
+               "project": folder}),
+    );
+    command(
+        &mut doc,
+        json!({"cmd": "cam_tool_library_put", "library": "project", "project": folder,
+               "id": "shop", "name": "Shop", "new": true}),
+    );
+    let put = command(
+        &mut doc,
+        json!({"cmd": "cam_tool_library_tool_put", "library": "project", "project": folder,
+               "file": "shop",
+               "tool": {"number": 1, "name": "8 mm flat", "shape": {"kind": "flat"},
+                        "diameter": 8, "flute_length": 20, "length": 30}}),
+    );
+    let id = put["tool"]["id"].as_str().unwrap().to_owned();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_crib_add", "library": "project", "project": folder,
+               "machine": "router", "from": {"library": "project", "file": "shop", "tool": id},
+               "number": 5}),
+    );
+    let read = |doc: &mitcad_model::Document<mitcad_model::testing::MockKernel>| {
+        query(
+            doc,
+            json!({"query": "cam_library_machine", "library": "project", "id": "router",
+                   "project": folder}),
+        )["machine"]
+            .clone()
+    };
+    let mut machine = read(&doc);
+    machine["tools"]["tools"][2]["length"] = json!(42);
+    command(
+        &mut doc,
+        json!({"cmd": "cam_library_put", "library": "project", "project": folder,
+               "machine": machine}),
+    );
+    let tool5 = read(&doc)["tools"]["tools"][2].clone();
+    assert_eq!(
+        (tool5["number"].clone(), tool5["own"].clone()),
+        (json!(5), json!(["length"]))
+    );
+
+    let shape = query(
+        &doc,
+        json!({"query": "cam_tool_shape", "tool": {"number": 1, "shape": {"kind": "flat"},
+               "diameter": 8, "flute_length": 20, "length": 30}}),
+    );
+    let profile = shape["profile"].as_array().unwrap();
+    assert_eq!(profile.first().unwrap(), &json!([0.0, 0.0]));
+    assert!(
+        profile.iter().any(|p| p == &json!([4.0, 20.0])),
+        "{profile:?}"
     );
     remove_temp(&project);
 }

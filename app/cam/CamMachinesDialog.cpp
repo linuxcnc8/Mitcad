@@ -415,9 +415,13 @@ void logToolOffset(const QString& machine, const QJsonObject& tool) {
   }
 }
 
+} // namespace
+
+namespace cammachines {
+
 std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int toolNumber, const QList<int>& taken,
                                    bool lathe, bool mills,
-                                   const std::function<QJsonValue(const QJsonObject&)>& query) {
+                                   const std::function<QJsonValue(const QJsonObject&)>& query, bool numbered) {
   QDialog dialog(parent);
   dialog.setObjectName(QStringLiteral("camToolDialog"));
   dialog.setWindowTitle(tool.isEmpty() ? CamMachinesDialog::tr("Add Tool") : CamMachinesDialog::tr("Edit Tool"));
@@ -429,6 +433,8 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
   numberBox->setToolTip(lathe ? CamMachinesDialog::tr("The turret station the tool sits in, also its offset number unless one is given")
                               : CamMachinesDialog::tr("The tool number, also its place in a tool changer"));
   form->addRow(lathe ? CamMachinesDialog::tr("Turret Station") : CamMachinesDialog::tr("Number"), numberBox);
+  // A standard library's tool has no number (Tool Library…).
+  form->setRowVisible(numberBox, numbered);
   // A lathe tool's own offset number beside its station (mitcad#2828), 1 to
   // 99; the lowest step, shown as "Same as station", sends none.
   auto* offsetBox = new QSpinBox;
@@ -775,7 +781,7 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
   const auto shapeChanged = [form, shape, corner, point, angle, tip, noseRadius, width, threadAngle, threadTip, inside,
                              diameterLabel, diameter, lathe, mount, shank, count, rpm, feed, plunge, insertPage,
                              offsetBox, geometryChanged, routerProfile, routerRadius, routerAngle, routerQuirk,
-                             routerBearing] {
+                             routerBearing, numbered] {
     const QString now = shape->currentData().toString();
     const bool milling = !lathe || !latheKinds().contains(now);
     // A router bit's rows (mitcad#2604); a profile sized by its radius or
@@ -794,7 +800,7 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
       form->setRowVisible(row, milling);
     }
     form->setRowVisible(mount, lathe && milling);
-    form->setRowVisible(offsetBox, lathe && !milling);
+    form->setRowVisible(offsetBox, numbered && lathe && !milling);
     form->setRowVisible(corner, milling && now == QStringLiteral("bull"));
     form->setRowVisible(point, milling && now == QStringLiteral("drill"));
     const bool angled = milling && (now == QStringLiteral("chamfer") || now == QStringLiteral("engraver"));
@@ -827,7 +833,7 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
   QJsonObject result;
   QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-    if (taken.contains(numberBox->value())) {
+    if (numbered && taken.contains(numberBox->value())) {
       message->setText(CamMachinesDialog::tr("Another tool has the number %1.").arg(numberBox->value()));
       return;
     }
@@ -958,6 +964,10 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
   }
   return result;
 }
+
+} // namespace cammachines
+
+namespace {
 
 // A row of the tool table, sorted by a column's value (kSortRole: 10 mm
 // after 9 mm), else its text, else the tool's number.
@@ -3090,6 +3100,13 @@ void CamMachinesDialog::editTool() {
     sheetWarning(this, windowTitle(),
                  QStringLiteral("%1:\n%2").arg(tr("Could not change the tool"), modelMessage(userText(reason))));
     return;
+  }
+  // Where a crib entry came from, and what it keeps as its own, stay with
+  // it under its new number.
+  for (const char* key : {"source", "own"}) {
+    if (tool.contains(QLatin1String(key))) {
+      resolved.insert(QLatin1String(key), tool.value(QLatin1String(key)));
+    }
   }
   QJsonArray tools;
   for (const QJsonValue& value : toolsOf(machine)) {

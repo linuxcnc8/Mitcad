@@ -81,6 +81,7 @@
 #include "../framework/UserText.hpp"
 #include "../print/PrintItemsHost.hpp"
 #include "CamMachinesDialog.hpp"
+#include "CamToolLibraryDialog.hpp"
 #include "CamManualCode.hpp"
 #include "CamProgramUnits.hpp"
 #include "CamSimulateDialog.hpp"
@@ -2578,6 +2579,17 @@ void MainWindow::registerCamCommands() {
                       QStringLiteral("tool"),    QStringLiteral("my library"), QStringLiteral("library"),
                       QStringLiteral("end mill"), QStringLiteral("tool library")};
   m_registry->add(library);
+  // Standard tool libraries and tool cribs (docs/cam.md), from CNC ›
+  // Libraries and Tools › Libraries, also with no design open.
+  CommandDef toolLibrary = action("tools.cam_tool_library", tr("Tool Library…"), "cnc-tool-library",
+                                  tr("Your standard tool libraries and the machines' tool cribs: add tools, put them "
+                                     "in a crib and keep the cribs and designs up to date"),
+                                  [this] { openCamToolLibrary(); });
+  toolLibrary.mode = CommandDef::Mode::Any;
+  toolLibrary.keywords = {QStringLiteral("cam"),          QStringLiteral("cnc"),       QStringLiteral("tool"),
+                          QStringLiteral("tool library"), QStringLiteral("tool crib"), QStringLiteral("crib"),
+                          QStringLiteral("end mill"),     QStringLiteral("library"),   QStringLiteral("cutter")};
+  m_registry->add(toolLibrary);
 }
 
 QJsonObject MainWindow::camPanelData() const {
@@ -5256,6 +5268,35 @@ void MainWindow::openCamMachineLibrary() {
   prepareModal(&dialog);
   execDialog(&dialog);
   qInfo().noquote() << QStringLiteral("CAM machine library closed: user");
+}
+
+void MainWindow::openCamToolLibrary() {
+  CamMachinesDialog::Host host;
+  host.lengthText = [this](double millimetres) { return cmd::lengthText(millimetres, *this); };
+  host.projectFolder = projectFolder();
+  // As Machine Library…: the open design's model where it can change, else
+  // one of the window's own holding no design (no This Design then).
+  std::shared_ptr<LibraryItemsHost> libraries;
+  if (designOpen() && m_mode == Mode::Idle && !windowReadOnly()) {
+    host.query = [this](const QJsonObject& asked) { return query(asked); };
+    host.run = [this](const QJsonObject& command, QJsonObject* result) { return runModelCommand(command, result); };
+    host.lastError = [this] { return m_lastError; };
+  } else {
+    libraries = std::make_shared<LibraryItemsHost>();
+    libraries->setProjectFolder(host.projectFolder);
+    host.query = [libraries](const QJsonObject& asked) { return libraries->model().query(asked); };
+    host.run = [libraries](const QJsonObject& command, QJsonObject* result) {
+      return libraries->runModelCommand(command, result);
+    };
+    host.lastError = [libraries] { return libraries->lastError(); };
+    host.design = false;
+  }
+  CamToolLibraryDialog dialog(std::move(host), this);
+  qInfo().noquote() << QStringLiteral("CAM tool library opened%1")
+                           .arg(libraries ? QStringLiteral(": without a design") : QString());
+  prepareModal(&dialog);
+  execDialog(&dialog);
+  qInfo().noquote() << QStringLiteral("CAM tool library closed");
 }
 
 } // namespace mitcad

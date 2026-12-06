@@ -1074,7 +1074,8 @@ pub(super) fn tool_shape<K: Kernel>(
     let (nose_radius, inside) = match tool.shape {
         ToolKind::Turning { nose_radius } => (nose_radius, false),
         ToolKind::Boring { nose_radius } => (nose_radius, true),
-        _ => return Ok(json!({"tool": tool})),
+        // A milling tool's revolved outline, from the tip up: its picture.
+        _ => return Ok(json!({"tool": tool, "profile": tool.profile()})),
     };
     let Some(geometry) = &tool.insert else {
         return Ok(json!({"tool": tool}));

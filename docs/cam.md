@@ -341,6 +341,8 @@ groove. The face the router sits on must face up the setup's Z.
 - **Library changed**: an entry whose library tool differs in a field it does not keep as its
   own (`cam_crib_changes`, with each field's value now and after an update). Nothing follows
   by itself: `cam_crib_update` copies those fields (the number and own fields stay) when asked.
+  A library tool without a holder or speeds and feeds leaves the crib's (they are machine values
+  a crib usually has its own of): no change is shown and an update keeps them.
   An entry whose library or tool is gone works on (`library_tool_gone`).
 - **The design's copy** of a machine is compared with the crib it came from
   (`cam_design_tool_changes`: `same`, `crib_changed`, `not_in_crib`, with the operations that
@@ -348,6 +350,11 @@ groove. The face the router sits on must face up the setup's Z.
   then do its toolpaths and programs change.
 - Every save of a library or crib file may name the version it read (`expected_version`); a
   save made elsewhere in between refuses it in words, for a library folder the shop shares.
+- **Tool Library…** (CNC › Libraries, Tools › Libraries) shows all three: make libraries and
+  their tools, add them to a crib (menu or drag, with a number), see each crib tool's status
+  and own values, update a crib from its library or a design from its crib after seeing every
+  changed value, and give an own value back to the library. Machines and Tools… still edits
+  the cribs' tools as before.
 
 
 Machines and Tools… works on a design's machines or, as *Machine

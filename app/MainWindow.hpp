@@ -4567,6 +4567,9 @@ private:
   // over a sketch or a command, through a model of its own that holds no
   // design, LibraryItemsHost).
   void openCamMachineLibrary();
+  // Tool Library… (CNC › Libraries, Tools › Libraries): standard tool
+  // libraries, tool cribs and the design's copies (CamToolLibraryDialog).
+  void openCamToolLibrary();
   struct CamLines {
     int setup = 0;
     int operation = 0;

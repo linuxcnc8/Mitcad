@@ -192,3 +192,24 @@ fn a_library_file_refuses_a_save_over_another() {
     assert!(remove_tool_library(&dir, "shop").is_err());
     remove_temp(&dir);
 }
+
+/// A library tool without speeds and feeds or a holder leaves the crib's:
+/// no change shown, none made by an update; one with them is followed.
+#[test]
+fn a_library_tool_without_machine_defaults_leaves_the_cribs() {
+    let e = entry(
+        &[],
+        json!({"holder": "ER32", "cutting": {"spindle_rpm": 9000, "feed": 900, "plunge_feed": 300}}),
+    );
+    let lib = library_tool(2, json!({}));
+    assert_eq!(crib_status(&e, Some(&lib)).0, CribStatus::UpToDate);
+    let changed = library_tool(3, json!({"diameter": 11}));
+    let up = updated_entry(&e, &changed).unwrap();
+    assert_eq!(up.holder.as_deref(), Some("ER32"));
+    assert!(up.cutting.is_some());
+    assert_eq!(up.diameter, 11.0);
+    let with = library_tool(4, json!({"holder": "BT40 ER32"}));
+    let (status, changes) = crib_status(&e, Some(&with));
+    assert_eq!(status, CribStatus::LibraryChanged);
+    assert_eq!(changes[0].field, "holder");
+}

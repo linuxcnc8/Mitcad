@@ -175,6 +175,8 @@ void MainWindow::prepareLibraryMenuActions() {
       {"tools.process_library", tr("Pr&ocess Library…")},
       // The CNC machines and their tools (mitcad#2839).
       {"tools.cam_machine_library", tr("Mac&hine Library…")},
+      // Standard tool libraries and tool cribs.
+      {"tools.cam_tool_library", tr("&Tool Library…")},
       {"tools.libraries", tr("Library &Sources…")}};
   for (const auto& [id, text] : entries) {
     if (QAction* action = m_registry->action(QString::fromLatin1(id))) {

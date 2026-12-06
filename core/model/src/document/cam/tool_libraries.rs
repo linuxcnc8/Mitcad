@@ -483,8 +483,10 @@ impl<K: Kernel> Document<K> {
                 let in_crib = found.as_ref().and_then(|c| c.tools.get(t.number));
                 let (status, changes) = match in_crib {
                     None => ("not_in_crib", Vec::new()),
-                    Some(c) if c == t => ("same", Vec::new()),
-                    Some(c) => ("crib_changed", design_changes(t, c)),
+                    Some(c) => match design_changes(t, c) {
+                        changes if changes.is_empty() => ("same", changes),
+                        changes => ("crib_changed", changes),
+                    },
                 };
                 json!({
                     "number": t.number,
@@ -579,6 +581,9 @@ fn design_changes(design: &CamTool, crib: &CamTool) -> Vec<tl::FieldChange> {
             for f in tl::OWN_FIELDS {
                 o.remove(*f);
             }
+            // Where it came from is no value of the tool.
+            o.remove("source");
+            o.remove("own");
         }
         v
     };
