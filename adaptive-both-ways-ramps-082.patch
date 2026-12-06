@@ -1,0 +1,1360 @@
+From a51eafdb18e2f07ebe23b01f37f90a94b6324e86 Mon Sep 17 00:00:00 2001
+From: linuxcnc8 <193471856+linuxcnc8@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 20:04:12 +1300
+Subject: [PATCH] CAM: Adaptive Direction Both Ways and the ramp settings
+
+Adaptive Clearing gets a third Direction, Both Ways: an open front may be cut
+from its end back where that end is more than a tool diameter nearer and the
+tool stays down within the engagement; closed rings and wall loops keep their
+direction. The clearing entry is shown as Ramp Type (Plunge / Zig-Zag / Helix)
+with Ramping Angle and Helical Ramp Diameter (old files with a helix radius
+load unchanged), and Adaptive gets Minimum Ramp Diameter (refuse, naming the
+area, where the helix doesn't fit), Maximum Ramp Stepdown and Ramp Clearance
+Height. Empty fields and old files post unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ app/cam/MainWindowCam.cpp                     | 172 ++++++++-
+ app/framework/ModelMessageTemplates.cpp       |   7 +
+ core/cam/src/ops/adaptive.rs                  | 335 ++++++++++++++++--
+ core/model-api/src/commands.md                |  45 ++-
+ .../cam/src/adaptive_engagement_2824_tests.rs | 161 +++++++++
+ core/model/src/cam/mod.rs                     |  58 ++-
+ core/model/src/document/cam.rs                |  79 ++++-
+ core/model/src/document/cam/auto_values.rs    |  19 +-
+ 8 files changed, 825 insertions(+), 51 deletions(-)
+
+diff --git a/app/cam/MainWindowCam.cpp b/app/cam/MainWindowCam.cpp
+index 9ecc30d7..20247178 100644
+--- a/app/cam/MainWindowCam.cpp
++++ b/app/cam/MainWindowCam.cpp
+@@ -123,6 +123,7 @@
+     QT_TRANSLATE_NOOP("Choice", "None chosen"),
+     QT_TRANSLATE_NOOP("Choice", "Climb"),
+     QT_TRANSLATE_NOOP("Choice", "Conventional"),
++    QT_TRANSLATE_NOOP("Choice", "Both Ways"),
+     QT_TRANSLATE_NOOP("Choice", "Clockwise"),
+     QT_TRANSLATE_NOOP("Choice", "Counterclockwise"),
+     QT_TRANSLATE_NOOP("Choice", "Off"),
+@@ -143,6 +144,7 @@
+     // Adaptive Clearing's Transition Type (GitHub #1110).
+     QT_TRANSLATE_NOOP("Choice", "Smooth"),
+     QT_TRANSLATE_NOOP("Choice", "Straight line"),
++    QT_TRANSLATE_NOOP("Choice", "Zig-Zag"),
+ };
+ 
+ namespace mitcad {
+@@ -1265,6 +1267,36 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
+       adaptive.insert(QStringLiteral("lift_height"), lift);
+       op.insert(QStringLiteral("kind"), adaptive);
+     }
++    // Minimum Ramp Diameter: written only when set, with a helix.
++    if (state.choice(QStringLiteral("entry")) == QStringLiteral("helix")) {
++      const QJsonValue minRamp =
++          value("min_ramp_diameter", ValueKind::Length, MainWindow::tr("Minimum Ramp Diameter"));
++      if (!minRamp.isNull()) {
++        QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
++        adaptive.insert(QStringLiteral("min_ramp_diameter"), minRamp);
++        op.insert(QStringLiteral("kind"), adaptive);
++      }
++      // Maximum Ramp Stepdown: written only when set.
++      const QJsonValue rampStep =
++          value("max_ramp_stepdown", ValueKind::Length, MainWindow::tr("Maximum Ramp Stepdown"));
++      if (!rampStep.isNull()) {
++        QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
++        adaptive.insert(QStringLiteral("max_ramp_stepdown"), rampStep);
++        op.insert(QStringLiteral("kind"), adaptive);
++      }
++    }
++    // Ramp Clearance Height: written only when set, with a helix
++    // or a zig-zag ramp.
++    if (state.choice(QStringLiteral("entry")) == QStringLiteral("helix") ||
++        state.choice(QStringLiteral("entry")) == QStringLiteral("ramp")) {
++      const QJsonValue rampClearance =
++          value("ramp_clearance", ValueKind::Length, MainWindow::tr("Ramp Clearance Height"));
++      if (!rampClearance.isNull()) {
++        QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
++        adaptive.insert(QStringLiteral("ramp_clearance"), rampClearance);
++        op.insert(QStringLiteral("kind"), adaptive);
++      }
++    }
+     // Transition Type: written only when Smooth (left out, the
+     // straight line older designs cut).
+     if (state.choice(QStringLiteral("transition_type")) == QStringLiteral("smooth")) {
+@@ -1272,6 +1304,13 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
+       adaptive.insert(QStringLiteral("transition_type"), QStringLiteral("smooth"));
+       op.insert(QStringLiteral("kind"), adaptive);
+     }
++    // Direction "Both Ways": climb, with the fronts allowed back
++    // the other way; written only when chosen.
++    if (state.choice(QStringLiteral("direction")) == QStringLiteral("both_ways")) {
++      QJsonObject adaptive = op.value(QStringLiteral("kind")).toObject();
++      adaptive.insert(QStringLiteral("both_ways"), true);
++      op.insert(QStringLiteral("kind"), adaptive);
++    }
+   }
+   // Radial (wall) and Axial (floor) Stock to Leave on the 2D
+   // operations; the 3-axis ones keep one Stock to Leave all round.
+@@ -1297,7 +1336,9 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
+     }
+   }
+   if (!drill && !raster) {
+-    op.insert(QStringLiteral("direction"), state.choice(QStringLiteral("direction")));
++    const QString direction = state.choice(QStringLiteral("direction"));
++    op.insert(QStringLiteral("direction"),
++              direction == QStringLiteral("both_ways") ? QStringLiteral("climb") : direction);
+   }
+   // The finishing kinds' angles: the passes' direction and the slope that
+   // splits the surfaces between them (left out: every slope).
+@@ -1322,12 +1363,23 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
+     const QString entry = state.choice(QStringLiteral("entry"));
+     QJsonObject out{{QStringLiteral("kind"), entry.isEmpty() ? QStringLiteral("plunge") : entry}};
+     if (entry == QStringLiteral("ramp")) {
+-      out.insert(QStringLiteral("angle"), value("ramp_angle", ValueKind::Angle, MainWindow::tr("Ramp Angle")));
++      out.insert(QStringLiteral("angle"), value("ramp_angle", ValueKind::Angle,
++                                                contour ? MainWindow::tr("Ramp Angle") : MainWindow::tr("Ramping Angle")));
+     } else if (entry == QStringLiteral("helix")) {
+-      out.insert(QStringLiteral("angle"), value("helix_angle", ValueKind::Angle, MainWindow::tr("Helix Angle")));
+-      const QJsonValue radius = value("helix_radius", ValueKind::Length, MainWindow::tr("Helix Radius"));
+-      if (!radius.isNull()) {
+-        out.insert(QStringLiteral("radius"), radius);
++      out.insert(QStringLiteral("angle"), value("helix_angle", ValueKind::Angle,
++                                                contour ? MainWindow::tr("Helix Angle") : MainWindow::tr("Ramping Angle")));
++      if (contour) {
++        const QJsonValue radius = value("helix_radius", ValueKind::Length, MainWindow::tr("Helix Radius"));
++        if (!radius.isNull()) {
++          out.insert(QStringLiteral("radius"), radius);
++        }
++      } else {
++        // Helical Ramp Diameter.
++        const QJsonValue diameter =
++            value("helix_diameter", ValueKind::Length, MainWindow::tr("Helical Ramp Diameter"));
++        if (!diameter.isNull()) {
++          out.insert(QStringLiteral("diameter"), diameter);
++        }
+       }
+     }
+     op.insert(QStringLiteral("entry"), out);
+@@ -3580,7 +3632,17 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
+                           })
+                           .withTooltip(tr("Material left on the floor: the bottom is cut this much higher; empty: none")));
+   }
+-  if (!drill && !raster) {
++  if (type == QStringLiteral("adaptive")) {
++    // Direction for Adaptive Clearing, with Both Ways.
++    def.inputs.append(choiceInput(QStringLiteral("direction"), tr("Direction"),
++                                  {{QStringLiteral("climb"), QStringLiteral("Climb")},
++                                   {QStringLiteral("conventional"), QStringLiteral("Conventional")},
++                                   {QStringLiteral("both_ways"), QStringLiteral("Both Ways")}},
++                                  QStringLiteral("climb"))
++                          .withTooltip(tr("Climb or conventional milling. Both Ways: climb, but a cut from wall to "
++                                          "wall may go back the other way where that saves the move back across "
++                                          "the cleared floor (always within the maximum engagement)")));
++  } else if (!drill && !raster) {
+     def.inputs.append(choiceInput(QStringLiteral("direction"), tr("Direction"),
+                                   {{QStringLiteral("climb"), QStringLiteral("Climb")},
+                                    {QStringLiteral("conventional"), QStringLiteral("Conventional")}},
+@@ -3628,23 +3690,69 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
+                             .withTooltip(tr("The feed of the laps going down; empty: the cutting feed"))
+                             .withVisible(rampOn));
+     }
+-    def.inputs.append(choiceInput(QStringLiteral("entry"), tr("Entry"),
++    // Clearing and roughing take the Ramp names (Ramp Type, Zig-Zag,
++    // Ramping Angle); the contour keeps its Entry.
++    def.inputs.append(choiceInput(QStringLiteral("entry"), contour ? tr("Entry") : tr("Ramp Type"),
+                                   {{QStringLiteral("plunge"), QStringLiteral("Plunge")},
+-                                   {QStringLiteral("ramp"), QStringLiteral("Ramp")},
++                                   {QStringLiteral("ramp"), contour ? QStringLiteral("Ramp") : QStringLiteral("Zig-Zag")},
+                                    {QStringLiteral("helix"), QStringLiteral("Helix")}},
+                                   QStringLiteral("plunge"))
+-                          .withHeading(contour ? QString() : tr("Entry"))
+-                          .withTooltip(tr("How the tool goes down into the material"))
++                          .withHeading(contour ? QString() : tr("Ramp"))
++                          .withTooltip(contour ? tr("How the tool goes down into the material")
++                                               : tr("How the tool goes down into the material: straight down, back "
++                                                    "and forth along the cut, or round a helix"))
+                           .withVisible([rampOn](const CommandState& state) { return !rampOn(state); }));
+-    def.inputs.append(valueInput(QStringLiteral("ramp_angle"), tr("Ramp Angle"), ValueKind::Angle, QStringLiteral("3 deg"))
++    def.inputs.append(valueInput(QStringLiteral("ramp_angle"), contour ? tr("Ramp Angle") : tr("Ramping Angle"),
++                                 ValueKind::Angle, QStringLiteral("3 deg"))
+                           .withVisible(entryIs("ramp")));
+-    def.inputs.append(valueInput(QStringLiteral("helix_radius"), tr("Helix Radius"), ValueKind::Length, QString())
+-                          .withAutoFromModel(worked("helix_radius"))
+-                          .withAutoSource(source("helix_radius"))
+-                          .withTooltip(tr("Empty: a quarter of the tool's diameter"))
+-                          .withVisible(entryIs("helix")));
+-    def.inputs.append(valueInput(QStringLiteral("helix_angle"), tr("Helix Angle"), ValueKind::Angle, QStringLiteral("3 deg"))
++    if (contour) {
++      def.inputs.append(valueInput(QStringLiteral("helix_radius"), tr("Helix Radius"), ValueKind::Length, QString())
++                            .withAutoFromModel(worked("helix_radius"))
++                            .withAutoSource(source("helix_radius"))
++                            .withTooltip(tr("Empty: a quarter of the tool's diameter"))
++                            .withVisible(entryIs("helix")));
++    } else {
++      def.inputs.append(
++          valueInput(QStringLiteral("helix_diameter"), tr("Helical Ramp Diameter"), ValueKind::Length, QString())
++              .withAutoFromModel(worked("helix_diameter"))
++              .withAutoSource(source("helix_diameter"))
++              .withTooltip(tr("The diameter of the circle the tool's centre goes round on the helix; empty: half "
++                              "the tool's diameter"))
++              .withVisible(entryIs("helix")));
++    }
++    def.inputs.append(valueInput(QStringLiteral("helix_angle"), contour ? tr("Helix Angle") : tr("Ramping Angle"),
++                                 ValueKind::Angle, QStringLiteral("3 deg"))
+                           .withVisible(entryIs("helix")));
++    // Minimum Ramp Diameter; empty: the helix shrinks to fit.
++    if (type == QStringLiteral("adaptive")) {
++      def.inputs.append(
++          valueInput(QStringLiteral("min_ramp_diameter"), tr("Minimum Ramp Diameter"), ValueKind::Length, QString())
++              .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("none"); })
++              .withTooltip(tr("The smallest helix allowed: where the helix would have to be smaller than this to "
++                              "fit an area, the toolpath is refused and the area named, instead of a smaller helix "
++                              "or a plunge; empty: the helix shrinks to fit and plunges where none fits"))
++              .withVisible(entryIs("helix")));
++      // Maximum Ramp Stepdown; empty: the ramping angle alone.
++      def.inputs.append(
++          valueInput(QStringLiteral("max_ramp_stepdown"), tr("Maximum Ramp Stepdown"), ValueKind::Length, QString())
++              .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("none"); })
++              .withTooltip(tr("The most the helix goes down in one turn: a wide helix turns at a shallower angle "
++                              "to keep to it; empty: the ramping angle alone"))
++              .withVisible(entryIs("helix")));
++      // Ramp Clearance Height; empty: the ramp starts at the top.
++      const auto ramps = [](const CommandState& state) {
++        return (state.choice(QStringLiteral("entry")) == QLatin1String("helix") ||
++                                     state.choice(QStringLiteral("entry")) == QLatin1String("ramp"));
++      };
++      def.inputs.append(
++          valueInput(QStringLiteral("ramp_clearance"), tr("Ramp Clearance Height"), ValueKind::Length, QString())
++              .withAutoFromModel([](const CommandState&, const CommandContext& context) {
++                return cmd::lengthText(0.0, context);
++              })
++              .withTooltip(tr("How far above the top of each level the helix or ramp starts, at most at the "
++                              "retract height; empty: at the top"))
++              .withVisible(ramps));
++    }
+   }
+   if (contour) {
+     const auto checked = [](const char* id) {
+@@ -3805,6 +3913,12 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
+                  ValueKind::Length, context);
+     loadCamValue(state, QStringLiteral("lift_height"), kind.value(QStringLiteral("lift_height")), ValueKind::Length,
+                  context);
++    loadCamValue(state, QStringLiteral("min_ramp_diameter"), kind.value(QStringLiteral("min_ramp_diameter")),
++                 ValueKind::Length, context);
++    loadCamValue(state, QStringLiteral("max_ramp_stepdown"), kind.value(QStringLiteral("max_ramp_stepdown")),
++                 ValueKind::Length, context);
++    loadCamValue(state, QStringLiteral("ramp_clearance"), kind.value(QStringLiteral("ramp_clearance")),
++                 ValueKind::Length, context);
+     state.setChoice(QStringLiteral("transition_type"), kind.value(QStringLiteral("transition_type")).toString() ==
+                                                                QStringLiteral("smooth")
+                                                            ? QStringLiteral("smooth")
+@@ -3858,6 +3972,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
+         state.setChoice(QString::fromLatin1(key), chosen);
+       }
+     }
++    // Adaptive Clearing's Both Ways is saved as climb + both_ways.
++    if (op.value(QStringLiteral("kind")).toObject().value(QStringLiteral("both_ways")).toBool()) {
++      state.setChoice(QStringLiteral("direction"), QStringLiteral("both_ways"));
++    }
+     const QJsonObject entry = op.value(QStringLiteral("entry")).toObject();
+     if (!entry.isEmpty()) {
+       state.setChoice(QStringLiteral("entry"), str(entry, "kind"));
+@@ -3865,6 +3983,24 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
+                                                                              : QStringLiteral("helix_angle");
+       loadCamValue(state, angleKey, entry.value(QStringLiteral("angle")), ValueKind::Angle, context);
+       loadCamValue(state, QStringLiteral("helix_radius"), entry.value(QStringLiteral("radius")), ValueKind::Length, context);
++      // The clearing operations show the helix's diameter: a saved radius
++      // (older files) shows doubled.
++      const QJsonValue radius = entry.value(QStringLiteral("radius"));
++      if (entry.contains(QStringLiteral("diameter"))) {
++        loadCamValue(state, QStringLiteral("helix_diameter"), entry.value(QStringLiteral("diameter")),
++                     ValueKind::Length, context);
++      } else if (radius.isDouble()) {
++        loadCamValue(state, QStringLiteral("helix_diameter"), 2.0 * radius.toDouble(), ValueKind::Length, context);
++      } else if (radius.isString()) {
++        // "1.5 mm" shows "3 mm"; an expression of parameters doubled.
++        static const QRegularExpression plain(QStringLiteral(R"(^\s*(\d*\.?\d+)\s*([A-Za-z"]*)\s*$)"));
++        const QRegularExpressionMatch number = plain.match(radius.toString());
++        state.setText(QStringLiteral("helix_diameter"),
++                      number.hasMatch()
++                          ? (cam::shortNumber(2.0 * number.captured(1).toDouble()) +
++                             (number.captured(2).isEmpty() ? QString() : QStringLiteral(" ") + number.captured(2)))
++                          : QStringLiteral("(%1) * 2").arg(radius.toString()));
++      }
+     }
+     const QJsonObject tabs = op.value(QStringLiteral("tabs")).toObject();
+     state.setChecked(QStringLiteral("tabs"), !tabs.isEmpty());
+diff --git a/app/framework/ModelMessageTemplates.cpp b/app/framework/ModelMessageTemplates.cpp
+index f20c91c2..b38bb0fa 100644
+--- a/app/framework/ModelMessageTemplates.cpp
++++ b/app/framework/ModelMessageTemplates.cpp
+@@ -5488,10 +5488,14 @@ const char* const kModelMessageTemplates[] = {
+     QT_TRANSLATE_NOOP("ModelMessage", "The C axis needs one to eight blocks that switch it off."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The C axis needs one to eight blocks that switch it on."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The Corner Gap must not be negative."),
++    QT_TRANSLATE_NOOP("ModelMessage", "The Helical Ramp Diameter must be more than 0."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The Lift Height must be zero or more."),
++    QT_TRANSLATE_NOOP("ModelMessage", "The Maximum Ramp Stepdown must be more than 0."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The Minimum Cutting Radius must be zero or more."),
++    QT_TRANSLATE_NOOP("ModelMessage", "The Minimum Ramp Diameter must be more than 0."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The No-Engagement Feedrate must be more than 0."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The Optimal Load must be more than 0 and less than the tool's diameter."),
++    QT_TRANSLATE_NOOP("ModelMessage", "The Ramp Clearance Height must be zero or more."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The Stock Offset must be zero or more."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The X limit is at or outside the stock's diameter: facing has nothing to cut."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The X limit must not be negative."),
+@@ -5645,6 +5649,7 @@ const char* const kModelMessageTemplates[] = {
+     QT_TRANSLATE_NOOP("ModelMessage", "The hand-over needs where the sub-spindle grips, how far it pulls the part back, a speed and a feed above zero."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The heights must be numbers."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The helix angle must be more than 0 and less than 90 degrees."),
++    QT_TRANSLATE_NOOP("ModelMessage", "The helix does not fit the Minimum Ramp Diameter of %1 mm in the area round X%2 Y%3: at most %4 mm fits there."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The helix radius must be more than zero."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The holder %1 is %2, not %3."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The holder %1 takes %2 inserts (%3), not %4 (%5)."),
+@@ -5713,6 +5718,7 @@ const char* const kModelMessageTemplates[] = {
+     QT_TRANSLATE_NOOP("ModelMessage", "The minimum cutting radius is too large for the pocket: no corner of that radius fits."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The minimum cutting radius must be 0 or more."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The moved surface was trimmed where it turned over"),
++    QT_TRANSLATE_NOOP("ModelMessage", "The minimum ramp diameter must be more than 0."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The moving panel is also joined to the stationary one elsewhere, so the bend cannot turn it alone."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The name is taken."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The no-engagement feedrate must be more than 0."),
+@@ -5802,6 +5808,7 @@ const char* const kModelMessageTemplates[] = {
+     QT_TRANSLATE_NOOP("ModelMessage", "The query %1 has no field \"%2\"; it takes %3"),
+     QT_TRANSLATE_NOOP("ModelMessage", "The query is not JSON: %1"),
+     QT_TRANSLATE_NOOP("ModelMessage", "The ramp angle must be more than 0 and less than 90 degrees."),
++    QT_TRANSLATE_NOOP("ModelMessage", "The ramp clearance height must be 0 or more."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The ramp feedrate must be more than zero."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The ramping angle must be more than 0 and less than 90 degrees."),
+     QT_TRANSLATE_NOOP("ModelMessage", "The rapid move to %1 after the tool change: %2 runs into %3."),
+diff --git a/core/cam/src/ops/adaptive.rs b/core/cam/src/ops/adaptive.rs
+index 9097bef9..017c30c8 100644
+--- a/core/cam/src/ops/adaptive.rs
++++ b/core/cam/src/ops/adaptive.rs
+@@ -81,12 +81,51 @@ pub struct Adaptive {
+     /// 0 (the default, left out of the file) stays at the floor.
+     #[serde(default, skip_serializing_if = "is_zero")]
+     pub lift_height: f64,
++    /// Direction "Both Ways": a front that runs from wall to wall
++    /// may be cut back the other way (conventional where the rest climbs)
++    /// when that saves the way back across the cleared ground, if it keeps
++    /// within the maximum engagement. Closed rings and the wall loops keep
++    /// the operation's direction. Off by default (left out of the file).
++    #[serde(default, skip_serializing_if = "is_false")]
++    pub both_ways: bool,
++    /// The smallest diameter of the helix down into a closed area
++    /// (Minimum Ramp Diameter, mm): where the helix, made smaller
++    /// to fit the area, would come out smaller than this, generating is
++    /// refused with the area named, in place of plunging there. Left out
++    /// (the default) the helix shrinks as far as it must and, where even
++    /// that does not fit, the tool plunges, as older designs cut.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub min_ramp_diameter: Option<f64>,
++    /// The most the helix goes down in one turn (Maximum Ramp
++    /// Stepdown, mm): a wide helix at the ramping angle would drop more,
++    /// so it turns at a shallower angle. Left out, the angle alone.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub max_ramp_stepdown: Option<f64>,
++    /// How far above each level's top the helix or the zig-zag ramp
++    /// starts (Ramp Clearance Height, mm), at most the retract
++    /// height; above the top it feeds down through the air at the ramp.
++    /// 0 (the default, left out of the file) starts at the top.
++    #[serde(default, skip_serializing_if = "is_zero")]
++    pub ramp_clearance: f64,
++}
++
++/// The angle of a helix of `radius` that goes down at most `max_step` a
++/// turn (Maximum Ramp Stepdown) and is no steeper than `angle`.
++fn helix_angle(angle: f64, radius: f64, max_step: Option<f64>) -> f64 {
++    match max_step {
++        Some(step) if radius > 0.0 => angle.min((step / (TAU * radius)).atan().to_degrees()),
++        _ => angle,
++    }
+ }
+ 
+ fn is_zero(v: &f64) -> bool {
+     *v == 0.0
+ }
+ 
++fn is_false(v: &bool) -> bool {
++    !*v
++}
++
+ /// Transition Type, as far as adaptive clearing has it.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "snake_case")]
+@@ -118,6 +157,10 @@ impl Default for Adaptive {
+             min_cutting_radius: 0.0,
+             no_engagement_feed: None,
+             lift_height: 0.0,
++            both_ways: false,
++            min_ramp_diameter: None,
++            max_ramp_stepdown: None,
++            ramp_clearance: 0.0,
+         }
+     }
+ }
+@@ -148,6 +191,27 @@ impl Adaptive {
+                 "The minimum cutting radius must be 0 or more.",
+             ));
+         }
++        if self
++            .min_ramp_diameter
++            .is_some_and(|d| !(d.is_finite() && d > 0.0))
++        {
++            return Err(CamError::new(
++                "The minimum ramp diameter must be more than 0.",
++            ));
++        }
++        if self
++            .max_ramp_stepdown
++            .is_some_and(|d| !(d.is_finite() && d > 0.0))
++        {
++            return Err(CamError::new(
++                "The maximum ramp stepdown must be more than zero.",
++            ));
++        }
++        if !(self.ramp_clearance.is_finite() && self.ramp_clearance >= 0.0) {
++            return Err(CamError::new(
++                "The ramp clearance height must be 0 or more.",
++            ));
++        }
+         Ok(())
+     }
+ 
+@@ -461,6 +525,8 @@ struct Cuts<'a> {
+     cutting: Cutting,
+     entry: Entry,
+     space: &'a EntrySpace<'a>,
++    /// How far above a level's top its helix or ramp starts.
++    ramp_clearance: f64,
+ }
+ 
+ /// The runs at every level.
+@@ -510,16 +576,19 @@ fn emit_run(
+     } else {
+         c.heights.clearance
+     };
++    // Ramp Clearance Height: the helix or the ramp starts this
++    // far above the top, no higher than the retract height.
++    let ramp_top = (top + c.ramp_clearance).min(c.heights.retract).max(top);
+     match run.link {
+         Link::Helix(h) => {
+             b.retract_to(s, hop);
+             b.rapid([s[0], s[1], c.heights.retract]);
+-            h.cut(b, s, top, z, plunge);
++            h.cut(b, s, ramp_top, z, plunge);
+         }
+         Link::Enter => {
+             b.retract_to(s, hop);
+             b.rapid([s[0], s[1], c.heights.retract]);
+-            enter(b, &c.entry, &run.path, top, z, plunge, c.space);
++            enter(b, &c.entry, &run.path, ramp_top, z, plunge, c.space);
+         }
+         Link::Feed if lift > 0.0 => {
+             // Up off the floor, over, and down onto the next cut's start.
+@@ -1304,6 +1373,8 @@ struct Sides<'a> {
+     smooth: Option<f64>,
+     /// With a Minimum Cutting Radius, the rounded area to keep in.
+     round: Option<&'a Rounded>,
++    /// Both Ways: an open front may be cut from its end back.
++    both_ways: bool,
+ }
+ 
+ /// Orders a part's fronts (planned ring by ring) so that each side of the
+@@ -1379,17 +1450,58 @@ fn schedule(
+     let mut out = Vec::with_capacity(n);
+     let mut entered = entered;
+     let mut taken = vec![false; n];
++    // Both Ways: a front that does not close on itself (and is not a
++    // part's first, which enters) may also be cut from its end back.
++    let flips = |q: usize| {
++        let f = &fronts[q];
++        sides.both_ways
++            && f.link != Link::Enter
++            && f.path.end().is_some_and(|e| dist2(e, f.start) > 1e-9)
++    };
++    // Front `q` the way it is cut: from its start, or `back` from its end.
++    let oriented = |q: usize, back: bool| -> Run {
++        let f = &fronts[q];
++        if back && let Some(e) = f.path.end() {
++            Run {
++                start: e,
++                path: f.path.reversed(),
++                ..f.clone()
++            }
++        } else {
++            f.clone()
++        }
++    };
+     while !ready.is_empty() {
+         let cur = pos.map(|p| [p[0], p[1]]);
+         // A part's first front enters by itself.
+         let first = ready.iter().position(|&q| fronts[q].link == Link::Enter);
+-        let mut by_distance = ready.clone();
++        // The ways the fronts that may come next can be cut, the nearest
++        // start first. A front is offered back only where its end is
++        // nearer the tool than its start by more than `near` (a diameter):
++        // a short front's ends are close together, and turning back on it
++        // saves nothing and turns the tool round against the wall.
++        let saves = |q: usize| {
++            cur.zip(fronts[q].path.end())
++                .is_some_and(|(c, e)| dist2(e, c) + sides.near < dist2(fronts[q].start, c))
++        };
++        let mut by_distance: Vec<(usize, bool)> = ready
++            .iter()
++            .flat_map(|&q| {
++                std::iter::once((q, false)).chain((flips(q) && saves(q)).then_some((q, true)))
++            })
++            .collect();
++        let start_of = |&(q, back): &(usize, bool)| {
++            if back {
++                fronts[q].path.end().unwrap_or(fronts[q].start)
++            } else {
++                fronts[q].start
++            }
++        };
+         if let Some(c) = cur {
+-            by_distance
+-                .sort_by(|&a, &b| dist2(fronts[a].start, c).total_cmp(&dist2(fronts[b].start, c)));
++            by_distance.sort_by(|a, b| dist2(start_of(a), c).total_cmp(&dist2(start_of(b), c)));
+         }
+-        let try_link = |q: usize, link: Link, via: Path, sim: &mut Sim| {
+-            let mut run = fronts[q].clone();
++        let try_link = |(q, back): (usize, bool), link: Link, via: Path, sim: &mut Sim| {
++            let mut run = oriented(q, back);
+             run.link = link;
+             run.via = via;
+             let mark = sim.checkpoint();
+@@ -1403,7 +1515,7 @@ fn schedule(
+         };
+         let mut chosen = None;
+         if let Some(i) = first {
+-            chosen = try_link(ready[i], Link::Enter, Path::default(), sim);
++            chosen = try_link((ready[i], false), Link::Enter, Path::default(), sim);
+         }
+         if chosen.is_none()
+             && let Some(c) = cur
+@@ -1416,21 +1528,23 @@ fn schedule(
+                     !l.path.is_empty() && l.path.end().is_some_and(|e| dist2(e, c) < 1e-9)
+                 })
+                 .map(|l: &Run| (l.path.reversed(), l.start));
+-            for &q in by_distance.iter().take(8) {
++            for &cand in by_distance.iter().take(8) {
++                let q = cand.0;
+                 if fronts[q].link == Link::Enter {
+                     continue;
+                 }
+-                let target = fronts[q].start;
++                let target = start_of(&cand);
++                let next = oriented(q, cand.1);
+                 // Smooth: tangent arcs off the last cut and into this one,
+                 // the largest radius that keeps clear of the walls and
+                 // within the limit.
+                 if let (Some(radius), Some(last)) = (sides.smooth, out.last())
+                     && !last.path.is_empty()
+-                    && !fronts[q].path.is_empty()
++                    && !next.path.is_empty()
+                     && last.path.end().is_some_and(|e| dist2(e, c) < 1e-9)
+                 {
+                     let leave = last.path.tangent_at(last.path.length());
+-                    let enter = fronts[q].path.tangent_at(0.0);
++                    let enter = next.path.tangent_at(0.0);
+                     // Down to a sixteenth of the largest where a cut ends
+                     // close to a wall: still tangent, where a corner
+                     // would make the machine stop or round it itself.
+@@ -1440,7 +1554,7 @@ fn schedule(
+                             continue;
+                         };
+                         if path_clear(sides.region, sides.wall, sides.round, &way, sides.step) {
+-                            chosen = try_link(q, Link::Feed, way, sim);
++                            chosen = try_link(cand, Link::Feed, way, sim);
+                             if chosen.is_some() {
+                                 break;
+                             }
+@@ -1450,7 +1564,7 @@ fn schedule(
+                 if chosen.is_none()
+                     && way_clear(sides.region, sides.wall, sides.round, c, target, sides.step)
+                 {
+-                    chosen = try_link(q, Link::Feed, Path::default(), sim);
++                    chosen = try_link(cand, Link::Feed, Path::default(), sim);
+                 }
+                 if chosen.is_none()
+                     && let Some((via, from)) = &back
+@@ -1463,7 +1577,7 @@ fn schedule(
+                         sides.step,
+                     )
+                 {
+-                    chosen = try_link(q, Link::Feed, via.clone(), sim);
++                    chosen = try_link(cand, Link::Feed, via.clone(), sim);
+                 }
+                 if chosen.is_some() {
+                     break;
+@@ -1471,13 +1585,16 @@ fn schedule(
+             }
+         }
+         if chosen.is_none() {
+-            for &q in &by_distance {
+-                let link = if fronts[q].link == Link::Enter {
++            // A front is cut back only where the tool stays down: lifted
++            // it saves nothing, and the measure starts afresh after a lift
++            // (it would hide the turn back at the end of the last cut).
++            for &cand in by_distance.iter().filter(|c| !c.1) {
++                let link = if fronts[cand.0].link == Link::Enter {
+                     Link::Enter
+                 } else {
+                     Link::Lift
+                 };
+-                chosen = try_link(q, link, Path::default(), sim);
++                chosen = try_link(cand, link, Path::default(), sim);
+                 if chosen.is_some() {
+                     break;
+                 }
+@@ -1616,6 +1733,20 @@ fn plan_pocket(
+                 Entry::Helix { radius, angle } => (radius.min(spare * 0.9), angle),
+                 _ => (0.0, 0.0),
+             };
++            // Minimum Ramp Diameter: a helix made smaller than it
++            // to fit (or none at all, a plunge) is refused, the area named.
++            if let (Entry::Helix { .. }, Some(min)) =
++                (op.entry, op.adaptive.and_then(|a| a.min_ramp_diameter))
++                && !open
++                && (2.0 * radius < min - 1e-9 || radius < 0.05 * r)
++            {
++                return Err(CamError::new(format!(
++                    "The helix does not fit the Minimum Ramp Diameter of {min:.3} mm in the area round X{:.3} Y{:.3}: at most {:.3} mm fits there.",
++                    m[0],
++                    m[1],
++                    2.0 * radius,
++                )));
++            }
+             let radius = if radius >= 0.05 * r && !open {
+                 radius
+             } else {
+@@ -1661,7 +1792,11 @@ fn plan_pocket(
+                     link: Link::Helix(Helix {
+                         center: m,
+                         radius,
+-                        angle,
++                        angle: helix_angle(
++                            angle,
++                            radius,
++                            op.adaptive.and_then(|a| a.max_ramp_stepdown),
++                        ),
+                         ccw: climb,
+                     }),
+                     via: Path::default(),
+@@ -1847,6 +1982,7 @@ fn plan_pocket(
+                     near: 2.0 * r,
+                     smooth,
+                     round,
++                    both_ways: op.adaptive.is_some_and(|a| a.both_ways),
+                 };
+                 let entered = !runs.is_empty();
+                 runs.extend(schedule(fronts, sm, &mut pos, entered, &sides, floor));
+@@ -2118,8 +2254,15 @@ fn adaptive_in(
+     let cuts = Cuts {
+         heights: op.heights,
+         cutting: op.cutting,
+-        entry: op.entry,
++        entry: match op.entry {
++            Entry::Helix { radius, angle } => Entry::Helix {
++                radius,
++                angle: helix_angle(angle, radius, a.max_ramp_stepdown),
++            },
++            entry => entry,
++        },
+         space: &space,
++        ramp_clearance: a.ramp_clearance,
+     };
+     let floor = Floor {
+         cuts: &cuts,
+@@ -2363,6 +2506,109 @@ mod tests {
+         }
+     }
+ 
++    /// Minimum Ramp Diameter: where the helix has to shrink
++    /// below it to fit, generating is refused with the area named; where
++    /// it fits, or left out, the toolpath is what it was.
++    #[test]
++    fn a_helix_smaller_than_the_minimum_ramp_diameter_is_refused() {
++        let tool = Tool::flat_end_mill(1, 6.0);
++        let with = |region: &Region, min: Option<f64>| {
++            let mut o = pocket_op(region.clone(), 45.0);
++            o.adaptive.as_mut().unwrap().min_ramp_diameter = min;
++            adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap())
++        };
++        // 25 mm wide: the 4 mm helix fits as it is.
++        let wide = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![]);
++        let plain = with(&wide, None).unwrap();
++        assert_eq!(with(&wide, Some(4.0)).unwrap().moves, plain.moves);
++        // 8 mm wide: the helix shrinks to fit the 1 mm or less to spare.
++        let slot = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 8.0]), vec![]);
++        let shrunk = with(&slot, None).unwrap();
++        assert_eq!(with(&slot, Some(1.5)).unwrap().moves, shrunk.moves);
++        let refused = with(&slot, Some(3.0)).unwrap_err().message;
++        assert!(refused.contains("Minimum Ramp Diameter"), "{refused}");
++        assert!(refused.contains(" Y4.0"), "{refused}");
++        assert!(refused.ends_with("mm fits there."), "{refused}");
++        // Entered by a plunge, there is no helix to refuse.
++        let mut o = pocket_op(slot.clone(), 45.0);
++        o.entry = Entry::Plunge;
++        o.adaptive.as_mut().unwrap().min_ramp_diameter = Some(3.0);
++        assert!(adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).is_ok());
++        let bad = Adaptive {
++            min_ramp_diameter: Some(0.0),
++            ..Default::default()
++        };
++        assert!(bad.validate().is_err());
++        let json = |a: Adaptive| serde_json::to_value(a).unwrap();
++        let set = Adaptive {
++            min_ramp_diameter: Some(3.0),
++            ..Default::default()
++        };
++        assert_eq!(json(set)["min_ramp_diameter"], 3.0);
++        assert!(json(Adaptive::default()).get("min_ramp_diameter").is_none());
++    }
++
++    /// Maximum Ramp Stepdown: no turn of the helix goes down
++    /// more than it. Ramp Clearance Height: the helix starts that
++    /// far above the top. Left out, the toolpath is what it was.
++    #[test]
++    fn the_helix_keeps_to_the_maximum_ramp_stepdown_and_starts_at_the_ramp_clearance() {
++        let tool = Tool::flat_end_mill(1, 6.0);
++        let region = Region::new(Contour::rectangle([0.0, 0.0], [40.0, 25.0]), vec![]);
++        let with = |step: Option<f64>, clearance: f64| {
++            let mut o = pocket_op(region.clone(), 45.0);
++            let a = o.adaptive.as_mut().unwrap();
++            a.max_ramp_stepdown = step;
++            a.ramp_clearance = clearance;
++            adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).unwrap()
++        };
++        // The helix's turns (arcs going down), from where each starts.
++        let turns = |p: &Toolpath| {
++            let mut out = Vec::new();
++            for w in p.moves.windows(2) {
++                if let Move::Arc { to, .. } = w[1]
++                    && to[2] < w[0].to()[2] - 1e-9
++                {
++                    out.push((w[0].to()[2], to[2]));
++                }
++            }
++            out
++        };
++        let plain = with(None, 0.0);
++        // 2 mm radius at 3 degrees: at most 0.659 mm a turn, 4 mm in 7.
++        let wide = turns(&plain);
++        assert!(wide.iter().all(|(a, b)| a - b > 0.5), "{wide:?}");
++        assert_eq!(wide[0].0, 0.0, "starts at the top");
++        let fine = with(Some(0.25), 0.0);
++        let t = turns(&fine);
++        assert!(t.len() > wide.len());
++        assert!(t.iter().all(|(a, b)| a - b <= 0.25 + 1e-9), "{t:?}");
++        assert_eq!(t.last().unwrap().1, -4.0);
++        // A turn steeper than 0.659 mm changes nothing.
++        assert_eq!(with(Some(1.0), 0.0).moves, plain.moves);
++        let high = with(None, 1.0);
++        let t = turns(&high);
++        assert_eq!(t[0].0, 1.0, "starts 1 mm above the top");
++        assert_eq!(t.last().unwrap().1, -4.0);
++        assert!(engagement(&high, &region, 3.0, -4.0).unwrap() <= 45.0);
++        // Never above the retract height (2 mm).
++        assert_eq!(turns(&with(None, 5.0))[0].0, 2.0);
++        for bad in [
++            Adaptive {
++                max_ramp_stepdown: Some(0.0),
++                ..Default::default()
++            },
++            Adaptive {
++                ramp_clearance: -1.0,
++                ..Default::default()
++            },
++        ] {
++            assert!(bad.validate().is_err());
++        }
++        let json = serde_json::to_value(Adaptive::default()).unwrap();
++        assert!(json.get("max_ramp_stepdown").is_none() && json.get("ramp_clearance").is_none());
++    }
++
+     #[test]
+     fn an_opening_spiral_grows_by_the_depth_per_length() {
+         let (r, e) = (3.0, 0.8);
+@@ -2658,6 +2904,7 @@ mod tests {
+             cutting: op.cutting,
+             entry: op.entry,
+             space: &space,
++            ramp_clearance: 0.0,
+         };
+         let levels = op.depths.levels().unwrap();
+         let floor = Floor {
+@@ -3080,6 +3327,54 @@ mod tests {
+     /// the same; with or without the No-Engagement Feedrate (without it
+     /// the lifted ways go at the cutting feed); left out it is not
+     /// written; less than 0 is refused.
++    #[test]
++    fn both_ways_cuts_fronts_back_instead_of_going_back_over_cleared_ground() {
++        let tool = Tool::flat_end_mill(1, 6.0);
++        let r = tool.radius();
++        let region = Region::new(Contour::rectangle([0.0, 0.0], [60.0, 30.0]), vec![]);
++        // The length the tool goes at the floor cutting nothing.
++        let idle = |p: &Toolpath| {
++            let mut sim = Sim::new(&region, r, -4.0, false).unwrap();
++            let mut at: Option<[f64; 3]> = None;
++            let mut len = 0.0;
++            for m in &p.moves {
++                if let Some(from) = at {
++                    let before = sim.removed;
++                    sim.feed(from, m);
++                    let to = m.to();
++                    if (from[2] + 4.0).abs() < 1e-9
++                        && (to[2] + 4.0).abs() < 1e-9
++                        && sim.removed == before
++                    {
++                        len += ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
++                    }
++                }
++                at = Some(m.to());
++            }
++            len
++        };
++        let mut o = pocket_op(region.clone(), 30.0);
++        let one_way = adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).unwrap();
++        o.adaptive.as_mut().unwrap().both_ways = true;
++        let both = adaptive_pocket(&o, &tool, o.adaptive.as_ref().unwrap()).unwrap();
++        let (a, b) = (idle(&one_way), idle(&both));
++        assert!(
++            b < 0.7 * a,
++            "idle at the floor: one way {a:.0} mm, both ways {b:.0} mm"
++        );
++        assert!(engagement(&both, &region, r, -4.0).unwrap() <= 30.0);
++        assert_cleared(&region, &tool, &both, -4.0);
++        assert_no_gouge(&region, r, &both, 0.0);
++        // Off, it is left out of the file; on, it is kept.
++        let json = |a: Adaptive| serde_json::to_value(a).unwrap();
++        assert!(json(Adaptive::default()).get("both_ways").is_none());
++        let on = Adaptive {
++            both_ways: true,
++            ..Default::default()
++        };
++        assert_eq!(json(on)["both_ways"], true);
++    }
++
+     #[test]
+     fn a_lift_height_lifts_the_ways_that_cut_nothing() {
+         let tool = Tool::flat_end_mill(1, 6.0);
+diff --git a/core/model-api/src/commands.md b/core/model-api/src/commands.md
+index 1cdc18b2..dc6b910f 100644
+--- a/core/model-api/src/commands.md
++++ b/core/model-api/src/commands.md
+@@ -20618,7 +20618,7 @@ step that recomputes nothing (none when nothing changes).
+ - **Operations:** `kind` `{"type": "facing"}`, `{"type": "contour",
+   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
+   "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
+-  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed", "lift_height"}` (mitcad#2824), `{"type":
++  "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed", "lift_height", "both_ways", "min_ramp_diameter", "max_ramp_stepdown", "ramp_clearance"}` (mitcad#2824), `{"type":
+   "rest", "from_tool", "source"}` (`source` below); `tool` the number in the setup's machine's
+   library (generating refuses a cutter the kind does not take: a flat
+   or bull nose end mill, Drill any; a contour with `side` `on` also an
+@@ -20689,7 +20689,12 @@ step that recomputes nothing (none when nothing changes).
+   `direction` (`climb`, `conventional`), `spindle`
+   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
+   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",
+-  "radius", "angle"}`), `tabs` `{count, width, height}` (contours), `lead`
++  "radius" | "diameter", "angle"}`: `diameter` is the Helical Ramp
++  Diameter, the tool centre's circle, taken in place of `radius` when
++  given, which the clearing operations' panel writes; 0 or less is
++  refused with "The Helical Ramp Diameter must be more than 0."; the
++  `cam_operation_auto` query gives `helix_diameter` beside
++  `helix_radius`), `tabs` `{count, width, height}` (contours), `lead`
+   `{radius}`, `tangential_extension` (a Contour's, mm; see [A Contour
+   beside an open outline](#a-contour-beside-an-open-outline-mitcad3016)),
+   `flipped_outlines` (a Contour's outlines cut on the other
+@@ -33819,6 +33824,42 @@ while nothing set the engagement.
+   Left out or 0, it stays at the floor as older designs cut. Less than 0
+   is refused with "The Lift Height must be zero or more.". Passed to the
+   engine as `adaptive.lift_height`.
++- **`{"type": "adaptive", "both_ways": true}`:** Direction
++  "Both Ways": a front that runs from wall to wall may be cut from its
++  end back (the other way to the operation's `direction`) where its end
++  is nearer the tool than its start by more than a tool diameter, and
++  only where the tool then stays down within the maximum engagement;
++  closed rings and the wall loops keep `direction`. It saves the way back
++  across the cleared floor. Left out or false, every front runs in
++  `direction` as older designs cut. The Adaptive Clearing panel shows it
++  as a third Direction choice, saved as `direction` `climb` with
++  `both_ways` true. Passed to the engine as `adaptive.both_ways`.
++- **`{"type": "adaptive", "min_ramp_diameter"}`:** Minimum
++  Ramp Diameter (a length, more than 0), with a helix entry: the helix
++  down into each closed area is made smaller where the area is too tight
++  for it, and where it would come out smaller than this (or not fit at
++  all, where the tool would plunge), generating is refused with "The
++  helix does not fit the Minimum Ramp Diameter of … mm in the area round
++  X… Y…: at most … mm fits there.". Areas entered from outside the stock
++  need no helix. Left out, the helix shrinks as far as it must and the
++  tool plunges where none fits, as older designs cut. 0 or less is
++  refused with "The Minimum Ramp Diameter must be more than 0.". Passed
++  to the engine as `adaptive.min_ramp_diameter`.
++- **`{"type": "adaptive", "max_ramp_stepdown"}`:** Maximum Ramp
++  Stepdown (a length, more than 0), with a helix entry: no turn of the
++  helix goes down more than this; a wide helix whose turn at the ramping
++  angle would drop more turns at a shallower angle. Left out, the angle
++  alone, as older designs cut. 0 or less is refused with "The Maximum
++  Ramp Stepdown must be more than 0.". Passed to the engine as
++  `adaptive.max_ramp_stepdown`.
++- **`{"type": "adaptive", "ramp_clearance"}`:** Ramp Clearance
++  Height (a length, 0 or more): the helix or the zig-zag ramp of each
++  level starts this far above the level's top (the stock's top, or the
++  floor of the level above), at most at the retract height, and feeds
++  down from there through the air at the ramp's slope. Left out or 0, it
++  starts at the top as older designs cut. Less than 0 is refused with
++  "The Ramp Clearance Height must be zero or more.". Passed to the
++  engine as `adaptive.ramp_clearance`.
+ - **No stepover for adaptive clearing and rest machining:** their
+   generation no longer passes the operation's `stepover` to the engine
+   (neither engine uses one). A `stepover` an older design saved with
+diff --git a/core/model-tests/cam/src/adaptive_engagement_2824_tests.rs b/core/model-tests/cam/src/adaptive_engagement_2824_tests.rs
+index 22a99932..7a888f63 100644
+--- a/core/model-tests/cam/src/adaptive_engagement_2824_tests.rs
++++ b/core/model-tests/cam/src/adaptive_engagement_2824_tests.rs
+@@ -675,3 +675,164 @@ fn adaptive_clearing_takes_its_lift_height() {
+     assert_eq!(reopened.to_json(), saved);
+     assert_eq!(moves(&reopened, "Lifted"), moves(&doc, "Lifted"));
+ }
++
++/// Direction "Both Ways" on Adaptive Clearing goes to generation
++/// (the fronts are cut differently, with less way at the floor), is kept
++/// through a save and reopen, and is left out of the file when off.
++#[test]
++fn adaptive_clearing_takes_both_ways() {
++    let mut doc = pocketed();
++    for (name, kind) in [
++        (
++            "One way",
++            json!({"type": "adaptive", "max_engagement": "30 deg"}),
++        ),
++        (
++            "Both ways",
++            json!({"type": "adaptive", "max_engagement": "30 deg", "both_ways": true}),
++        ),
++    ] {
++        add(&mut doc, operation(name, kind, 1, json!({})));
++    }
++    generate(&mut doc);
++    let (a, b) = (moves(&doc, "One way"), moves(&doc, "Both ways"));
++    assert_ne!(a, b, "Both Ways changes nothing");
++    let saved = doc.to_json();
++    assert_eq!(
++        saved.matches("\"both_ways\"").count(),
++        1,
++        "only the one that has it saves it"
++    );
++    let mut reopened = Document::from_json(&saved, MockKernel::default()).unwrap();
++    reopened.recompute();
++    assert_eq!(reopened.to_json(), saved);
++    assert_eq!(moves(&reopened, "Both ways"), b);
++}
++
++/// Minimum Ramp Diameter on Adaptive Clearing goes to generation:
++/// with the helix fitting, the toolpath is the one without it; where the
++/// helix is smaller than it, generating is refused with the area named.
++/// It is kept through a save and reopen and left out of the file unset.
++#[test]
++fn adaptive_clearing_takes_its_minimum_ramp_diameter() {
++    let mut doc = pocketed();
++    let helix = json!({"entry": {"kind": "helix", "angle": "3 deg", "radius": "1.5 mm"}});
++    for (name, kind) in [
++        ("Helix", json!({"type": "adaptive"})),
++        (
++            "Fits",
++            json!({"type": "adaptive", "min_ramp_diameter": "2 mm"}),
++        ),
++    ] {
++        add(&mut doc, operation(name, kind, 1, helix.clone()));
++    }
++    generate(&mut doc);
++    assert_eq!(moves(&doc, "Helix"), moves(&doc, "Fits"));
++    let saved = doc.to_json();
++    assert_eq!(saved.matches("\"min_ramp_diameter\"").count(), 1);
++    let mut reopened = Document::from_json(&saved, MockKernel::default()).unwrap();
++    reopened.recompute();
++    assert_eq!(reopened.to_json(), saved);
++    // The 3 mm helix is smaller than 4 mm.
++    add(
++        &mut doc,
++        operation(
++            "Too small",
++            json!({"type": "adaptive", "min_ramp_diameter": "4 mm"}),
++            1,
++            helix,
++        ),
++    );
++    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
++    let paths = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
++    let op = by_name(paths["operations"].as_array().unwrap(), "Too small");
++    let error = op["error"].as_str().unwrap_or_else(|| panic!("{op}"));
++    assert!(
++        error.contains("Minimum Ramp Diameter of 4.000 mm"),
++        "{error}"
++    );
++    let refused_value = refused(
++        &mut doc,
++        json!({"cmd": "cam_operation_add", "setup": 1,
++               "operation": operation("Bad", json!({"type": "adaptive", "min_ramp_diameter": "0 mm"}), 1, json!({}))}),
++    );
++    assert!(
++        refused_value.contains("Minimum Ramp Diameter"),
++        "{refused_value}"
++    );
++}
++
++/// Helical Ramp Diameter cuts what half of it as the radius
++/// cuts; the Maximum Ramp Stepdown and the Ramp Clearance Height go to
++/// generation, are kept through a save and reopen, and bad values are
++/// refused.
++#[test]
++fn adaptive_clearing_takes_its_ramp_settings() {
++    let mut doc = pocketed();
++    let entry = |helix: Value| json!({"entry": helix});
++    for (name, kind, helix) in [
++        (
++            "Radius",
++            json!({"type": "adaptive"}),
++            json!({"kind": "helix", "angle": "3 deg", "radius": "2 mm"}),
++        ),
++        (
++            "Diameter",
++            json!({"type": "adaptive"}),
++            json!({"kind": "helix", "angle": "3 deg", "diameter": "4 mm"}),
++        ),
++        (
++            "Stepdown",
++            json!({"type": "adaptive", "max_ramp_stepdown": "0.2 mm"}),
++            json!({"kind": "helix", "angle": "3 deg", "diameter": "4 mm"}),
++        ),
++        (
++            "Clearance",
++            json!({"type": "adaptive", "ramp_clearance": "1 mm"}),
++            json!({"kind": "helix", "angle": "3 deg", "diameter": "4 mm"}),
++        ),
++    ] {
++        add(&mut doc, operation(name, kind, 1, entry(helix)));
++    }
++    generate(&mut doc);
++    let radius = moves(&doc, "Radius");
++    assert_eq!(moves(&doc, "Diameter"), radius);
++    assert_ne!(moves(&doc, "Stepdown"), radius);
++    assert_ne!(moves(&doc, "Clearance"), radius);
++    let auto = query(
++        &doc,
++        json!({"query": "cam_operation_auto", "setup": 1,
++               "changes": operation("A", json!({"type": "adaptive"}), 1,
++                                  entry(json!({"kind": "helix", "angle": "3 deg"})))}),
++    );
++    assert_eq!(
++        auto["values"]["helix_diameter"]["value"],
++        json!(3.0),
++        "{auto}"
++    );
++    let saved = doc.to_json();
++    let mut reopened = Document::from_json(&saved, MockKernel::default()).unwrap();
++    reopened.recompute();
++    assert_eq!(reopened.to_json(), saved);
++    assert_eq!(moves(&reopened, "Stepdown"), moves(&doc, "Stepdown"));
++    for (field, bad, text) in [
++        ("max_ramp_stepdown", "0 mm", "Maximum Ramp Stepdown"),
++        ("ramp_clearance", "-1 mm", "Ramp Clearance Height"),
++    ] {
++        let mut kind = json!({"type": "adaptive"});
++        kind[field] = json!(bad);
++        let why = refused(
++            &mut doc,
++            json!({"cmd": "cam_operation_add", "setup": 1,
++                   "operation": operation("Bad", kind, 1, json!({}))}),
++        );
++        assert!(why.contains(text), "{why}");
++    }
++    let why = refused(
++        &mut doc,
++        json!({"cmd": "cam_operation_add", "setup": 1,
++               "operation": operation("Bad", json!({"type": "adaptive"}), 1,
++                                      entry(json!({"kind": "helix", "angle": "3 deg", "diameter": "0 mm"})))}),
++    );
++    assert!(why.contains("Helical Ramp Diameter"), "{why}");
++}
+diff --git a/core/model/src/cam/mod.rs b/core/model/src/cam/mod.rs
+index 6d510306..975b8f38 100644
+--- a/core/model/src/cam/mod.rs
++++ b/core/model/src/cam/mod.rs
+@@ -1524,6 +1524,11 @@ pub enum Entry {
+         #[serde(default, skip_serializing_if = "Option::is_none")]
+         radius: Option<CamValue>,
+         angle: CamValue,
++        /// Helical Ramp Diameter (the tool centre's circle),
++        /// taken in place of `radius` when given; the panel of the
++        /// clearing operations writes this.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        diameter: Option<CamValue>,
+     },
+ }
+ 
+@@ -1633,6 +1638,29 @@ pub enum OperationKind {
+         /// nothing; left out, it stays at the floor.
+         #[serde(default, skip_serializing_if = "Option::is_none")]
+         lift_height: Option<CamValue>,
++        /// Direction "Both Ways": a front from wall to wall may be
++        /// cut back the other way (conventional) where that saves the way
++        /// back across cleared ground; left out, every front runs in the
++        /// operation's direction as older designs cut.
++        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++        both_ways: bool,
++        /// Minimum Ramp Diameter (a length, more than 0): where
++        /// the helix down into a closed area would have to be made smaller
++        /// than this to fit, generating is refused with the area named;
++        /// left out, the helix shrinks (or the tool plunges) as older
++        /// designs cut.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        min_ramp_diameter: Option<CamValue>,
++        /// Maximum Ramp Stepdown (a length, more than 0): the
++        /// most the helix goes down in one turn; left out, the ramping
++        /// angle alone.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        max_ramp_stepdown: Option<CamValue>,
++        /// Ramp Clearance Height (a length, 0 or more): how far
++        /// above each level's top the helix or ramp starts; left out, at
++        /// the top.
++        #[serde(default, skip_serializing_if = "Option::is_none")]
++        ramp_clearance: Option<CamValue>,
+     },
+     /// What earlier cutting left in a region: by `source`, what the bigger
+     /// tool `from_tool` (its number) could not reach (the default, what
+@@ -2181,10 +2209,17 @@ impl CamOperation {
+         }
+         match &self.entry {
+             Some(Entry::Ramp { angle }) => out.push((angle, Angle)),
+-            Some(Entry::Helix { radius, angle }) => {
++            Some(Entry::Helix {
++                radius,
++                angle,
++                diameter,
++            }) => {
+                 if let Some(radius) = radius {
+                     out.push((radius, Length));
+                 }
++                if let Some(diameter) = diameter {
++                    out.push((diameter, Length));
++                }
+                 out.push((angle, Angle));
+             }
+             Some(Entry::Plunge) | None => {}
+@@ -2232,9 +2267,15 @@ impl CamOperation {
+                 min_cutting_radius,
+                 no_engagement_feed,
+                 lift_height,
++                min_ramp_diameter,
++                max_ramp_stepdown,
++                ramp_clearance,
+                 ..
+             } => {
+                 out.extend(lift_height.iter().map(|v| (v, Length)));
++                out.extend(min_ramp_diameter.iter().map(|v| (v, Length)));
++                out.extend(max_ramp_stepdown.iter().map(|v| (v, Length)));
++                out.extend(ramp_clearance.iter().map(|v| (v, Length)));
+                 out.extend(max_engagement.iter().map(|v| (v, Angle)));
+                 out.extend(optimal_load.iter().map(|v| (v, Length)));
+                 out.extend(min_cutting_radius.iter().map(|v| (v, Length)));
+@@ -2322,10 +2363,17 @@ impl CamOperation {
+         }
+         match &mut self.entry {
+             Some(Entry::Ramp { angle }) => out.push((angle, Angle)),
+-            Some(Entry::Helix { radius, angle }) => {
++            Some(Entry::Helix {
++                radius,
++                angle,
++                diameter,
++            }) => {
+                 if let Some(radius) = radius {
+                     out.push((radius, Length));
+                 }
++                if let Some(diameter) = diameter {
++                    out.push((diameter, Length));
++                }
+                 out.push((angle, Angle));
+             }
+             Some(Entry::Plunge) | None => {}
+@@ -2374,9 +2422,15 @@ impl CamOperation {
+                 min_cutting_radius,
+                 no_engagement_feed,
+                 lift_height,
++                min_ramp_diameter,
++                max_ramp_stepdown,
++                ramp_clearance,
+                 ..
+             } => {
+                 out.extend(lift_height.iter_mut().map(|v| (v, Length)));
++                out.extend(min_ramp_diameter.iter_mut().map(|v| (v, Length)));
++                out.extend(max_ramp_stepdown.iter_mut().map(|v| (v, Length)));
++                out.extend(ramp_clearance.iter_mut().map(|v| (v, Length)));
+                 out.extend(max_engagement.iter_mut().map(|v| (v, Angle)));
+                 out.extend(optimal_load.iter_mut().map(|v| (v, Length)));
+                 out.extend(min_cutting_radius.iter_mut().map(|v| (v, Length)));
+diff --git a/core/model/src/document/cam.rs b/core/model/src/document/cam.rs
+index 27c7adf2..94854524 100644
+--- a/core/model/src/document/cam.rs
++++ b/core/model/src/document/cam.rs
+@@ -1145,12 +1145,17 @@ impl<K: Kernel> Document<K> {
+                     json!({"kind": "ramp", "angle": angle(a)?}),
+                 );
+             }
+-            Some(Entry::Helix { radius, angle: a }) => {
+-                let radius = radius
+-                    .as_ref()
+-                    .map(length)
+-                    .transpose()?
+-                    .unwrap_or_else(|| default_helix_radius(diameter).value);
++            Some(Entry::Helix {
++                radius,
++                angle: a,
++                diameter: helix_diameter,
++            }) => {
++                // Helical Ramp Diameter, else the radius.
++                let radius = match helix_diameter {
++                    Some(d) => Some(length(d)? / 2.0),
++                    None => radius.as_ref().map(length).transpose()?,
++                }
++                .unwrap_or_else(|| default_helix_radius(diameter).value);
+                 out.insert(
+                     "entry".to_owned(),
+                     json!({"kind": "helix", "angle": angle(a)?, "radius": radius}),
+@@ -1713,6 +1718,10 @@ impl<K: Kernel> Document<K> {
+                             min_cutting_radius,
+                             no_engagement_feed,
+                             lift_height,
++                            both_ways,
++                            min_ramp_diameter,
++                            max_ramp_stepdown,
++                            ramp_clearance,
+                         } => {
+                             let mut value = value;
+                             let mut adaptive = json!({});
+@@ -1749,6 +1758,26 @@ impl<K: Kernel> Document<K> {
+                             if let Some(mm) = self.cam_value(lift_height, ValueKind::Length)? {
+                                 adaptive["lift_height"] = json!(mm);
+                             }
++                            // Direction "Both Ways".
++                            if *both_ways {
++                                adaptive["both_ways"] = json!(true);
++                            }
++                            // Minimum Ramp Diameter.
++                            if let Some(mm) =
++                                self.cam_value(min_ramp_diameter, ValueKind::Length)?
++                            {
++                                adaptive["min_ramp_diameter"] = json!(mm);
++                            }
++                            // Maximum Ramp Stepdown and Ramp
++                            // Clearance Height.
++                            if let Some(mm) =
++                                self.cam_value(max_ramp_stepdown, ValueKind::Length)?
++                            {
++                                adaptive["max_ramp_stepdown"] = json!(mm);
++                            }
++                            if let Some(mm) = self.cam_value(ramp_clearance, ValueKind::Length)? {
++                                adaptive["ramp_clearance"] = json!(mm);
++                            }
+                             value["adaptive"] = adaptive;
+                             // A refusal about a place (Stock Contours
+                             // coming down onto uncut stock) shows it.
+@@ -2484,9 +2513,36 @@ impl<K: Kernel> Document<K> {
+             min_cutting_radius,
+             no_engagement_feed,
+             lift_height,
++            min_ramp_diameter,
++            max_ramp_stepdown,
++            ramp_clearance,
+             ..
+         } = &op.kind
+         {
++            if let Some(step) = max_ramp_stepdown {
++                let mm = step
++                    .evaluate(self.parameters(), ValueKind::Length)
++                    .map_err(invalid)?;
++                if !(mm.is_finite() && mm > 0.0) {
++                    return Err(invalid("The Maximum Ramp Stepdown must be more than 0."));
++                }
++            }
++            if let Some(height) = ramp_clearance {
++                let mm = height
++                    .evaluate(self.parameters(), ValueKind::Length)
++                    .map_err(invalid)?;
++                if !(mm.is_finite() && mm >= 0.0) {
++                    return Err(invalid("The Ramp Clearance Height must be zero or more."));
++                }
++            }
++            if let Some(min) = min_ramp_diameter {
++                let mm = min
++                    .evaluate(self.parameters(), ValueKind::Length)
++                    .map_err(invalid)?;
++                if !(mm.is_finite() && mm > 0.0) {
++                    return Err(invalid("The Minimum Ramp Diameter must be more than 0."));
++                }
++            }
+             if let Some(lift) = lift_height {
+                 let mm = lift
+                     .evaluate(self.parameters(), ValueKind::Length)
+@@ -2539,6 +2595,17 @@ impl<K: Kernel> Document<K> {
+                 }
+             }
+         }
++        if let Some(Entry::Helix {
++            diameter: Some(d), ..
++        }) = &op.entry
++        {
++            let mm = d
++                .evaluate(self.parameters(), ValueKind::Length)
++                .map_err(invalid)?;
++            if !(mm.is_finite() && mm > 0.0) {
++                return Err(invalid("The Helical Ramp Diameter must be more than 0."));
++            }
++        }
+         if let Some(Entry::Helix { .. } | Entry::Ramp { .. }) = &op.entry
+             && matches!(
+                 op.kind,
+diff --git a/core/model/src/document/cam/auto_values.rs b/core/model/src/document/cam/auto_values.rs
+index 43637e3f..b0f49d85 100644
+--- a/core/model/src/document/cam/auto_values.rs
++++ b/core/model/src/document/cam/auto_values.rs
+@@ -199,16 +199,29 @@ impl<K: Kernel> Document<K> {
+             }
+             Err(_) => {}
+         }
+-        if let Some(Entry::Helix { radius, .. }) = &op.entry {
++        if let Some(Entry::Helix { diameter, .. }) = &op.entry
++            && diameter.is_some()
++            && let Ok(Some(v)) = length(diameter)
++        {
++            values.insert("helix_diameter".into(), given(v));
++            values.insert("helix_radius".into(), given(v / 2.0));
++        } else if let Some(Entry::Helix { radius, .. }) = &op.entry {
+             match length(radius) {
+                 Ok(Some(v)) => {
+                     values.insert("helix_radius".into(), given(v));
++                    values.insert("helix_diameter".into(), given(2.0 * v));
+                 }
+                 Ok(None) => {
++                    let share = default_helix_radius(tool.diameter);
+                     values.insert(
+-                        "helix_radius".into(),
+-                        tool_entry(default_helix_radius(tool.diameter)),
++                        "helix_diameter".into(),
++                        tool_entry(ToolShare {
++                            value: 2.0 * share.value,
++                            share: 2.0 * share.share,
++                            ..share
++                        }),
+                     );
++                    values.insert("helix_radius".into(), tool_entry(share));
+                 }
+                 Err(_) => {}
+             }
+-- 
+2.47.3
+
