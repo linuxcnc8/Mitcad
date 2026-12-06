@@ -22124,11 +22124,18 @@ step that recomputes nothing (none when nothing changes).
   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
   "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
   "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed", "lift_height"}` (mitcad#2824), `{"type":
-  "rest", "from_tool", "source"}` (`source` below); `tool` the number in the setup's machine's
+  "rest", "from_tool", "source"}` (`source` below), `{"type": "chamfer_2d", "side": "outside" |
+  "inside", "width", "tip_offset", "clearance"}` (2D Chamfer: lengths, the Chamfer Width more
+  than 0, 0.5 mm when left out; the Chamfer Tip Offset 0 or more, left out 0.5 mm for a sharp tip
+  and 0 for a flat one; the Chamfer Clearance 0 or more, 0 when left out; Contour's inputs,
+  `flipped_outlines`, `lead` and `tangential_extension`; no `depths.bottom`, `depths.step_down`,
+  `stock_to_leave` or ramp or helix `entry`; mills only; `cam_operation_auto` gives
+  `chamfer_width`, `chamfer_tip_offset` and `chamfer_clearance` with the source `set`,
+  `default`, `sharp_tip` or `flat_tip`; docs/cam.md "Operations"); `tool` the number in the setup's machine's
   library (generating refuses a cutter the kind does not take: a flat
   or bull nose end mill, Drill any; a contour with `side` `on` also an
   engraving cutter or a chamfer mill, its tip on the outlines,
-  mitcad#2589); `inputs`: `{"kind": "stock"}`, `{"kind": "face", "body",
+  mitcad#2589; a 2D Chamfer only these); `inputs`: `{"kind": "stock"}`, `{"kind": "face", "body",
   "face"}` (a planar face level with the work plane: its loops at its
   height), `{"kind": "region", "sketch", "region"}` (a sketch profile),
   `{"kind": "edges", "body", "edges"}`, `{"kind": "curves", "sketch",
@@ -22284,7 +22291,7 @@ step that recomputes nothing (none when nothing changes).
 | `cam_operation_duplicate` | `operation` | `{"operation": id}`: a copy right after it, named with the next free number, not generated yet; undo `Duplicate CAM Operation` ([its section](commands.md#cam-duplicate-an-operation-mitcad3019)) |
 | `cam_machine_put` | `machine`: `{id, machine: {name, controller, travel, spindle, max_feed, rapid_feed, zones, tool_changer, park}, tools: {tools}}` | `{"machine": id}`; replaces the machine of its id; undo `Set CAM Machine`. Refused: a controller MitCad does not write for ("The machine Router has a controller MitCad does not write for."), a dialect of the other kind of machine ("The machine Router is a milling machine; Fanuc (turning) writes for lathes.", "The lathe Lathe needs a lathe controller; grbl writes for milling machines.", mitcad#2119), two tools of one number. A design file's machine whose controller MitCad does not write for (a design made in another build) is read and kept as it is: the design opens with its setups and toolpaths, and `cam_post` refuses in words (mitcad#2531) |
 | `cam_machine_delete` | `machine` | `{}`; refused while a setup uses it; undo `Delete CAM Machine` |
-| `cam_tool_put` | `machine`, `tool`: `{number (1-999), name, shape: {"kind": "flat" \| "ball" \| "bull" (corner_radius) \| "drill" (point_angle) \| "chamfer" (angle, tip_diameter) \| "engraver" (angle, tip_diameter) \| "router" (profile, radius, angle, quirk, bearing, points: see "Router Edge and router bits")}, diameter, shank_diameter, flute_length (three diameters), length (stick-out: the flutes and 5 mm), flutes, holder, cutting: {spindle_rpm, feed, plunge_feed}}`, lengths as values with units | `{"tool"}` as kept, in mm and degrees; replaces the tool of its number; undo `Set CAM Tool` |
+| `cam_tool_put` | `machine`, `tool`: `{number (1-999), name, shape: {"kind": "flat" \| "ball" \| "bull" (corner_radius) \| "drill" (point_angle) \| "chamfer" (angle, tip_diameter) \| "engraver" (angle, tip_diameter) \| "spot_drill" (point_angle) \| "countersink" (angle, tip_diameter) \| "tapered" (taper_angle, tip, tip_diameter) \| "face_mill" (corner_radius) \| "slot_mill" (corner_radius) \| "dovetail_mill" (angle) \| "lollipop" \| "tap" (pitch, left_hand, forming, tap_drill) \| "thread_mill" (angle, pitch) \| "reamer" \| "counterbore" (pilot_diameter, pilot_length) \| "boring_head" (min_diameter, max_diameter) \| "probe" (see docs/cam.md "More milling kinds") \| "router" (profile, radius, angle, quirk, bearing, points: see "Router Edge and router bits")}, diameter, shank_diameter, flute_length (three diameters), length (stick-out: the flutes and 5 mm), flutes, holder, cutting: {spindle_rpm, feed, plunge_feed}, neck: {diameter, length}, tool_material ("hss" \| "cobalt" \| "carbide" \| "insert"), catalog: {vendor, part_number, notes}}`, lengths as values with units | `{"tool"}` as kept, in mm and degrees; replaces the tool of its number; undo `Set CAM Tool` |
 | `cam_tool_delete` | `machine`, `number` | `{}`; undo `Delete CAM Tool` |
 | `cam_generate` | `setup` (every setup when left out) | `{"setups": [{id, name, operations: [{id, name, state (up_to_date, failed, suppressed), cut_length (mm), duration (minutes), moves, error}], findings, spatial_checks_skipped, error}]}`; undo `Generate Toolpaths` when a fingerprint changed |
 | `cam_generate` | `setup` (every setup when left out) | `{"setups": [{id, name, operations: [{id, name, state (up_to_date, failed, suppressed), cut_length (mm), duration (minutes), moves, error}], findings, error (the setup's own: its work frame, or no machine)}]}`; undo `Generate Toolpaths` when a fingerprint changed; an operation's failure stays in `cam_setups` until its inputs change (mitcad#2841) |

@@ -38,7 +38,7 @@ Cutters cuttersOf(const QString& type, const QString& side) {
 
 bool isVBit(const QJsonObject& tool) {
   const QString kind = kindOf(tool);
-  return kind == QStringLiteral("engraver") || kind == QStringLiteral("chamfer");
+  return kind == QStringLiteral("engraver") || kind == QStringLiteral("chamfer") || kind == QStringLiteral("countersink");
 }
 
 bool toolFits(const QJsonObject& tool, Cutters cutters) {

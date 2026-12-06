@@ -36,6 +36,7 @@ pub mod tool_files;
 // Parts nested on stock sheets, a setup per sheet (mitcad#3362).
 pub mod nest;
 pub use nest::{CamNest, NestSheetRef};
+mod tool_profile;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -197,6 +198,88 @@ pub enum ToolKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tip_radius: Option<f64>,
     },
+    // More milling kinds (the tool types of tool library files). Saved, checked and drawn;
+    // only the spot drill, the countersink and a flat-tipped tapered mill
+    // are cut with yet ([`ToolKind::engine_shape`]), the others wait for
+    // the operations that use them.
+    /// A spot drill with its point's included angle.
+    SpotDrill {
+        #[serde(default = "ninety")]
+        point_angle: f64,
+    },
+    /// A countersink: its included angle and the diameter of its tip.
+    Countersink {
+        #[serde(default = "ninety")]
+        angle: f64,
+        #[serde(default)]
+        tip_diameter: f64,
+    },
+    /// A tapered mill: its taper per side, a flat or a ball tip and the
+    /// tip's diameter; the tool's diameter is at the top of the flutes.
+    Tapered {
+        #[serde(default = "three")]
+        taper_angle: f64,
+        #[serde(default)]
+        tip: TaperTip,
+        #[serde(default)]
+        tip_diameter: f64,
+    },
+    /// A face mill (inserts): it does not cut at its centre.
+    FaceMill {
+        #[serde(default)]
+        corner_radius: f64,
+    },
+    /// A slot mill (T-slot or Woodruff keyseat cutter): the flute length
+    /// is the head's height; a neck above it.
+    SlotMill {
+        #[serde(default)]
+        corner_radius: f64,
+    },
+    /// A dovetail mill: the angle between its end and its side; the
+    /// diameter its largest (at the end), the flute length the head's
+    /// height.
+    DovetailMill {
+        #[serde(default = "sixty")]
+        angle: f64,
+    },
+    /// A lollipop mill: a ball of the tool's diameter on a neck.
+    Lollipop,
+    /// A tap: its pitch, a left-hand or a forming tap, and the drill its
+    /// hole wants (a hint).
+    Tap {
+        pitch: f64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        left_hand: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        forming: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tap_drill: Option<f64>,
+    },
+    /// A thread mill: its thread angle, and its pitch when it has several
+    /// rows of teeth of one pitch (none: a single-form thread mill, any
+    /// pitch).
+    ThreadMill {
+        #[serde(default = "sixty")]
+        angle: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pitch: Option<f64>,
+    },
+    /// A reamer: the tool's diameter is the finished bore.
+    Reamer,
+    /// A counterbore with its pilot.
+    Counterbore {
+        pilot_diameter: f64,
+        pilot_length: f64,
+    },
+    /// A boring head: the bores it can be set to; the tool's diameter is
+    /// its setting.
+    BoringHead {
+        min_diameter: f64,
+        max_diameter: f64,
+    },
+    /// A touch probe: the ball's diameter is the tool's, the stylus the
+    /// flute length. It never cuts.
+    Probe,
     /// A woodworking router bit (mitcad#2604): its profile and sizes
     /// (`mitcad_cam::RouterBit`, angles in degrees). The tool's diameter
     /// is the bit's cutting diameter and its flute length the bit's
@@ -220,6 +303,57 @@ fn thirty() -> f64 {
     30.0
 }
 
+fn three() -> f64 {
+    3.0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// The tip of a tapered mill.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaperTip {
+    #[default]
+    Flat,
+    Ball,
+}
+
+/// A narrower neck above a tool's cutting end (lengths in millimetres).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Neck {
+    pub diameter: f64,
+    pub length: f64,
+}
+
+/// What a milling tool is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolMaterial {
+    Hss,
+    Cobalt,
+    Carbide,
+    Insert,
+}
+
+/// Where a tool comes from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCatalog {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub vendor: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub part_number: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+}
+
+impl ToolCatalog {
+    pub fn is_empty(&self) -> bool {
+        self.vendor.is_empty() && self.part_number.is_empty() && self.notes.is_empty()
+    }
+}
+
 impl ToolKind {
     /// The kind in words, for a tool's default name.
     pub fn words(&self) -> &'static str {
@@ -230,6 +364,19 @@ impl ToolKind {
             ToolKind::Drill { .. } => "drill",
             ToolKind::Chamfer { .. } => "chamfer mill",
             ToolKind::Engraver { .. } => "engraving cutter",
+            ToolKind::SpotDrill { .. } => "spot drill",
+            ToolKind::Countersink { .. } => "countersink",
+            ToolKind::Tapered { .. } => "tapered mill",
+            ToolKind::FaceMill { .. } => "face mill",
+            ToolKind::SlotMill { .. } => "slot mill",
+            ToolKind::DovetailMill { .. } => "dovetail mill",
+            ToolKind::Lollipop => "lollipop mill",
+            ToolKind::Tap { .. } => "tap",
+            ToolKind::ThreadMill { .. } => "thread mill",
+            ToolKind::Reamer => "reamer",
+            ToolKind::Counterbore { .. } => "counterbore",
+            ToolKind::BoringHead { .. } => "boring head",
+            ToolKind::Probe => "probe",
             ToolKind::Turning { .. } => "turning tool",
             ToolKind::Boring { .. } => "boring bar",
             ToolKind::Grooving { .. } => "grooving tool",
@@ -268,7 +415,34 @@ impl ToolKind {
             | ToolKind::Engraver {
                 angle,
                 tip_diameter,
+            }
+            | ToolKind::Countersink {
+                angle,
+                tip_diameter,
             } => json!({"kind": "v_bit", "angle": angle, "tip_diameter": tip_diameter}),
+            ToolKind::SpotDrill { point_angle } => {
+                json!({"kind": "drill", "point_angle": point_angle})
+            }
+            // A flat-tipped tapered mill is a cone with a flat tip (its
+            // diameter is checked to hold the whole taper, [`CamTool::check`]).
+            ToolKind::Tapered {
+                taper_angle,
+                tip: TaperTip::Flat,
+                tip_diameter,
+            } => json!({"kind": "v_bit", "angle": 2.0 * taper_angle, "tip_diameter": tip_diameter}),
+            // No operation cuts with these yet ([`CamTool::engine`]); a face
+            // mill waits for the centre-cutting rule.
+            ToolKind::Tapered { .. }
+            | ToolKind::FaceMill { .. }
+            | ToolKind::SlotMill { .. }
+            | ToolKind::DovetailMill { .. }
+            | ToolKind::Lollipop
+            | ToolKind::Tap { .. }
+            | ToolKind::ThreadMill { .. }
+            | ToolKind::Reamer
+            | ToolKind::Counterbore { .. }
+            | ToolKind::BoringHead { .. }
+            | ToolKind::Probe => Value::Null,
             // A straight router bit cuts as a flat end mill; the other
             // profiles only in Router Edge milling ([`CamTool::engine`],
             // [`CamTool::engine_router`]), seen from below (mitcad#2604,
@@ -313,6 +487,15 @@ pub struct CamTool {
     /// Default speeds and feeds of the operations that use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutting: Option<Cutting>,
+    /// A narrower neck above the cutting end (milling tools).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neck: Option<Neck>,
+    /// What the tool is made of (milling tools).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_material: Option<ToolMaterial>,
+    /// Vendor, part number and notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<ToolCatalog>,
     /// A milling tool on a lathe's turret is a live tool (mitcad#2067):
     /// its holder along the spindle (axial, cutting the face) or across it
     /// (radial, cutting the diameter); axial when left out.
@@ -437,6 +620,30 @@ impl CamTool {
         if !(1..=16).contains(&self.flutes) {
             return Err(format!("Tool {n} must have 1 to 16 flutes."));
         }
+        if self.shape.is_turning() && (self.neck.is_some() || self.tool_material.is_some()) {
+            return Err(format!(
+                "Tool {n} is a lathe tool: a neck and a tool material are for milling tools."
+            ));
+        }
+        if let Some(neck) = self.neck {
+            if !(positive(neck.diameter) && neck.diameter <= self.diameter) {
+                return Err(format!(
+                    "Tool {n}'s neck must be above zero and not wider than its cutting diameter."
+                ));
+            }
+            if !(positive(neck.length) && self.flute_length + neck.length <= self.length + 1e-9) {
+                return Err(format!(
+                    "Tool {n}'s neck must have a length above zero and end within its stick-out."
+                ));
+            }
+        }
+        if let Some(catalog) = &self.catalog
+            && [&catalog.vendor, &catalog.part_number, &catalog.notes]
+                .iter()
+                .any(|t| t.chars().count() > MAX_NAME * 4)
+        {
+            return Err(format!("Tool {n}'s catalog text is too long."));
+        }
         match self.shape {
             ToolKind::Bull { corner_radius } => {
                 if !(positive(corner_radius) && corner_radius <= self.diameter / 2.0) {
@@ -474,7 +681,142 @@ impl CamTool {
                     ));
                 }
             }
-            ToolKind::Flat | ToolKind::Ball => {}
+            ToolKind::Flat | ToolKind::Ball | ToolKind::Reamer | ToolKind::Lollipop => {}
+            ToolKind::SpotDrill { point_angle } => {
+                if !(point_angle > 0.0 && point_angle < 180.0) {
+                    return Err(format!(
+                        "Tool {n}'s point angle must be between 0 and 180 degrees."
+                    ));
+                }
+            }
+            ToolKind::Countersink {
+                angle,
+                tip_diameter,
+            } => {
+                if !(angle > 0.0 && angle < 180.0) {
+                    return Err(format!(
+                        "Tool {n}'s angle must be between 0 and 180 degrees."
+                    ));
+                }
+                if !(tip_diameter.is_finite()
+                    && tip_diameter >= 0.0
+                    && tip_diameter < self.diameter)
+                {
+                    return Err(format!(
+                        "Tool {n}'s tip must be narrower than its diameter."
+                    ));
+                }
+            }
+            ToolKind::Tapered {
+                taper_angle,
+                tip_diameter,
+                ..
+            } => {
+                if !(taper_angle > 0.0 && taper_angle < 45.0) {
+                    return Err(format!(
+                        "Tool {n}'s taper angle must be between 0 and 45 degrees a side."
+                    ));
+                }
+                if !(tip_diameter.is_finite()
+                    && tip_diameter >= 0.0
+                    && tip_diameter < self.diameter)
+                {
+                    return Err(format!(
+                        "Tool {n}'s tip must be narrower than its diameter."
+                    ));
+                }
+                // The taper must not be wider than the tool at the top of
+                // its flutes: the tool would be drawn and cut narrower than
+                // it is.
+                let top = tip_diameter + 2.0 * self.flute_length * taper_angle.to_radians().tan();
+                if self.diameter + 1e-3 < top {
+                    return Err(format!(
+                        "Tool {n}'s taper is {} mm across at the top of its flutes: its diameter must be at least that.",
+                        short(top)
+                    ));
+                }
+            }
+            ToolKind::FaceMill { corner_radius } | ToolKind::SlotMill { corner_radius } => {
+                if !(corner_radius.is_finite()
+                    && corner_radius >= 0.0
+                    && corner_radius <= self.diameter / 2.0)
+                {
+                    return Err(format!(
+                        "Tool {n}'s corner radius must be zero or more and within its radius."
+                    ));
+                }
+            }
+            ToolKind::DovetailMill { angle } => {
+                if !(angle > 0.0 && angle < 90.0) {
+                    return Err(format!(
+                        "Tool {n}'s dovetail angle must be between 0 and 90 degrees."
+                    ));
+                }
+                let top = self.diameter - 2.0 * self.flute_length / angle.to_radians().tan();
+                if top <= 0.0 {
+                    return Err(format!(
+                        "Tool {n}'s dovetail head is too high for its angle: it would come to a point."
+                    ));
+                }
+            }
+            ToolKind::Tap {
+                pitch, tap_drill, ..
+            } => {
+                if !(positive(pitch) && pitch < self.diameter / 2.0) {
+                    return Err(format!(
+                        "Tool {n}'s tap needs a pitch above zero and less than its radius."
+                    ));
+                }
+                if tap_drill.is_some_and(|d| !(positive(d) && d < self.diameter)) {
+                    return Err(format!(
+                        "Tool {n}'s tap drill must be above zero and narrower than the tap."
+                    ));
+                }
+            }
+            ToolKind::ThreadMill { angle, pitch } => {
+                if !(angle > 0.0 && angle < 120.0) {
+                    return Err(format!(
+                        "Tool {n}'s thread angle must be between 0 and 120 degrees."
+                    ));
+                }
+                if pitch.is_some_and(|p| !(positive(p) && p <= self.flute_length)) {
+                    return Err(format!(
+                        "Tool {n}'s pitch must be above zero and within its flute length."
+                    ));
+                }
+            }
+            ToolKind::Counterbore {
+                pilot_diameter,
+                pilot_length,
+            } => {
+                if !(positive(pilot_diameter) && pilot_diameter < self.diameter) {
+                    return Err(format!(
+                        "Tool {n}'s pilot must be above zero and narrower than the counterbore."
+                    ));
+                }
+                if !positive(pilot_length) {
+                    return Err(format!("Tool {n}'s pilot needs a length above zero."));
+                }
+            }
+            ToolKind::BoringHead {
+                min_diameter,
+                max_diameter,
+            } => {
+                if !(positive(min_diameter) && min_diameter <= max_diameter) {
+                    return Err(format!(
+                        "Tool {n}'s smallest bore must be above zero and not above its largest."
+                    ));
+                }
+                if self.diameter < min_diameter - 1e-9 || self.diameter > max_diameter + 1e-9 {
+                    return Err(format!(
+                        "Tool {n} is set to {} mm, outside the bores it takes ({} to {} mm).",
+                        short(self.diameter),
+                        short(min_diameter),
+                        short(max_diameter)
+                    ));
+                }
+            }
+            ToolKind::Probe => {}
             ToolKind::Turning { nose_radius } | ToolKind::Boring { nose_radius } => {
                 if !(nose_radius.is_finite() && nose_radius >= 0.0) {
                     return Err(format!("Tool {n}'s nose radius must be zero or more."));
@@ -588,6 +930,24 @@ impl CamTool {
 
     /// The tool as the engine's JSON reads it.
     fn engine_tool(&self) -> Result<engine::Tool, String> {
+        // The kinds no operation cuts with yet.
+        if self.shape.engine_shape().is_null() && !matches!(self.shape, ToolKind::Router { .. }) {
+            let n = self.number;
+            return Err(match self.shape {
+                ToolKind::Probe => format!("Tool {n} is a probe, which never cuts."),
+                ToolKind::FaceMill { .. } => format!(
+                    "Tool {n} is a face mill: the milling operations do not use face mills yet (they do not cut at their centre)."
+                ),
+                ToolKind::Tapered { .. } => format!(
+                    "Tool {n} is a tapered mill with a ball tip: the milling operations do not use those yet."
+                ),
+                _ => format!(
+                    "Tool {n} is a {}: no milling operation uses {}s yet.",
+                    self.shape.words(),
+                    self.shape.words()
+                ),
+            });
+        }
         let name = if self.name.trim().is_empty() {
             self.default_name()
         } else {
@@ -3598,6 +3958,21 @@ pub struct CamToolInput {
     /// (mitcad#2828).
     #[serde(default)]
     pub offset: Option<u32>,
+    /// A narrower neck above the cutting end.
+    #[serde(default)]
+    pub neck: Option<NeckInput>,
+    #[serde(default)]
+    pub tool_material: Option<ToolMaterial>,
+    #[serde(default)]
+    pub catalog: Option<ToolCatalog>,
+}
+
+/// A tool's neck as `cam_tool_put` takes it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NeckInput {
+    pub diameter: CamValue,
+    pub length: CamValue,
 }
 
 /// A turning tool's insert and holder as `cam_tool_put` takes them
@@ -3657,6 +4032,62 @@ pub enum ToolShapeInput {
         #[serde(default)]
         tip_diameter: Option<CamValue>,
     },
+    SpotDrill {
+        #[serde(default)]
+        point_angle: Option<CamValue>,
+    },
+    Countersink {
+        #[serde(default)]
+        angle: Option<CamValue>,
+        #[serde(default)]
+        tip_diameter: Option<CamValue>,
+    },
+    Tapered {
+        #[serde(default)]
+        taper_angle: Option<CamValue>,
+        #[serde(default)]
+        tip: TaperTip,
+        #[serde(default)]
+        tip_diameter: Option<CamValue>,
+    },
+    FaceMill {
+        #[serde(default)]
+        corner_radius: Option<CamValue>,
+    },
+    SlotMill {
+        #[serde(default)]
+        corner_radius: Option<CamValue>,
+    },
+    DovetailMill {
+        #[serde(default)]
+        angle: Option<CamValue>,
+    },
+    Lollipop,
+    Tap {
+        pitch: CamValue,
+        #[serde(default)]
+        left_hand: bool,
+        #[serde(default)]
+        forming: bool,
+        #[serde(default)]
+        tap_drill: Option<CamValue>,
+    },
+    ThreadMill {
+        #[serde(default)]
+        angle: Option<CamValue>,
+        #[serde(default)]
+        pitch: Option<CamValue>,
+    },
+    Reamer,
+    Counterbore {
+        pilot_diameter: CamValue,
+        pilot_length: CamValue,
+    },
+    BoringHead {
+        min_diameter: CamValue,
+        max_diameter: CamValue,
+    },
+    Probe,
     // Lathe tools (mitcad#1869).
     Turning {
         #[serde(default)]
@@ -3745,6 +4176,66 @@ impl CamToolInput {
                 angle: angle(a, thirty())?,
                 tip_diameter: opt_length(tip_diameter)?.unwrap_or(0.0),
             },
+            ToolShapeInput::SpotDrill { point_angle } => ToolKind::SpotDrill {
+                point_angle: angle(point_angle, ninety())?,
+            },
+            ToolShapeInput::Countersink {
+                angle: a,
+                tip_diameter,
+            } => ToolKind::Countersink {
+                angle: angle(a, ninety())?,
+                tip_diameter: opt_length(tip_diameter)?.unwrap_or(0.0),
+            },
+            ToolShapeInput::Tapered {
+                taper_angle,
+                tip,
+                tip_diameter,
+            } => ToolKind::Tapered {
+                taper_angle: angle(taper_angle, three())?,
+                tip: *tip,
+                tip_diameter: opt_length(tip_diameter)?.unwrap_or(0.0),
+            },
+            ToolShapeInput::FaceMill { corner_radius } => ToolKind::FaceMill {
+                corner_radius: opt_length(corner_radius)?.unwrap_or(0.0),
+            },
+            ToolShapeInput::SlotMill { corner_radius } => ToolKind::SlotMill {
+                corner_radius: opt_length(corner_radius)?.unwrap_or(0.0),
+            },
+            ToolShapeInput::DovetailMill { angle: a } => ToolKind::DovetailMill {
+                angle: angle(a, sixty())?,
+            },
+            ToolShapeInput::Lollipop => ToolKind::Lollipop,
+            ToolShapeInput::Tap {
+                pitch,
+                left_hand,
+                forming,
+                tap_drill,
+            } => ToolKind::Tap {
+                pitch: length(pitch)?,
+                left_hand: *left_hand,
+                forming: *forming,
+                tap_drill: opt_length(tap_drill)?,
+            },
+            ToolShapeInput::ThreadMill { angle: a, pitch } => ToolKind::ThreadMill {
+                angle: angle(a, sixty())?,
+                pitch: opt_length(pitch)?,
+            },
+            ToolShapeInput::Reamer => ToolKind::Reamer,
+            ToolShapeInput::Counterbore {
+                pilot_diameter,
+                pilot_length,
+            } => ToolKind::Counterbore {
+                pilot_diameter: length(pilot_diameter)?,
+                pilot_length: length(pilot_length)?,
+            },
+            ToolShapeInput::BoringHead {
+                min_diameter,
+                max_diameter,
+            } => ToolKind::BoringHead {
+                min_diameter: length(min_diameter)?,
+                max_diameter: length(max_diameter)?,
+            },
+            ToolShapeInput::Probe => ToolKind::Probe,
             ToolShapeInput::Turning { nose_radius } => ToolKind::Turning {
                 nose_radius: opt_length(nose_radius)?.unwrap_or(0.0),
             },
@@ -3827,6 +4318,9 @@ impl CamToolInput {
             ToolKind::Turning { .. } | ToolKind::Boring { .. } | ToolKind::Threading { .. } => 4.0,
             ToolKind::Grooving { .. } => 5.0,
             ToolKind::Parting { .. } => 25.0,
+            // A slot or dovetail mill's head, a lollipop's ball.
+            ToolKind::SlotMill { .. } | ToolKind::DovetailMill { .. } => diameter / 4.0,
+            ToolKind::Lollipop => diameter,
             ToolKind::Router { bit } => match bit.profile {
                 engine::RouterProfile::Straight => diameter * 3.0,
                 engine::RouterProfile::Dovetail => diameter,
@@ -3878,6 +4372,15 @@ impl CamToolInput {
             mount: self.mount,
             insert,
             offset: self.offset,
+            neck: match &self.neck {
+                Some(neck) => Some(Neck {
+                    diameter: length(&neck.diameter)?,
+                    length: length(&neck.length)?,
+                }),
+                None => None,
+            },
+            tool_material: self.tool_material,
+            catalog: self.catalog.clone().filter(|c| !c.is_empty()),
         };
         if tool.name.is_empty() {
             tool.name = tool.default_name();
@@ -4017,6 +4520,10 @@ pub struct PostRecord {
     #[serde(default)]
     pub date: String,
 }
+
+#[cfg(test)]
+#[path = "tool_kinds_tests.rs"]
+mod tool_kinds_tests;
 
 #[cfg(test)]
 mod tests {

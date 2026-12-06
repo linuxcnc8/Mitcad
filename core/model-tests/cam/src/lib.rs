@@ -166,3 +166,6 @@ mod nest_3698_tests;
 // 2D Chamfer: a chamfer mill's cone on the top edge, checked against the
 // setup's bodies.
 mod chamfer_2d_tests;
+// More milling tool kinds: kept, put, and refused by the operations
+// that do not use them yet.
+mod milling_tool_kinds_tests;

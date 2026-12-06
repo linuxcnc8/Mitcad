@@ -228,7 +228,8 @@ design
 
 A tool (`Tool`) has a number (`T`, its place in a changer), a name, a
 shape (flat, ball, bull nose with a corner radius, drill with a point
-angle, V-bit with an angle and tip), the cutting diameter, the flute
+angle, V-bit with an angle and tip; the model's tools have more kinds,
+see *More milling kinds*), the cutting diameter, the flute
 length (the deepest pass), the stick-out from the holder (the length for
 the checks and the tool length offset), the number of flutes and default
 speeds and feeds (`Cutting`: spindle rpm, feed, plunge feed). A
@@ -237,6 +238,49 @@ JSON: one per machine (the tools in its rack or drawer) and the project
 copies the tools its setups use, so a design machines the same after the
 library changes. Holders are a cylinder for now (the spindle's nose in
 the machine model); holders of their own come with the 3D phase.
+
+### More milling kinds
+
+Besides flat, ball, bull nose, drill, chamfer mill and engraving cutter, a
+milling tool may be one of the other tool types tool library files bring (model `ToolKind`,
+`core/model/src/cam/mod.rs`; fields with their defaults):
+
+| Kind | Fields | The tool's diameter |
+|---|---|---|
+| `spot_drill` | `point_angle` (90) | its body |
+| `countersink` | `angle` (90), `tip_diameter` (0) | its largest |
+| `tapered` | `taper_angle` a side (3), `tip` `flat`/`ball`, `tip_diameter` | at the top of the flutes, at least the taper's width there |
+| `face_mill` | `corner_radius` (0) | cutting |
+| `slot_mill` (T-slot, keyseat) | `corner_radius` (0); the flute length is the head's height | the head |
+| `dovetail_mill` | `angle` between end and side (60); flute length = head height | its largest (at the end) |
+| `lollipop` | | the ball |
+| `tap` | `pitch`, `left_hand`, `forming`, `tap_drill` (a hint) | nominal |
+| `thread_mill` | `angle` (60), `pitch` (several rows of one pitch; none: single-form) | cutting |
+| `reamer` | | the finished bore |
+| `counterbore` | `pilot_diameter`, `pilot_length` | cutting |
+| `boring_head` | `min_diameter`, `max_diameter` | its setting, within them |
+| `probe` | (the flute length is the stylus) | the ball |
+
+Every milling tool may also have a `neck` (`diameter`, `length`: narrower,
+above the cutting end, within the stick-out), a `tool_material` (`hss`,
+`cobalt`, `carbide`, `insert`) and a `catalog` (`vendor`, `part_number`,
+`notes`); left out, a tool saves as before.
+
+Only the kinds the engine has an exact shape for are cut with: a spot
+drill (a drill), a countersink and a flat-tipped tapered mill (a cone with
+a flat tip, as a V-bit). Every operation refuses the others in words
+("Tool 3 is a tap: no milling operation uses taps yet.", "Tool 5 is a
+probe, which never cuts.") until the operation that uses them comes; a
+face mill waits for the centre-cutting rule. `CamTool::profile`
+(`tool_profile.rs`) gives each milling tool's revolved outline (cutting
+end, neck, shank) for drawing it; the simulation and the collision check
+do not read it yet.
+
+A tool library file brings face, slot and lollipop mills, spot drills,
+taps (with their pitch, `TP`), thread mills, reamers, tapered mills (whose
+diameter in the file is the tip's) and probes in as these kinds, not as end
+mills or drills; a counterbore (no pilot in the file), a tap without its
+pitch and a tapered mill with a corner radius are left out in words.
 
 ### Router bits
 

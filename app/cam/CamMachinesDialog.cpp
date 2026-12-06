@@ -110,6 +110,19 @@ QString shapeName(const QString& kind) {
   if (kind == QStringLiteral("parting")) return CamMachinesDialog::tr("Parting tool");
   if (kind == QStringLiteral("threading")) return CamMachinesDialog::tr("Threading tool");
   if (kind == QStringLiteral("router")) return CamMachinesDialog::tr("Router bit");
+  if (kind == QStringLiteral("spot_drill")) return CamMachinesDialog::tr("Spot drill");
+  if (kind == QStringLiteral("countersink")) return CamMachinesDialog::tr("Countersink");
+  if (kind == QStringLiteral("tapered")) return CamMachinesDialog::tr("Tapered mill");
+  if (kind == QStringLiteral("face_mill")) return CamMachinesDialog::tr("Face mill");
+  if (kind == QStringLiteral("slot_mill")) return CamMachinesDialog::tr("Slot mill");
+  if (kind == QStringLiteral("dovetail_mill")) return CamMachinesDialog::tr("Dovetail mill");
+  if (kind == QStringLiteral("lollipop")) return CamMachinesDialog::tr("Lollipop mill");
+  if (kind == QStringLiteral("tap")) return CamMachinesDialog::tr("Tap");
+  if (kind == QStringLiteral("thread_mill")) return CamMachinesDialog::tr("Thread mill");
+  if (kind == QStringLiteral("reamer")) return CamMachinesDialog::tr("Reamer");
+  if (kind == QStringLiteral("counterbore")) return CamMachinesDialog::tr("Counterbore");
+  if (kind == QStringLiteral("boring_head")) return CamMachinesDialog::tr("Boring head");
+  if (kind == QStringLiteral("probe")) return CamMachinesDialog::tr("Probe");
   return kind;
 }
 
@@ -444,6 +457,14 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
   }
   const QJsonObject shapeJson = tool.value(QStringLiteral("shape")).toObject();
   const QString kind = text(shapeJson, "kind").isEmpty() ? kinds.first() : text(shapeJson, "kind");
+  // A kind this dialog has no fields for yet (a tap, a face mill...): it
+  // is offered as it is and kept with its values, never turned into the
+  // first shape.
+  const bool keptKind = !kinds.contains(kind);
+  if (keptKind) {
+    kinds += kind;
+    shape->addItem(shapeName(kind), kind);
+  }
   shape->setCurrentIndex(std::max(0, static_cast<int>(kinds.indexOf(kind))));
   form->addRow(lathe ? CamMachinesDialog::tr("Kind") : CamMachinesDialog::tr("Shape"), shape);
   // A live tool's holder on the turret (mitcad#2067).
@@ -756,7 +777,7 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
                              offsetBox, geometryChanged, routerProfile, routerRadius, routerAngle, routerQuirk,
                              routerBearing] {
     const QString now = shape->currentData().toString();
-    const bool milling = !lathe || shapeKinds().contains(now);
+    const bool milling = !lathe || !latheKinds().contains(now);
     // A router bit's rows (mitcad#2604); a profile sized by its radius or
     // points has the bit's own diameter.
     const bool router = !lathe && now == QStringLiteral("router");
@@ -812,7 +833,7 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
     }
     const QString chosen = shape->currentData().toString();
     // A milling tool or a drill on a lathe: a live tool (mitcad#2067).
-    const bool liveTool = lathe && shapeKinds().contains(chosen);
+    const bool liveTool = lathe && !latheKinds().contains(chosen);
     // A router bit sized by its radius or points has its own diameter
     // (mitcad#2604): the model takes 0 as the bit's.
     const QString profile = routerProfile->currentData().toString();
@@ -838,6 +859,9 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
       return;
     }
     QJsonObject shapeOut{{QStringLiteral("kind"), chosen}};
+    if (keptKind && chosen == kind) {
+      shapeOut = shapeJson;
+    }
     const auto typed = [&shapeOut](const char* key, const QLineEdit* edit) {
       if (!edit->text().trimmed().isEmpty()) {
         shapeOut.insert(QLatin1String(key), edit->text().trimmed());
@@ -911,6 +935,12 @@ std::optional<QJsonObject> askTool(QWidget* parent, const QJsonObject& tool, int
     }
     if (!holder->text().trimmed().isEmpty()) {
       result.insert(QStringLiteral("holder"), holder->text().trimmed());
+    }
+    // Values this dialog does not show yet are kept as they are.
+    for (const char* key : {"neck", "tool_material", "catalog"}) {
+      if (tool.contains(QLatin1String(key)) && !(lathe && !liveTool)) {
+        result.insert(QLatin1String(key), tool.value(QLatin1String(key)));
+      }
     }
     if (allCutting) {
       bool ok = false;
@@ -1474,7 +1504,7 @@ void CamMachinesDialog::showMachine() {
       const QJsonObject shape = tool.value(QStringLiteral("shape")).toObject();
       const QString kind = text(shape, "kind");
       // A live tool (mitcad#2067) by its holder: the face or the diameter.
-      const bool liveTool = shapeKinds().contains(kind);
+      const bool liveTool = !latheKinds().contains(kind);
       // In the B head (mitcad#2319).
       const QString mount = text(tool, "mount");
       const QString kindShown = liveTool ? (mount == QStringLiteral("radial")
@@ -1551,8 +1581,15 @@ void CamMachinesDialog::showMachine() {
     const QSignalBlocker blocker(m_shapeFilter);
     m_shapeFilter->clear();
     m_shapeFilter->addItem(lathe ? tr("All kinds") : tr("All shapes"), QString());
-    for (const QString& kind : lathe ? latheKinds() + shapeKinds() : shapeKinds()) {
+    const QStringList listed = lathe ? latheKinds() + shapeKinds() : shapeKinds();
+    for (const QString& kind : listed) {
       if (shapesShown.contains(kind)) {
+        m_shapeFilter->addItem(shapeName(kind), kind);
+      }
+    }
+    // The kinds without their own fields yet (a tap, a face mill...).
+    for (const QString& kind : std::as_const(shapesShown)) {
+      if (!listed.contains(kind) && m_shapeFilter->findData(kind) < 0) {
         m_shapeFilter->addItem(shapeName(kind), kind);
       }
     }

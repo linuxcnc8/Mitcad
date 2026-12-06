@@ -7,7 +7,8 @@
 // `check_mill` and `check_cutter` of the 2.5-axis operations,
 // `SurfaceCutter::of_tool` of the finishing). Tools are the `cam_machines`
 // query's (`number`, `name`, `shape.kind`: `flat`, `ball`, `bull`, `drill`,
-// `chamfer`, `engraver` and the lathe's tools). Plain Qt Core: no panel, no
+// `chamfer`, `engraver`, `countersink`, the other milling kinds and the
+// lathe's tools). Plain Qt Core: no panel, no
 // model.
 
 #include <QJsonArray>
