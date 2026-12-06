@@ -12820,6 +12820,21 @@ every program starts with the same notice as comments.
   Crib (asks). This Design: Same as crib / Crib changed / Not in crib and
   the operations; **Update from Crib…** (the same dialog with the
   operations that regenerate; `cam_design_tool_update`, one undo step).
+  **Edit Tool** for milling kinds (`cam/CamToolEditor.cpp`,
+  `camToolEditor`): tabs Cutter (`camToolEditorKind`, name, diameter,
+  flute length, flutes and each kind's values: corner radius, point or
+  included angle, tip diameter, taper angle per side and tip, dovetail
+  angle, a tap's pitch, tap drill, left hand, forming, a thread mill's
+  angle and pitch, a counterbore's pilot, a boring head's smallest and
+  largest bore), Shaft (shank, neck), Holder (holder, stick-out), Cutting
+  Data (all three or none), Info (tool material, vendor, part number,
+  notes) and, for a crib's tool, Machine (number); the picture beside it
+  drawn again as values change (`cam_tool_shape`), what the model refuses
+  said under it, OK refused until it takes the tool. A crib entry's own
+  values named at the top, **Library Value** puts a library value back.
+  Router bits and lathe tools keep Machines and Tools…' dialog. Logged
+  `CAM tool editor opened: Edit Tool tap`, `CAM tool editor refused:
+  <why>`, `CAM tool editor: library value for length`.
   Logged `CAM tool library opened`, `CAM tool library shows: crib user
   haas-vf3, 12 tools`, `CAM tool library: <what it did>` and
   `CAM tool library: <cmd> refused: <reason>`.

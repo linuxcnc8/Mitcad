@@ -2,6 +2,7 @@
 // Tool Library… (CamToolLibraryDialog.hpp).
 #include "CamToolLibraryDialog.hpp"
 #include "CamMachinesShared.hpp"
+#include "CamToolEditor.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -21,10 +22,6 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPaintEvent>
-#include <QPainter>
-#include <QPen>
-#include <QPolygonF>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
@@ -42,66 +39,6 @@
 namespace mitcad {
 
 using namespace cammachines;
-
-// The tool's picture: its revolved outline from the tip up, mirrored about
-// the axis, the flutes shaded.
-class CamToolPicture : public QWidget {
-public:
-  explicit CamToolPicture(QWidget* parent = nullptr) : QWidget(parent) {
-    setObjectName(QStringLiteral("camToolLibraryPicture"));
-    setMinimumSize(150, 170);
-  }
-
-  void setProfile(QList<QPointF> profile, double fluteLength) {
-    m_profile = std::move(profile);
-    m_flute = fluteLength;
-    update();
-  }
-
-protected:
-  void paintEvent(QPaintEvent* /*event*/) override {
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
-    double radius = 0.0;
-    double height = 0.0;
-    for (const QPointF& point : m_profile) {
-      radius = std::max(radius, point.x());
-      height = std::max(height, point.y());
-    }
-    if (m_profile.size() < 2 || radius <= 0.0 || height <= 0.0) {
-      painter.setPen(palette().color(QPalette::PlaceholderText));
-      painter.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, CamToolLibraryDialog::tr("No picture"));
-      return;
-    }
-    const double margin = 10.0;
-    const double scale = std::min((width() - 2 * margin) / (2 * radius), (this->height() - 2 * margin) / height);
-    const double axis = width() / 2.0;
-    const double tip = this->height() - margin - ((this->height() - 2 * margin) - height * scale) / 2.0;
-    QPolygonF outline;
-    for (const QPointF& point : m_profile) {
-      outline << QPointF(axis + point.x() * scale, tip - point.y() * scale);
-    }
-    for (auto it = m_profile.crbegin(); it != m_profile.crend(); ++it) {
-      outline << QPointF(axis - it->x() * scale, tip - it->y() * scale);
-    }
-    painter.setPen(QPen(palette().color(QPalette::Text), 1.2));
-    painter.setBrush(palette().color(QPalette::Mid));
-    painter.drawPolygon(outline);
-    if (m_flute > 0.0) {
-      painter.save();
-      painter.setClipRect(QRectF(0, tip - m_flute * scale, width(), m_flute * scale + margin));
-      QColor flutes = palette().color(QPalette::Highlight);
-      flutes.setAlpha(120);
-      painter.setBrush(flutes);
-      painter.drawPolygon(outline);
-      painter.restore();
-    }
-  }
-
-private:
-  QList<QPointF> m_profile;
-  double m_flute = 0.0;
-};
 
 namespace {
 
@@ -1036,7 +973,10 @@ void CamToolLibraryDialog::newTool() {
   if (entry.isEmpty()) {
     return;
   }
-  const std::optional<QJsonObject> tool = askTool(this, QJsonObject(), 1, {}, false, false, m_host.query, false);
+  CamToolEditorOptions options;
+  options.title = tr("New Tool");
+  options.query = m_host.query;
+  const std::optional<QJsonObject> tool = editCamTool(this, QJsonObject(), options);
   if (!tool) {
     return;
   }
@@ -1061,8 +1001,17 @@ void CamToolLibraryDialog::editTool() {
     return;
   }
   const QJsonObject row = m_rows.at(index).toObject();
-  const std::optional<QJsonObject> tool =
-      askTool(this, row.value(QStringLiteral("tool")).toObject(), 1, {}, false, false, m_host.query, false);
+  const QJsonObject stored = row.value(QStringLiteral("tool")).toObject();
+  std::optional<QJsonObject> tool;
+  if (camToolEditorTakes(text(stored.value(QStringLiteral("shape")).toObject(), "kind"))) {
+    CamToolEditorOptions options;
+    options.title = tr("Edit Tool");
+    options.query = m_host.query;
+    tool = editCamTool(this, stored, options);
+  } else {
+    // A router bit: Machines and Tools…' dialog, without a number.
+    tool = askTool(this, stored, 1, {}, false, false, m_host.query, false);
+  }
   if (!tool) {
     return;
   }
@@ -1236,8 +1185,30 @@ void CamToolLibraryDialog::editCribTool() {
     }
   }
   const QJsonObject body = m_cribMachine.value(QStringLiteral("machine")).toObject();
-  const std::optional<QJsonObject> changed =
-      askTool(this, tool, number, taken, m_cribLathe, latheMills(body), m_host.query, true);
+  std::optional<QJsonObject> changed;
+  if (camToolEditorTakes(text(tool.value(QStringLiteral("shape")).toObject(), "kind"))) {
+    CamToolEditorOptions options;
+    options.title = tr("Edit Tool");
+    options.numbered = true;
+    options.number = number;
+    options.taken = taken;
+    options.query = m_host.query;
+    for (const QJsonValue& field : tool.value(QStringLiteral("own")).toArray()) {
+      options.own << field.toString();
+    }
+    // Its library tool, for Library Value.
+    const QJsonObject source = tool.value(QStringLiteral("source")).toObject();
+    for (const QJsonValue& value :
+         libraryJson(text(source, "library"), text(source, "file")).value(QStringLiteral("tools")).toArray()) {
+      if (text(value.toObject(), "id") == text(source, "tool")) {
+        options.libraryTool = value.toObject().value(QStringLiteral("tool")).toObject();
+      }
+    }
+    changed = editCamTool(this, tool, options);
+  } else {
+    // A lathe tool or a router bit: Machines and Tools…' dialog.
+    changed = askTool(this, tool, number, taken, m_cribLathe, latheMills(body), m_host.query, true);
+  }
   if (!changed) {
     return;
   }

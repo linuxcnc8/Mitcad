@@ -355,6 +355,10 @@ groove. The face the router sits on must face up the setup's Z.
   and own values, update a crib from its library or a design from its crib after seeing every
   changed value, and give an own value back to the library. Machines and Tools… still edits
   the cribs' tools as before.
+- Its **Edit Tool** has tabs (Cutter, Shaft, Holder, Cutting Data, Info, and Machine for a
+  crib's tool) with the fields of every milling kind and a live picture; a crib entry's own
+  values are named and Library Value puts the library's back. Router bits and lathe tools keep
+  the older dialog.
 
 
 Machines and Tools… works on a design's machines or, as *Machine
