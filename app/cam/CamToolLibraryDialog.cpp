@@ -1008,6 +1008,44 @@ void CamToolLibraryDialog::deleteLibrary() {
   }
 }
 
+QList<std::pair<QString, QJsonObject>> CamToolLibraryDialog::calculatorMachines() const {
+  QList<std::pair<QString, QJsonObject>> machines;
+  const auto add = [&machines](const QString& label, const QJsonObject& body) {
+    if (!body.isEmpty() && !isLathe(body)) {
+      machines.append({label, body});
+    }
+  };
+  if (m_shown.kind == QStringLiteral("crib")) {
+    const QJsonObject body = m_cribMachine.value(QStringLiteral("machine")).toObject();
+    add(text(body, "name"), body);
+    return machines;
+  }
+  for (const QJsonValue& value : m_designMachines) {
+    const QJsonObject machine = value.toObject();
+    if (m_shown.kind != QStringLiteral("design") || text(machine, "id") == m_shown.id) {
+      const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
+      add(tr("%1 (this design)").arg(text(body, "name")), body);
+    }
+  }
+  if (m_shown.kind == QStringLiteral("design")) {
+    return machines;
+  }
+  for (const QJsonValue& value : m_cribs) {
+    const QJsonObject crib = value.toObject();
+    try {
+      const QJsonObject read = ask(inPlace({{QStringLiteral("query"), QStringLiteral("cam_library_machine")},
+                                            {QStringLiteral("id"), text(crib, "id")}},
+                                           text(crib, "library")),
+                                   false);
+      const QJsonObject body = read.value(QStringLiteral("machine")).toObject().value(QStringLiteral("machine")).toObject();
+      add(text(body, "name"), body);
+    } catch (const std::exception&) {
+      // A crib that cannot be read is left out of the list.
+    }
+  }
+  return machines;
+}
+
 void CamToolLibraryDialog::newTool() {
   const QJsonObject entry = libraryJson(m_shown.library, m_shown.id);
   if (entry.isEmpty()) {
@@ -1016,6 +1054,7 @@ void CamToolLibraryDialog::newTool() {
   CamToolEditorOptions options;
   options.title = tr("New Tool");
   options.query = m_host.query;
+  options.machines = calculatorMachines();
   const std::optional<QJsonObject> tool = editCamTool(this, QJsonObject(), options);
   if (!tool) {
     return;
@@ -1045,6 +1084,7 @@ void CamToolLibraryDialog::editTool() {
   CamToolEditorOptions options;
   options.title = tr("Edit Tool");
   options.query = m_host.query;
+  options.machines = calculatorMachines();
   const std::optional<QJsonObject> tool = editCamTool(this, stored, options);
   if (!tool) {
     return;
@@ -1241,6 +1281,7 @@ void CamToolLibraryDialog::editDesignTool() {
   options.lathe = isLathe(body);
   options.mills = latheMills(body);
   options.query = m_host.query;
+  options.machines = calculatorMachines();
   const std::optional<QJsonObject> changed = editCamTool(this, tool, options);
   if (!changed) {
     return;
@@ -1283,6 +1324,7 @@ void CamToolLibraryDialog::editCribTool() {
     options.lathe = m_cribLathe;
     options.mills = latheMills(body);
     options.query = m_host.query;
+    options.machines = calculatorMachines();
     for (const QJsonValue& field : tool.value(QStringLiteral("own")).toArray()) {
       options.own << field.toString();
     }

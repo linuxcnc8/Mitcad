@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <utility>
+
 // Tool Library… (CNC › Libraries and Tools › Libraries; docs/cam.md
 // "Standard tool libraries and tool cribs"): one window over the three
 // layers of tools.
@@ -120,6 +122,10 @@ private:
   // Tool cribs.
   void editCribTool();
   void editDesignTool();
+  // The machines the speeds and feeds calculator may work for in the view
+  // shown: the crib's, the design machine's, or a library tool's every
+  // milling crib and design machine.
+  QList<std::pair<QString, QJsonObject>> calculatorMachines() const;
   void updateFromLibrary();
   void fillBackMenu();
   void backToLibrary(const QString& field);

@@ -1965,6 +1965,8 @@ named_enum! {
         "cam_crib_changes" => CamCribChanges(cam::CribChangesQuery),
         "cam_crib_groups" => CamCribGroups(cam::CribGroupsQuery),
         "cam_design_tool_changes" => CamDesignToolChanges(cam::DesignToolChangesQuery),
+        // The speeds and feeds calculator (`cam.rs`).
+        "cam_cutting_calculate" => CamCuttingCalculate(Box<mitcad_model::cam::cutting_query::CuttingCalculate>),
         "cam_tools_read" => CamToolsRead(cam::ToolsReadQuery),
         "cam_tools_place" => CamToolsPlace(cam::ToolsPlaceQuery),
         "cam_tools_export" => CamToolsExport(cam::ToolsExportQuery),
@@ -3090,6 +3092,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamCribChanges(query) => cam::crib_changes(self, &query)?,
             Query::CamCribGroups(query) => cam::crib_groups(self, &query)?,
             Query::CamDesignToolChanges(query) => cam::design_tool_changes(self, &query)?,
+            Query::CamCuttingCalculate(query) => cam::cutting_calculate(self, &query)?,
             Query::CamToolsRead(query) => cam::tools_read(self, &query)?,
             Query::CamToolsPlace(query) => cam::tools_place(self, query),
             Query::CamToolsExport(query) => cam::tools_export(self, &query)?,

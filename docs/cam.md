@@ -439,6 +439,60 @@ endpoint. Each finding describes the problem in words
 (`"Contour 1: the tool runs into the front clamp."`) and identifies the
 operation. Spatial findings also give the point for the view.
 
+### Speeds and feeds calculator
+
+The calculator gives a beginner conservative starting values for wet
+cutting (flood or mist): spindle speed, feed, plunge feed and, for an
+operation, its stepover and step down (engine
+`core/cam/src/cutting_data.rs`, model
+`core/model/src/document/cam/cutting_calc.rs`, query
+`cam_cutting_calculate`). It never changes anything itself: what the user
+accepts is written into the tool or the operation, so a program does not
+change when the table does.
+
+- **Stock Material** on the setup (`stock_material`): Mild steel 1040,
+  Alloy steel 4140, Stainless 304 and 316, Aluminium 6061 and 7075,
+  Plastic (POM, nylon, PE), Softwood, Hardwood, MDF, Plywood. Left out,
+  everything is as before.
+- **A tool's speeds per material** (`cutting_data`: material, rpm, feed,
+  plunge feed): an operation of a setup of that stock material takes the
+  row for its empty speeds, else the tool's plain `cutting`. A row holds
+  only values safe in a full-width cut (the table's chip load, never
+  raised for a light stepover): every operation with the tool uses it. An
+  edit that does not send the rows keeps them. In a crib a row is a value
+  like the others: own, and updated from the library.
+- **The machine's Spindle Power** (`spindle.power_kw`) and **Rigidity**
+  (`rigidity`: router, small for Tormach-size and BT30 mills, medium for a
+  Haas VF-size machine, heavy for BT50): the power check and the size of
+  the suggested cuts. Not the speed: rpm and feed always come from the
+  machine's own top speed and fastest feed.
+
+The sums: rpm = Vc x 1000 / (pi D) from the table's cutting speed for the
+material and the tool's material (HSS, cobalt as HSS x 1.15, carbide,
+insert as carbide; carbide when not given, said), never above the
+machine's top speed (the feed follows the capped speed, said in words: "1,500
+rpm is the machine's top speed: this 10 mm tool runs at 47 m/min instead
+of 120; the feed follows."). Feed = fz x flutes x rpm, the feed per tooth
+scaled by diameter (thinner chips on small tools; wood by its own curve),
+raised for a stepover under half the diameter by
+1 / (2 sqrt(ae/D - (ae/D)^2)) (at most x2), never above the machine's
+fastest feed. Plunge feed 30 % of the feed (50 % in wood). The stepdown
+and stepover by rigidity and cut (slot, pocket, adaptive, facing; 70 % of
+the stepover in 4140 and stainless), never deeper than the flutes; with a
+known spindle power the stepdown is cut back to 80 % of it (the feed,
+when the step down is the operation's own). Drills: 70 % of the milling
+speed, a feed per turn by material and diameter, a peck by material.
+Taps: a slow speed and the feed exactly the pitch times the speed
+(refused when the machine can't run that slowly or that fast). Reamers:
+half the drilling speed, 2.5 times its feed per turn. A Contour is worked
+out as a slot (stock round the part may meet the full width), Rest
+Machining and 3D Roughing as a pocket, finishing as a light pass. Not
+worked out (said): slot, dovetail and lollipop mills, thread mills,
+counterbores, boring heads, probes, lathe tools and turning.
+
+The table is MitCad's own conservative numbers (steels with carbide at
+90-120 m/min).
+
 ## Tool changers
 
 Three kinds (`ToolChanger`):
@@ -1339,6 +1393,14 @@ describes it. An NGC mill is not this dialect's. What it writes and why:
   counter-example of each rule is rejected. No program verified on a
   classic control was found in an openly licensed source; programs
   contributed later are compared with the post's output the same way.
+
+**The example Tormach 1100M** (`resources/cam/machines/tormach-1100m.json`)
+is the second built-in example: a small R8 mill on LinuxCNC (PathPilot)
+as Tormach lists it, 457 x 279 x 413 mm of travel, 70-7500 rpm, 1.49 kW
+(2 hp), 2794 mm/min (110 in/min) in X and Y, tools changed by hand, with
+Rigidity Small and its spindle power for the speeds and feeds
+calculator (whose power check keeps its cuts small). Its Z feeds only
+90 in/min: the fastest feed is the X and Y one.
 
 **The example Haas Mini Mill (pre-NGC)** is MitCad's built-in example
 machine (`resources/cam/machines/haas-mini-mill-pre-ngc.json`, listed by

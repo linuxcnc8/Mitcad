@@ -56,6 +56,7 @@ pub mod my_post;
 pub use my_post::MyPost;
 // Router bits: the profiles of the tool library's router bits, which Router
 // Edge cuts in the model (mitcad#2604).
+pub mod cutting_data;
 pub mod router;
 pub use router::{BitSegment, RouterBit, RouterProfile};
 
@@ -188,9 +189,11 @@ mod tests {
                 spin_up_seconds: 3.0,
                 nose_diameter: 50.0,
                 nose_length: 80.0,
+                power_kw: None,
             },
             max_feed: 5000.0,
             rapid_feed: 8000.0,
+            rigidity: None,
             zones: vec![Zone {
                 name: "the left clamp".into(),
                 bounds: Bounds {

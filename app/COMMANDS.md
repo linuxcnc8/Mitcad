@@ -12329,7 +12329,10 @@ every program starts with the same notice as comments.
   `modelChanged`.
 - **New Setup's inputs:** Name (empty: the model's `Setup <n>`),
   Bodies (none: every body), Stock (Around the bodies with Side, Top and
-  Bottom Margin, or A body: Stock Body), Work Zero (the stock's corners
+  Bottom Margin, or A body: Stock Body), on a mill Stock Material (Not
+  given, or one of the speeds and feeds calculator's materials: Mild
+  steel 1040 ... Plywood; `stock_material`, null sent on an edit when not
+  given: the operations take their tool's speeds for it), Work Zero (the stock's corners
   and middles, or A point picked: Zero Point, a vertex, sketch or
   construction point, or a circular edge's center; on a lathe instead
   Front of the part, Front of the stock, Back of the part, or A point or
@@ -12719,7 +12722,8 @@ every program starts with the same notice as comments.
   offset, station) for a lathe whose T word is remapped, mitcad#2804), Delete
   Machine, Import from Library… (`cam_library`: the user's and the
   project's machines, then MitCad's example machines, labelled MitCad
-  example, mitcad#2901: the Haas Mini Mill on the classic control;
+  example, mitcad#2901: the Haas Mini Mill on the classic control, and the
+  Tormach 1100M (Rigidity Small, 1.49 kW);
   `cam_machine_from_library`) and Save to Library
   (My Library, This Project's Library: `cam_machine_to_library`); both
   library commands keep the machine's tools and keep-out zones.
@@ -12832,6 +12836,35 @@ every program starts with the same notice as comments.
   setup's menu has **Update Tools from Crib…**: Tool Library… on its
   machine with Update from Crib… asked (said so when nothing changed).
   Toolpaths and programs change only once the update is accepted.
+  **Speeds and feeds calculator** (docs/cam.md "Speeds and feeds
+  calculator", `cam_cutting_calculate`): Edit Tool's Cutting Data tab has
+  the plain speeds (a setup without a Stock Material, or one the tool has
+  no row for) and **Speeds per Stock Material** (`camToolCuttingRows`: a
+  row per material, rpm, feed and plunge feed, typed or calculated;
+  **Remove Row** `camToolRemoveRow`); **Calculate…** (`camToolCalculate`)
+  opens *Speeds and Feeds Calculator* (`camCuttingCalculator`): Work
+  Material (`camCalcMaterial`), Machine (`camCalcMachine`: the crib's,
+  the design machine's, or for a standard library's tool every milling
+  crib and design machine), the answer in words (`camCalcResult`: the
+  speeds, then cutting speed, chip load and power, then each cap or
+  cut-back), **Use** (`camCalcUse`) puts the material's row in (logged
+  `CAM calculator: aluminium_6061 on VF3: 9540 rpm, 2003 mm/min, plunge 600
+  mm/min`). The rows always go with the edited tool (a renumber or a
+  library put keeps them). Edit Machine has **Spindle Power (kW)**
+  (`camMachinePower`, empty: not given) and **Rigidity**
+  (`camMachineRigidity`: Router, Small (Tormach-size, BT30), Medium (Haas
+  VF-size), Heavy (BT50)) on mills. A milling operation's panel has under
+  Feeds and speeds **Stock Material** (the setup's, or another for this
+  calculation only) with **Calculate…** beside it (InputDef
+  `withButtonEdit`: a button that fills in fields): the spindle speed,
+  feed, plunge feed and, where the operation has them, stepover and step
+  down filled in for its cut (a Contour as a slot, a Pocket, an Adaptive's
+  light stepover with its feed raised, Facing, a Drill), nothing saved
+  until OK; the note under it says what it worked out (cutting speed,
+  chip load, power) and each cap, or why it cannot (a warning). Logged
+  `CAM operation calculator: pocket aluminium_6061: 9540 rpm, ...`. An
+  Auto speed's tooltip says `Auto: the tool's speeds for Aluminium 6061`,
+  or that the tool has none for the setup's material.
   **Build from Cribs…** (`camToolLibraryFromCribs`, `camFromCribsDialog`):
   your machines' tools not from a library (lathe tools left out), the same
   tool of the same name grouped (never two of one machine), shown with what

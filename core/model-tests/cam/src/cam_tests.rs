@@ -1041,7 +1041,8 @@ fn machines_go_to_and_come_from_the_libraries() {
                 "examples".to_owned(),
                 "haas-mini-mill-pre-ngc".to_owned(),
                 1
-            )
+            ),
+            ("examples".to_owned(), "tormach-1100m".to_owned(), 1)
         ]
     );
     assert_eq!(library["machines"][1]["in_design"], json!("router"));

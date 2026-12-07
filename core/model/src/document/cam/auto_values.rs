@@ -22,6 +22,7 @@ use super::{
 };
 use crate::cam::{
     CamOperation, CamOperationInput, CamSetup, CamTool, Entry, OperationKind, SetupRef, ValueKind,
+    WorkMaterial,
 };
 use crate::kernel::Kernel;
 
@@ -111,7 +112,7 @@ impl<K: Kernel> Document<K> {
             }
         }
         if let Some(tool) = tool {
-            self.cam_tool_values(op, tool, &mut values);
+            self.cam_tool_values(op, tool, setup.stock_material, &mut values);
             self.cam_chamfer_auto(op, tool, &mut values);
         }
         let uses_stock_to_leave = matches!(
@@ -132,8 +133,15 @@ impl<K: Kernel> Document<K> {
     }
 
     /// The values of `op` that come from its tool: the step down, the
-    /// cutting values, the stepover and a helix's radius.
-    fn cam_tool_values(&self, op: &CamOperation, tool: &CamTool, values: &mut Map<String, Value>) {
+    /// cutting values (its row for the setup's stock `material` when it
+    /// has one), the stepover and a helix's radius.
+    fn cam_tool_values(
+        &self,
+        op: &CamOperation,
+        tool: &CamTool,
+        material: Option<WorkMaterial>,
+        values: &mut Map<String, Value>,
+    ) {
         let length = |v| self.cam_value(v, ValueKind::Length);
         let given = |value: f64| entry(value, "set");
         let uses_levels = !matches!(
@@ -152,7 +160,17 @@ impl<K: Kernel> Document<K> {
             }
             _ => {}
         }
-        let cutting = tool.cutting;
+        let row = tool.material_row(material);
+        let cutting = tool.speeds_for(material);
+        // Where the tool's speeds come from: its row for the stock's
+        // material, or its plain speeds (and the material it has none for).
+        let from = match (row, material) {
+            (Some(row), _) => {
+                json!({"source": "tool", "of": "cutting_data", "material": row.material})
+            }
+            (None, Some(m)) => json!({"source": "tool", "of": "cutting", "missing_material": m}),
+            (None, None) => json!({"source": "tool", "of": "cutting"}),
+        };
         for (key, value, kind, from_tool) in [
             (
                 "spindle_rpm",
@@ -179,10 +197,9 @@ impl<K: Kernel> Document<K> {
                 }
                 Ok(None) => {
                     if let Some(v) = from_tool {
-                        values.insert(
-                            key.into(),
-                            json!({"value": v, "source": "tool", "of": "cutting"}),
-                        );
+                        let mut auto = from.clone();
+                        auto["value"] = json!(v);
+                        values.insert(key.into(), auto);
                     }
                 }
                 Err(_) => {}

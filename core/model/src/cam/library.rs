@@ -186,10 +186,18 @@ pub fn exported_machine_text(machine: &CamMachine, version: u32) -> String {
 pub const EXAMPLES: &str = "examples";
 
 /// The example machines' files (`resources/cam/machines`), by id.
-const EXAMPLE_FILES: &[(&str, &str)] = &[(
-    "haas-mini-mill-pre-ngc",
-    include_str!("../../../../resources/cam/machines/haas-mini-mill-pre-ngc.json"),
-)];
+const EXAMPLE_FILES: &[(&str, &str)] = &[
+    (
+        "haas-mini-mill-pre-ngc",
+        include_str!("../../../../resources/cam/machines/haas-mini-mill-pre-ngc.json"),
+    ),
+    // A small mill (R8, 1.5 kW): the speeds and feeds calculator's Small
+    // rigidity, with its power check.
+    (
+        "tormach-1100m",
+        include_str!("../../../../resources/cam/machines/tormach-1100m.json"),
+    ),
+];
 
 /// The example machines, each with its file's version.
 pub fn example_machines() -> Vec<(u32, CamMachine)> {

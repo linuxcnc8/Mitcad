@@ -169,3 +169,6 @@ mod chamfer_2d_tests;
 // More milling tool kinds: kept, put, and refused by the operations
 // that do not use them yet.
 mod milling_tool_kinds_tests;
+// The speeds and feeds calculator: stock material, a tool's speeds per
+// material, and `cam_cutting_calculate`.
+mod cutting_calculator_tests;

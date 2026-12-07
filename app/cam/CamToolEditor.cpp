@@ -27,6 +27,9 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QHeaderView>
+#include <QLocale>
+#include <QTableWidget>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTimer>
@@ -296,7 +299,162 @@ QLineEdit* edit(const char* name, const QString& placeholder = QString(), const 
   return e;
 }
 
+// The speeds and feeds calculator's work materials, as the model names
+// them (`cutting_data.rs`).
+QList<std::pair<QString, QString>> workMaterials() {
+  return {{QStringLiteral("steel_1040"), CamMachinesDialog::tr("Mild steel 1040")},
+          {QStringLiteral("steel_4140"), CamMachinesDialog::tr("Alloy steel 4140")},
+          {QStringLiteral("stainless_304"), CamMachinesDialog::tr("Stainless 304")},
+          {QStringLiteral("stainless_316"), CamMachinesDialog::tr("Stainless 316")},
+          {QStringLiteral("aluminium_6061"), CamMachinesDialog::tr("Aluminium 6061")},
+          {QStringLiteral("aluminium_7075"), CamMachinesDialog::tr("Aluminium 7075")},
+          {QStringLiteral("plastic"), CamMachinesDialog::tr("Plastic (POM, nylon, PE)")},
+          {QStringLiteral("softwood"), CamMachinesDialog::tr("Softwood")},
+          {QStringLiteral("hardwood"), CamMachinesDialog::tr("Hardwood")},
+          {QStringLiteral("mdf"), CamMachinesDialog::tr("MDF")},
+          {QStringLiteral("plywood"), CamMachinesDialog::tr("Plywood")}};
+}
+
+QString workMaterialLabel(const QString& word) {
+  for (const auto& [w, label] : workMaterials()) {
+    if (w == word) {
+      return label;
+    }
+  }
+  return word;
+}
+
+// A machine's limits as `cam_cutting_calculate` reads them, from the
+// machine as stored (`{name, spindle, max_feed, rigidity, ...}`).
+QJsonObject calculatorLimits(const QJsonObject& machine) {
+  const QJsonObject spindle = machine.value(QStringLiteral("spindle")).toObject();
+  QJsonObject limits{{QStringLiteral("min_rpm"), spindle.value(QStringLiteral("min_rpm")).toDouble()},
+                     {QStringLiteral("max_rpm"), spindle.value(QStringLiteral("max_rpm")).toDouble()},
+                     {QStringLiteral("max_feed"), machine.value(QStringLiteral("max_feed")).toDouble()}};
+  if (spindle.value(QStringLiteral("power_kw")).isDouble()) {
+    limits.insert(QStringLiteral("power_kw"), spindle.value(QStringLiteral("power_kw")));
+  }
+  if (machine.value(QStringLiteral("rigidity")).isString()) {
+    limits.insert(QStringLiteral("rigidity"), machine.value(QStringLiteral("rigidity")));
+  }
+  return limits;
+}
+
+QString grouped(double value, int decimals = 0) { return QLocale::system().toString(value, 'f', decimals); }
+
+// The calculator's answer in words: the speeds, then Vc, chip load and
+// power small, then each cap or cut-back.
+QString calculatorText(const QJsonObject& answer) {
+  QStringList lines;
+  lines << CamMachinesDialog::tr("Spindle Speed: %1 rpm").arg(grouped(answer.value(QStringLiteral("spindle_rpm")).toDouble()))
+        << CamMachinesDialog::tr("Feed: %1 mm/min").arg(grouped(answer.value(QStringLiteral("feed")).toDouble()))
+        << CamMachinesDialog::tr("Plunge Feed: %1 mm/min").arg(grouped(answer.value(QStringLiteral("plunge_feed")).toDouble()));
+  // The tool keeps only the speeds: the step down the power is worked out
+  // for is said with it, not as a value of its own.
+  QString small = CamMachinesDialog::tr("Cutting speed %1 m/min, chip load %2 mm")
+                      .arg(grouped(answer.value(QStringLiteral("vc")).toDouble(), 1),
+                           QString::number(answer.value(QStringLiteral("chip_load")).toDouble(), 'g', 3));
+  if (answer.value(QStringLiteral("power_kw")).isDouble()) {
+    const QJsonValue depth = answer.value(QStringLiteral("stepdown"));
+    small += depth.isDouble() ? CamMachinesDialog::tr(", power %1 kW in a full-width cut %2 mm deep")
+                                    .arg(grouped(answer.value(QStringLiteral("power_kw")).toDouble(), 1),
+                                         grouped(depth.toDouble(), 1))
+                              : CamMachinesDialog::tr(", power %1 kW")
+                                    .arg(grouped(answer.value(QStringLiteral("power_kw")).toDouble(), 1));
+  }
+  lines << QString() << small;
+  for (const QJsonValue& note : answer.value(QStringLiteral("notes")).toArray()) {
+    lines << note.toString();
+  }
+  return lines.join(QLatin1Char('\n'));
+}
+
 } // namespace
+
+// The calculator for a tool's row (`cam_cutting_calculate`): the work
+// material and the machine picked, the answer shown; the row when Use is
+// pressed.
+std::optional<QJsonObject> calculateCamToolRow(QWidget* parent, const QJsonObject& tool,
+                                               const CamToolEditorOptions& options) {
+  QDialog dialog(parent);
+  dialog.setObjectName(QStringLiteral("camCuttingCalculator"));
+  dialog.setWindowTitle(CamMachinesDialog::tr("Speeds and Feeds Calculator"));
+  auto* layout = new QVBoxLayout(&dialog);
+  auto* intro = new QLabel(CamMachinesDialog::tr(
+      "Conservative starting values for wet cutting (flood or mist), worked out for a full-width cut so that every "
+      "operation with this tool can use them. An operation's own Calculate… gives its stepover and step down."));
+  intro->setWordWrap(true);
+  layout->addWidget(intro);
+  auto* form = new QFormLayout;
+  auto* material = new QComboBox;
+  material->setObjectName(QStringLiteral("camCalcMaterial"));
+  for (const auto& [word, label] : workMaterials()) {
+    material->addItem(label, word);
+  }
+  material->setCurrentIndex(std::max(0, material->findData(options.material)));
+  auto* machine = new QComboBox;
+  machine->setObjectName(QStringLiteral("camCalcMachine"));
+  for (const auto& [label, json] : options.machines) {
+    machine->addItem(label);
+  }
+  form->addRow(CamMachinesDialog::tr("Work Material"), material);
+  form->addRow(CamMachinesDialog::tr("Machine"), machine);
+  layout->addLayout(form);
+  auto* result = new QLabel;
+  result->setObjectName(QStringLiteral("camCalcResult"));
+  result->setWordWrap(true);
+  result->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  result->setMinimumHeight(150);
+  layout->addWidget(result);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+  auto* use = buttons->addButton(CamMachinesDialog::tr("Use"), QDialogButtonBox::AcceptRole);
+  use->setObjectName(QStringLiteral("camCalcUse"));
+  layout->addWidget(buttons);
+  QJsonObject row;
+  const auto work = [&] {
+    row = {};
+    use->setEnabled(false);
+    if (options.machines.isEmpty()) {
+      result->setText(CamMachinesDialog::tr("There is no machine to work it out for: add the tool to a machine's crib first."));
+      return;
+    }
+    const QJsonObject limits = calculatorLimits(options.machines.at(machine->currentIndex()).second);
+    try {
+      const QJsonObject answer = options
+                                     .query({{QStringLiteral("query"), QStringLiteral("cam_cutting_calculate")},
+                                             {QStringLiteral("material"), material->currentData().toString()},
+                                             {QStringLiteral("tool"), tool},
+                                             {QStringLiteral("machine"), limits}})
+                                     .toObject();
+      row = answer.value(QStringLiteral("row")).toObject();
+      result->setText(calculatorText(answer));
+      use->setEnabled(!row.isEmpty());
+      qInfo().noquote() << QStringLiteral("CAM calculator: %1 on %2: %3 rpm, %4 mm/min, plunge %5 mm/min%6")
+                               .arg(material->currentData().toString(), machine->currentText())
+                               .arg(row.value(QStringLiteral("spindle_rpm")).toDouble())
+                               .arg(row.value(QStringLiteral("feed")).toDouble())
+                               .arg(row.value(QStringLiteral("plunge_feed")).toDouble())
+                               .arg(answer.value(QStringLiteral("notes")).toArray().isEmpty()
+                                        ? QString()
+                                        : QStringLiteral(" (%1)").arg(answer.value(QStringLiteral("notes")).toArray().first().toString()));
+    } catch (const std::exception& e) {
+      const QString reason = modelMessage(userText(QString::fromUtf8(e.what())));
+      result->setText(reason);
+      qInfo().noquote() << QStringLiteral("CAM calculator refused: %1").arg(reason);
+    }
+  };
+  QObject::connect(material, &QComboBox::currentIndexChanged, &dialog, work);
+  QObject::connect(machine, &QComboBox::currentIndexChanged, &dialog, work);
+  QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  work();
+  prepareModal(&dialog);
+  if (execDialog(&dialog) != QDialog::Accepted || row.isEmpty()) {
+    return std::nullopt;
+  }
+  return row;
+}
+
 
 std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool, const CamToolEditorOptions& options) {
   QDialog dialog(parent);
@@ -547,9 +705,68 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
   cuttingForm->addRow(tr("Spindle Speed (rpm)"), rpm);
   cuttingForm->addRow(tr("Feed (mm/min)"), feed);
   cuttingForm->addRow(tr("Plunge Feed (mm/min)"), plunge);
-  auto* cuttingNote = new QLabel(tr("All three or none. Values for each work material and a calculator come later."));
+  auto* cuttingNote = new QLabel(tr("All three or none: the speeds of a setup without a Stock Material, or of one this "
+                                    "tool has no row for."));
   cuttingNote->setWordWrap(true);
   cuttingForm->addRow(cuttingNote);
+  // A row per work material: a setup of that Stock Material takes it.
+  auto* rows = new QTableWidget(0, 4);
+  rows->setObjectName(QStringLiteral("camToolCuttingRows"));
+  rows->setHorizontalHeaderLabels(
+      {tr("Stock Material"), tr("Spindle Speed (rpm)"), tr("Feed (mm/min)"), tr("Plunge Feed (mm/min)")});
+  rows->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+  rows->horizontalHeader()->setStretchLastSection(true);
+  for (int column = 1; column < 3; ++column) {
+    rows->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+  }
+  rows->verticalHeader()->setVisible(false);
+  rows->setSelectionBehavior(QAbstractItemView::SelectRows);
+  rows->setMinimumHeight(110);
+  auto* calculate = new QPushButton(tr("Calculate…"));
+  calculate->setObjectName(QStringLiteral("camToolCalculate"));
+  calculate->setToolTip(tr("Work out a row for a work material with the speeds and feeds calculator"));
+  auto* removeRow = new QPushButton(tr("Remove Row"));
+  removeRow->setObjectName(QStringLiteral("camToolRemoveRow"));
+  auto* rowButtons = new QHBoxLayout;
+  rowButtons->addWidget(calculate);
+  rowButtons->addWidget(removeRow);
+  rowButtons->addStretch();
+  cuttingForm->addRow(new QLabel(tr("Speeds per Stock Material")));
+  cuttingForm->addRow(rows);
+  cuttingForm->addRow(rowButtons);
+  // Puts a row in, in place of the material's row if it has one.
+  const auto setRow = [rows](const QJsonObject& row) {
+    const QString word = row.value(QStringLiteral("material")).toString();
+    int at = rows->rowCount();
+    for (int i = 0; i < rows->rowCount(); ++i) {
+      if (rows->item(i, 0)->data(Qt::UserRole).toString() == word) {
+        at = i;
+      }
+    }
+    if (at == rows->rowCount()) {
+      rows->insertRow(at);
+    }
+    auto* name = new QTableWidgetItem(workMaterialLabel(word));
+    name->setData(Qt::UserRole, word);
+    name->setFlags(name->flags() & ~Qt::ItemIsEditable);
+    rows->setItem(at, 0, name);
+    int column = 1;
+    for (const char* key : {"spindle_rpm", "feed", "plunge_feed"}) {
+      rows->setItem(at, column++, new QTableWidgetItem(plain(row.value(QLatin1String(key)).toDouble())));
+    }
+  };
+  const auto setRows = [rows, setRow](const QJsonArray& list) {
+    rows->setRowCount(0);
+    for (const QJsonValue& value : list) {
+      setRow(value.toObject());
+    }
+  };
+  setRows(tool.value(QStringLiteral("cutting_data")).toArray());
+  QObject::connect(removeRow, &QPushButton::clicked, &dialog, [rows] {
+    if (rows->currentRow() >= 0) {
+      rows->removeRow(rows->currentRow());
+    }
+  });
   const int cuttingTab = tabs->addTab(cuttingPage, tr("Cutting Data"));
 
   // Info.
@@ -708,6 +925,8 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
       notes->setText(text(catalog, "notes"));
     } else if (field == QStringLiteral("holder")) {
       holder->setText(value.toString());
+    } else if (field == QStringLiteral("cutting_data")) {
+      setRows(value.toArray());
     } else if (field == QStringLiteral("cutting")) {
       const QJsonObject cutting = value.toObject();
       // Feeds a length per minute, with the unit (a bare number would be
@@ -723,7 +942,8 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
   static const QStringList fields = {QStringLiteral("shape"),  QStringLiteral("name"),           QStringLiteral("diameter"),
                                      QStringLiteral("flute_length"), QStringLiteral("flutes"),   QStringLiteral("shank_diameter"),
                                      QStringLiteral("neck"),   QStringLiteral("holder"),         QStringLiteral("length"),
-                                     QStringLiteral("cutting"), QStringLiteral("tool_material"), QStringLiteral("catalog")};
+                                     QStringLiteral("cutting"), QStringLiteral("tool_material"), QStringLiteral("catalog"),
+                                     QStringLiteral("cutting_data")};
   // The nose radius: a new tool's 0.4 mm until it is edited (an insert code
   // typed meanwhile takes its place with the code's radius); a tool whose
   // radius is its insert code's shows the field empty.
@@ -863,6 +1083,28 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
                              {QStringLiteral("plunge_feed"), sent(plunge)}});
     } else if (cuttingGiven > 0) {
       why = tr("Give the spindle speed, the feed and the plunge feed, or none of them.");
+    }
+    // The rows always go with the tool, so that every way it is saved
+    // (a renumber, a library put) keeps them.
+    if (!latheTool) {
+      QJsonArray list;
+      for (int i = 0; i < rows->rowCount(); ++i) {
+        QJsonObject row{{QStringLiteral("material"), rows->item(i, 0)->data(Qt::UserRole).toString()}};
+        int column = 1;
+        for (const char* key : {"spindle_rpm", "feed", "plunge_feed"}) {
+          bool ok = false;
+          const QTableWidgetItem* cell = rows->item(i, column++);
+          const double v = cell ? cell->text().trimmed().toDouble(&ok) : 0.0;
+          if (!ok) {
+            why = tr("Give each stock material's spindle speed, feed and plunge feed as numbers.");
+          }
+          row.insert(QLatin1String(key), v);
+        }
+        list.append(row);
+      }
+      out.insert(QStringLiteral("cutting_data"), list);
+    } else if (tool.contains(QStringLiteral("cutting_data"))) {
+      out.insert(QStringLiteral("cutting_data"), tool.value(QStringLiteral("cutting_data")));
     }
     if (!material->currentData().toString().isEmpty()) {
       out.insert(QStringLiteral("tool_material"), material->currentData().toString());
@@ -1007,6 +1249,21 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
     changed();
   });
 
+  // The calculator works for the tool as it is now in the fields.
+  QObject::connect(calculate, &QPushButton::clicked, &dialog, [&] {
+    QJsonObject built = build();
+    if (!why.isEmpty()) {
+      message->setText(why);
+      return;
+    }
+    built.remove(QStringLiteral("cutting_data"));
+    if (const std::optional<QJsonObject> row = calculateCamToolRow(&dialog, built, options)) {
+      setRow(*row);
+      qInfo().noquote() << QStringLiteral("CAM tool editor: row for %1 set").arg(row->value(QStringLiteral("material")).toString());
+    }
+  });
+  QObject::connect(rows, &QTableWidget::itemChanged, &dialog, changed);
+
   // Own values: said at the top, and the library's put back from the menu.
   const auto ownLabelOf = [](const QString& field) {
     static const std::map<QString, const char*> labels = {
@@ -1021,7 +1278,8 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
         {QStringLiteral("catalog"), TRN("Vendor and Part Number")},
         {QStringLiteral("holder"), TRN("Holder")},
         {QStringLiteral("length"), TRN("Stick-Out")},
-        {QStringLiteral("cutting"), TRN("Cutting Data")}};
+        {QStringLiteral("cutting"), TRN("Cutting Data")},
+        {QStringLiteral("cutting_data"), TRN("Speeds per Stock Material")}};
     const auto it = labels.find(field);
     return it == labels.end() ? field : CamMachinesDialog::tr(it->second);
   };

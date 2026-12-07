@@ -853,6 +853,10 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
         "Gives the values a new or edited milling operation takes for its empty fields, such as its heights, bottom, step down, feeds and stepover, with where each comes from, without changing the design.",
     ),
     (
+        "cam_cutting_calculate",
+        "Gives conservative starting speeds and feeds from the speeds and feeds calculator: a tool's spindle speed, feed and plunge feed for a work material on a machine, or an operation's speeds, stepover and step down for its kind of cut, with the reasons in words, without changing the design.",
+    ),
+    (
         "cam_my_post_template",
         "Gives a post of your own to start from: a built-in dialect copied as it writes today, with an id the design does not use, or one of the design's posts of your own.",
     ),

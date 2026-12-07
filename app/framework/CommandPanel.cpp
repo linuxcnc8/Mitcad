@@ -2125,7 +2125,7 @@ CommandPanel::Row* CommandPanel::createRow(const InputDef& input, const QString&
       emit choiceChanged(key, combo->itemData(at).toString());
     });
     field = row.combo;
-    if (input.onButton) {
+    if (input.onButton || input.onButtonEdit) {
       // A button beside the drop-down (mitcad#418: BUILD's part picker).
       auto* line = new QWidget;
       auto* box = new QHBoxLayout(line);

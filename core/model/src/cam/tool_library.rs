@@ -59,6 +59,7 @@ pub const OWN_FIELDS: &[&str] = &[
     "holder",
     "length",
     "cutting",
+    "cutting_data",
 ];
 
 /// A tool of a standard library.
@@ -377,7 +378,7 @@ pub fn differences(now: &CamTool, then: &CamTool) -> Vec<FieldChange> {
 /// own of: a library tool without one leaves the crib's as it is (user
 /// 2026-12-07: holder and stick-out are library defaults that cribs
 /// usually own; speeds and feeds alike).
-pub const MACHINE_DEFAULTS: &[&str] = &["holder", "cutting"];
+pub const MACHINE_DEFAULTS: &[&str] = &["holder", "cutting", "cutting_data"];
 
 /// The fields where a crib entry differs from its library tool, leaving
 /// out a [`MACHINE_DEFAULTS`] field the library tool has not got.

@@ -48,6 +48,10 @@ pub struct Spindle {
     pub nose_diameter: f64,
     /// How far that cylinder reaches up from the gauge line (mm).
     pub nose_length: f64,
+    /// The spindle motor's power (kW), for the speeds and feeds
+    /// calculator's power check; none: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_kw: Option<f64>,
 }
 
 /// A tool's place in a rack, in machine coordinates: where the gauge line
@@ -111,6 +115,10 @@ pub struct Machine {
     pub max_feed: f64,
     /// The rapid rate (mm/min), for time estimates.
     pub rapid_feed: f64,
+    /// How stiff the machine is: how deep and wide the speeds and feeds
+    /// calculator's cuts go; none: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rigidity: Option<crate::cutting_data::Rigidity>,
     #[serde(default)]
     pub zones: Vec<Zone>,
     #[serde(default)]
@@ -340,9 +348,11 @@ mod tests {
                 spin_up_seconds: 3.0,
                 nose_diameter: 40.0,
                 nose_length: 60.0,
+                power_kw: None,
             },
             max_feed: 5000.0,
             rapid_feed: 8000.0,
+            rigidity: None,
             zones: vec![Zone {
                 name: "the front clamp".into(),
                 bounds: Bounds {

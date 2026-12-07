@@ -844,6 +844,16 @@ pub(super) fn crib_changes<K: Kernel>(
     )?)
 }
 
+/// The `cam_cutting_calculate` query: the speeds and feeds calculator's
+/// starting values for a tool's row or an operation (the model's
+/// `cutting_calc.rs`).
+pub(super) fn cutting_calculate<K: Kernel>(
+    doc: &Document<K>,
+    query: &mitcad_model::cam::cutting_query::CuttingCalculate,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_cutting_calculate_json(query)?)
+}
+
 /// The `cam_design_tool_changes` query.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

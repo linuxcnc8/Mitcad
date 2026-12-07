@@ -96,6 +96,8 @@ mod stock_contours;
 mod router;
 // Parts nested on stock sheets, a setup per sheet (mitcad#3362).
 mod nest;
+// The speeds and feeds calculator's query (`cam_cutting_calculate`).
+mod cutting_calc;
 
 /// A setup's work coordinates and stock at the timeline marker.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1532,7 +1534,7 @@ impl<K: Kernel> Document<K> {
             OperationKind::RouterEdge { .. } => tool.engine_router()?,
             _ => tool.engine()?,
         };
-        let defaults = tool.cutting;
+        let defaults = tool.speeds_for(setup.stock_material);
         let rpm = match self.cam_value(&op.cutting.spindle_rpm, Number)? {
             Some(v) => v,
             None => defaults.map(|c| c.spindle_rpm).ok_or_else(|| {
@@ -2973,6 +2975,7 @@ impl<K: Kernel> Document<K> {
             name: format!("Setup {}", cam.setups.len() + 1),
             bodies: Vec::new(),
             stock: Stock::default(),
+            stock_material: None,
             wcs: Default::default(),
             work_offset: 1,
             safe_height: CamValue::Number(15.0),
@@ -3356,6 +3359,7 @@ impl<K: Kernel> Document<K> {
         tool: &CamToolInput,
     ) -> Result<crate::cam::CamTool, ModelError> {
         let index = self.cam_machine_index(machine)?;
+        let keep_rows = tool.cutting_data.is_none();
         let tool = tool.resolve(self.parameters()).map_err(invalid)?;
         let mut cam = self.state.cam.clone();
         // Lathe tools on a lathe, milling tools on a mill, and live tools on
@@ -3374,6 +3378,9 @@ impl<K: Kernel> Document<K> {
         if let Some(previous) = tools.get(tool.number) {
             tool.source = previous.source.clone();
             tool.own = previous.own.clone();
+            if keep_rows {
+                tool.cutting_data = previous.cutting_data.clone();
+            }
         }
         tools.put(tool.clone());
         self.commit_cam(cam, "Set CAM Tool", tool)

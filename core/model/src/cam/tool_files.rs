@@ -499,6 +499,7 @@ fn record_tool(entry: &Value, number: u32, name: &str) -> Result<CamTool, String
         flutes,
         holder,
         cutting,
+        cutting_data: Vec::new(),
         mount: None,
         insert: None,
         offset: None,

@@ -137,6 +137,7 @@ private:
   // in your library's window the entry itself is made the default.
   void setDefault(bool on);
   void addTool();
+  QString designStockMaterial(const QString& machineId) const;
   void editTool();
   void deleteTool();
 

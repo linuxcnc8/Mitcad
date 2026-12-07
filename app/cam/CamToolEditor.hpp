@@ -18,7 +18,9 @@
 //   insert on its holder as the picture.
 // - **Shaft**: the shank diameter and a neck.
 // - **Holder**: the holder and the stick-out (a lathe tool's overhang).
-// - **Cutting Data**: spindle speed, feed and plunge feed (all or none).
+// - **Cutting Data**: spindle speed, feed and plunge feed (all or none),
+//   and a row of them per work material (a setup's Stock Material), from
+//   the speeds and feeds calculator (Calculate…) or typed.
 // - **Info**: tool material, vendor, part number and notes.
 //
 // Above the tabs a machine's tool has its number (a lathe's turret
@@ -30,6 +32,7 @@
 
 #include <functional>
 #include <optional>
+#include <utility>
 
 #include <QJsonObject>
 #include <QJsonValue>
@@ -86,11 +89,22 @@ struct CamToolEditorOptions {
   QStringList own;        // the fields a crib entry keeps as its own
   QJsonObject libraryTool; // its library tool as stored, for Library Value
   std::function<QJsonValue(const QJsonObject&)> query; // the model's
+  // The machines the speeds and feeds calculator may work for (a label and
+  // the machine as stored: spindle, max_feed, rigidity), and the work
+  // material it starts at (a setup's stock material; empty: the first).
+  QList<std::pair<QString, QJsonObject>> machines;
+  QString material;
 };
 
 // `tool` as stored (empty: a new tool of the first kind) edited; the tool as
 // `cam_tool_put` takes it, checked by the model (`cam_tool_shape`); none
 // when cancelled.
 std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool, const CamToolEditorOptions& options);
+
+// The speeds and feeds calculator for `tool` (as `cam_tool_put` takes it):
+// its row for a work material (`{material, spindle_rpm, feed,
+// plunge_feed}`) when Use is pressed; none when cancelled.
+std::optional<QJsonObject> calculateCamToolRow(QWidget* parent, const QJsonObject& tool,
+                                               const CamToolEditorOptions& options);
 
 } // namespace mitcad

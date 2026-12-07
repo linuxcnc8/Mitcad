@@ -238,7 +238,7 @@ impl<K: Kernel> Document<K> {
         if resolved.shape.is_turning() {
             return Err(invalid("A standard library holds milling tools only."));
         }
-        let kept = as_library_tool(&resolved);
+        let mut kept = as_library_tool(&resolved);
         let stored = match tool_id {
             Some(id) => {
                 let slot = item
@@ -246,6 +246,11 @@ impl<K: Kernel> Document<K> {
                     .iter_mut()
                     .find(|t| t.id == id)
                     .ok_or_else(|| invalid("The tool library has no such tool."))?;
+                // An editor that does not send the speeds per material
+                // leaves them as they were.
+                if tool.cutting_data.is_none() {
+                    kept.cutting_data = slot.tool.cutting_data.clone();
+                }
                 if slot.tool != kept {
                     slot.tool = kept;
                     slot.version += 1;

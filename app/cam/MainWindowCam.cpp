@@ -934,6 +934,13 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
     }
     setup.insert(QStringLiteral("stock"), stock);
   }
+  // The stock's material: written when chosen, cleared on an edit.
+  const QString stockMaterial = onLatheMachine(state) ? QString() : state.choice(QStringLiteral("stock_material"));
+  if (!stockMaterial.isEmpty()) {
+    setup.insert(QStringLiteral("stock_material"), stockMaterial);
+  } else if (edit) {
+    setup.insert(QStringLiteral("stock_material"), QJsonValue(QJsonValue::Null));
+  }
   QJsonObject wcs;
   // A lathe's work zero along its axis (its own choices), a mill's a
   // point of the stock or a point picked.
@@ -1597,6 +1604,103 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   return op;
 }
 
+// The speeds and feeds calculator's work materials (`cutting_data.rs`).
+QList<std::pair<QString, QString>> camStockMaterials() {
+  return {{QStringLiteral("steel_1040"), MainWindow::tr("Mild steel 1040")},
+          {QStringLiteral("steel_4140"), MainWindow::tr("Alloy steel 4140")},
+          {QStringLiteral("stainless_304"), MainWindow::tr("Stainless 304")},
+          {QStringLiteral("stainless_316"), MainWindow::tr("Stainless 316")},
+          {QStringLiteral("aluminium_6061"), MainWindow::tr("Aluminium 6061")},
+          {QStringLiteral("aluminium_7075"), MainWindow::tr("Aluminium 7075")},
+          {QStringLiteral("plastic"), MainWindow::tr("Plastic (POM, nylon, PE)")},
+          {QStringLiteral("softwood"), MainWindow::tr("Softwood")},
+          {QStringLiteral("hardwood"), MainWindow::tr("Hardwood")},
+          {QStringLiteral("mdf"), MainWindow::tr("MDF")},
+          {QStringLiteral("plywood"), MainWindow::tr("Plywood")}};
+}
+
+QString camStockMaterialLabel(const QString& word) {
+  for (const auto& [w, label] : camStockMaterials()) {
+    if (w == word) {
+      return label;
+    }
+  }
+  return word;
+}
+
+// Calculate… in a milling operation panel (`cam_cutting_calculate`): the
+// operation's speeds and, where it has them, its stepover and step down
+// filled in from the calculator for the stock material chosen (the
+// setup's when none), with what it worked out and why in the note under
+// it. Nothing is saved until OK.
+void calculateOperationSpeeds(CommandState& state, const CommandContext& context, const QString& type) {
+  const int setup = state.choice(QStringLiteral("setup")).toInt();
+  QString why;
+  QString input;
+  const QJsonObject fields = operationFields(state, type, &why, &input, true);
+  const auto say = [&state](const QString& text, bool warning) {
+    state.setObject(QStringLiteral("calculated"),
+                    QJsonObject{{QStringLiteral("text"), text}, {QStringLiteral("warning"), warning}});
+  };
+  if (fields.isEmpty()) {
+    say(why.isEmpty() ? MainWindow::tr("Choose the operation's tool first.") : why, true);
+    return;
+  }
+  QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_cutting_calculate")},
+                    {QStringLiteral("setup"), setup},
+                    {QStringLiteral("changes"), fields}};
+  const QJsonObject edited = state.object(QStringLiteral("edited"));
+  if (!edited.isEmpty()) {
+    asked.insert(QStringLiteral("operation"), idOf(edited));
+  }
+  const QString material = state.choice(QStringLiteral("calc_material"));
+  if (!material.isEmpty()) {
+    asked.insert(QStringLiteral("material"), material);
+  }
+  QJsonObject answer;
+  try {
+    answer = context.query(asked).toObject();
+  } catch (const std::exception& e) {
+    const QString reason = modelMessage(userText(QString::fromUtf8(e.what())));
+    say(reason, true);
+    qInfo().noquote() << QStringLiteral("CAM operation calculator refused: %1").arg(reason);
+    return;
+  }
+  const QJsonObject changes = answer.value(QStringLiteral("changes")).toObject();
+  const QJsonObject cutting = changes.value(QStringLiteral("cutting")).toObject();
+  state.setText(QStringLiteral("spindle_rpm"), cam::shortNumber(cutting.value(QStringLiteral("spindle_rpm")).toDouble()));
+  state.setText(QStringLiteral("feed"), cmd::lengthText(cutting.value(QStringLiteral("feed")).toDouble(), context));
+  state.setText(QStringLiteral("plunge_feed"),
+                cmd::lengthText(cutting.value(QStringLiteral("plunge_feed")).toDouble(), context));
+  if (changes.value(QStringLiteral("stepover")).isDouble()) {
+    state.setText(QStringLiteral("stepover"), cmd::lengthText(changes.value(QStringLiteral("stepover")).toDouble(), context));
+  }
+  const QJsonValue stepDown = changes.value(QStringLiteral("depths")).toObject().value(QStringLiteral("step_down"));
+  if (stepDown.isDouble()) {
+    state.setText(QStringLiteral("step_down"), cmd::lengthText(stepDown.toDouble(), context));
+  }
+  QString text = MainWindow::tr("Worked out for %1: cutting speed %2 m/min, chip load %3 mm")
+                     .arg(camStockMaterialLabel(answer.value(QStringLiteral("material")).toString()),
+                          QLocale::system().toString(answer.value(QStringLiteral("vc")).toDouble(), 'f', 1),
+                          QString::number(answer.value(QStringLiteral("chip_load")).toDouble(), 'g', 3));
+  if (answer.value(QStringLiteral("power_kw")).isDouble()) {
+    text += MainWindow::tr(", power %1 kW").arg(
+        QLocale::system().toString(answer.value(QStringLiteral("power_kw")).toDouble(), 'f', 1));
+  }
+  text += QLatin1Char('.');
+  for (const QJsonValue& note : answer.value(QStringLiteral("notes")).toArray()) {
+    text += QLatin1Char('\n') + note.toString();
+  }
+  say(text, false);
+  qInfo().noquote() << QStringLiteral("CAM operation calculator: %1 %2: %3 rpm, %4 mm/min, plunge %5, stepover %6, step down %7")
+                           .arg(type, answer.value(QStringLiteral("material")).toString())
+                           .arg(cutting.value(QStringLiteral("spindle_rpm")).toDouble())
+                           .arg(cutting.value(QStringLiteral("feed")).toDouble())
+                           .arg(cutting.value(QStringLiteral("plunge_feed")).toDouble())
+                           .arg(changes.value(QStringLiteral("stepover")).toDouble())
+                           .arg(stepDown.toDouble());
+}
+
 // The values a milling operation panel's empty fields work out to
 // (cam_operation_auto, mitcad#2813), asked once for each state of its
 // fields: every Auto field of one refresh reads the same answer. Emptied
@@ -1769,6 +1873,14 @@ QString camAutoSource(const QJsonObject& entry, const CommandContext& context) {
     const double share = entry.value(QStringLiteral("share")).toDouble(1.0);
     const bool whole = std::abs(share - 1.0) < 1e-9;
     const QString percent = cam::shortNumber(share * 100.0);
+    if (of == QStringLiteral("cutting_data")) {
+      return MainWindow::tr("Auto: the tool's speeds for %1").arg(camStockMaterialLabel(str(entry, "material")));
+    }
+    if (of == QStringLiteral("cutting") && !str(entry, "missing_material").isEmpty()) {
+      return MainWindow::tr("Auto: the tool's cutting values; it has none for %1 (Calculate…, or Edit Tool's "
+                            "Cutting Data)")
+          .arg(camStockMaterialLabel(str(entry, "missing_material")));
+    }
     if (of == QStringLiteral("cutting")) {
       return MainWindow::tr("Auto: the tool's cutting values");
     }
@@ -2616,6 +2728,7 @@ QJsonObject MainWindow::camPanelData() const {
                               {QStringLiteral("name"), str(setup, "name")},
                               {QStringLiteral("machine"), str(setup, "machine")},
                               {QStringLiteral("lathe"), setup.value(QStringLiteral("lathe"))},
+                              {QStringLiteral("stock_material"), str(setup, "stock_material")},
                               {QStringLiteral("operations"), operations}});
   }
   QJsonArray machines;
@@ -2725,6 +2838,20 @@ CommandDef MainWindow::camSetupCommand() {
   for (int g = 1; g <= 6; ++g) {
     offsets.append(qMakePair(QString::number(g), QString::fromLatin1(kWorkOffsets[g - 1])));
   }
+  // The speeds and feeds calculator's work materials (`cutting_data.rs`).
+  const Choices stockMaterials = {
+      qMakePair(QString(), tr("Not given")),
+      qMakePair(QStringLiteral("steel_1040"), tr("Mild steel 1040")),
+      qMakePair(QStringLiteral("steel_4140"), tr("Alloy steel 4140")),
+      qMakePair(QStringLiteral("stainless_304"), tr("Stainless 304")),
+      qMakePair(QStringLiteral("stainless_316"), tr("Stainless 316")),
+      qMakePair(QStringLiteral("aluminium_6061"), tr("Aluminium 6061")),
+      qMakePair(QStringLiteral("aluminium_7075"), tr("Aluminium 7075")),
+      qMakePair(QStringLiteral("plastic"), tr("Plastic (POM, nylon, PE)")),
+      qMakePair(QStringLiteral("softwood"), tr("Softwood")),
+      qMakePair(QStringLiteral("hardwood"), tr("Hardwood")),
+      qMakePair(QStringLiteral("mdf"), tr("MDF")),
+      qMakePair(QStringLiteral("plywood"), tr("Plywood"))};
   def.inputs = {
       textInput(QStringLiteral("name"), tr("Name")).withTooltip(tr("Empty: Setup and a number")),
       selectionInput(QStringLiteral("bodies"), tr("Bodies"), SelectKind::Body, 0, 0)
@@ -2756,6 +2883,10 @@ CommandDef MainWindow::camSetupCommand() {
       selectionInput(QStringLiteral("stock_body"), tr("Stock Body"), SelectKind::Body, 0, 1)
           .withTooltip(tr("A body of the design that is the stock"))
           .withVisible(onBody),
+      choiceInput(QStringLiteral("stock_material"), tr("Stock Material"), stockMaterials, QString())
+          .withTooltip(tr("What the stock is made of: the operations take their tool's speeds for it (Edit Tool, "
+                          "Cutting Data), and Calculate… works it out"))
+          .withVisible(onMill),
       // A lathe's stock bore (mitcad#1869), a tube or a drilled hole in
       // either kind of stock.
       valueInput(QStringLiteral("stock_bore"), tr("Stock Bore"), ValueKind::Length, QString())
@@ -2953,6 +3084,7 @@ CommandDef MainWindow::camSetupCommand() {
         loadCamValue(state, QString::fromLatin1(key), stock.value(QLatin1String(key)), ValueKind::Length, context);
       }
     }
+    state.setChoice(QStringLiteral("stock_material"), str(setup, "stock_material"));
     const QJsonObject wcs = setup.value(QStringLiteral("wcs")).toObject();
     const QJsonObject origin = wcs.value(QStringLiteral("origin")).toObject();
     // A lathe's choice: its own kind, the point, else the part's front (what
@@ -3677,8 +3809,45 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                         .withAutoFromModel(worked("retract"))
                         .withAutoSource(source("retract"))
                         .withTooltip(tr("Where rapids end before a cut; empty: a little above the top")));
-  def.inputs.append(valueInput(QStringLiteral("spindle_rpm"), tr("Spindle Speed (rpm)"), ValueKind::Unitless, QString())
+  // The speeds and feeds calculator: the stock material it works out for
+  // (the setup's when none is chosen) and Calculate…, which fills in the
+  // speeds below and the stepover and step down.
+  def.inputs.append(choiceInput(QStringLiteral("calc_material"), tr("Stock Material"), {}, QString())
                         .withHeading(tr("Feeds and speeds"))
+                        .withChoices([](const CommandState& state) {
+                          const QString setupMaterial =
+                              str(setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()), "stock_material");
+                          Choices choices{qMakePair(QString(), setupMaterial.isEmpty()
+                                                                   ? MainWindow::tr("The setup's (not given)")
+                                                                   : MainWindow::tr("The setup's (%1)").arg(
+                                                                         camStockMaterialLabel(setupMaterial)))};
+                          for (const auto& [word, label] : camStockMaterials()) {
+                            choices.append(qMakePair(word, label));
+                          }
+                          return choices;
+                        })
+                        .withTooltip(tr("The work material Calculate… works the speeds out for"))
+                        .withButtonEdit(tr("Calculate…"),
+                                        tr("Fill in the speeds and feeds, the stepover and the step down from the speeds "
+                                           "and feeds calculator: conservative starting values for this cut"),
+                                        [type](CommandState& state, const CommandContext& context) {
+                                          calculateOperationSpeeds(state, context, type);
+                                        }));
+  def.inputs.append(noteInput(
+      QStringLiteral("calc_note"),
+      [](const CommandState& state) {
+        InputNote note;
+        const QJsonObject calculated = state.object(QStringLiteral("calculated"));
+        if (calculated.value(QStringLiteral("warning")).toBool()) {
+          note.notice = calculated.value(QStringLiteral("text")).toString();
+          note.noticeLevel = NoticeLevel::Warning;
+        } else {
+          note.text = calculated.value(QStringLiteral("text")).toString();
+        }
+        return note;
+      },
+      [](int, const CommandState&, const CommandContext&) {}));
+  def.inputs.append(valueInput(QStringLiteral("spindle_rpm"), tr("Spindle Speed (rpm)"), ValueKind::Unitless, QString())
                         .withAutoFromModel(worked("spindle_rpm", ValueKind::Unitless))
                         .withAutoSource(source("spindle_rpm"))
                         .withTooltip(tr("Revolutions per minute; empty: the tool's")));

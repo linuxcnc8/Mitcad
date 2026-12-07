@@ -620,6 +620,7 @@ mod tests {
             spin_up_seconds: 0.0,
             nose_diameter: 35.0,
             nose_length: 20.0,
+            power_kw: None,
         });
         let a = model.assembly(&tool);
         let kinds: Vec<PartKind> = a.parts.iter().map(|p| p.kind).collect();

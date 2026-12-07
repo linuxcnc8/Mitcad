@@ -789,6 +789,10 @@ struct InputDef {
   QString buttonText;
   QString buttonTooltip;
   std::function<void(const CommandState&, const CommandContext&)> onButton;
+  // Or a button that fills in the panel's fields: called with the panel's
+  // state to change (the speeds and feeds calculator's Calculate… writes
+  // an operation's speeds); its values are evaluated and shown again.
+  std::function<void(CommandState&, const CommandContext&)> onButtonEdit;
   // The button as a small icon (its name in app/icons) instead of its text,
   // the text then its accessible name (mitcad#655; Send to Slicer's Edit
   // pencil until mitcad#1134).
@@ -1368,6 +1372,13 @@ struct InputDef {
     buttonText = text;
     buttonTooltip = tip;
     onButton = std::move(call);
+    return *this;
+  }
+  InputDef& withButtonEdit(const QString& text, const QString& tip,
+                           std::function<void(CommandState&, const CommandContext&)> call) {
+    buttonText = text;
+    buttonTooltip = tip;
+    onButtonEdit = std::move(call);
     return *this;
   }
   InputDef& withChoiceTile(std::function<ChoiceTile(const CommandState&)> tile, int imageSize = 40) {

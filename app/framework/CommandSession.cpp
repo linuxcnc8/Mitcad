@@ -1522,6 +1522,20 @@ void CommandSession::setPresenter(CommandPresenter& presenter) {
           if (slot && slot->def->onButton) {
             qDebug().noquote() << QStringLiteral("%1: %2 button").arg(m_def.name, slot->def->label);
             slot->def->onButton(scopeOf(*slot), m_host);
+          } else if (slot && slot->def->onButtonEdit) {
+            // A button that fills in fields: the values it typed are
+            // evaluated as typed ones are, and shown.
+            qDebug().noquote() << QStringLiteral("%1: %2 button").arg(m_def.name, slot->def->label);
+            slot->def->onButtonEdit(m_state, m_host);
+            for (const Slot& other : slotsOf(true)) {
+              if (other.def->type == InputDef::Type::Value) {
+                evaluate(other.key);
+              }
+            }
+            if (m_presenter) {
+              m_presenter->refresh(m_state);
+            }
+            inputsChanged();
           }
         },
         false);

@@ -1456,6 +1456,27 @@ void CamMachinesDialog::editMachine() {
                            tr("The rapid rate, a length per minute, for the time estimates"));
   form->addRow(tr("Fastest Feed per Minute"), maxFeed);
   form->addRow(tr("Rapid Rate per Minute"), rapid);
+  // The speeds and feeds calculator's: the power check and the size of
+  // the cuts it suggests (empty: not known).
+  QLineEdit* power = field(QStringLiteral("camMachinePower"),
+                           spindle.value(QStringLiteral("power_kw")).isDouble() ? plain(numberOf(spindle, "power_kw"))
+                                                                                : QString(),
+                           tr("The spindle motor's power in kW, for the speeds and feeds calculator's power check"));
+  power->setPlaceholderText(tr("Not given"));
+  auto* rigidity = new QComboBox;
+  rigidity->setObjectName(QStringLiteral("camMachineRigidity"));
+  rigidity->addItem(tr("Not given"), QString());
+  rigidity->addItem(tr("Router"), QStringLiteral("router"));
+  rigidity->addItem(tr("Small (Tormach-size, BT30)"), QStringLiteral("small"));
+  rigidity->addItem(tr("Medium (Haas VF-size)"), QStringLiteral("medium"));
+  rigidity->addItem(tr("Heavy (BT50)"), QStringLiteral("heavy"));
+  rigidity->setCurrentIndex(std::max(0, rigidity->findData(text(body, "rigidity"))));
+  rigidity->setToolTip(tr("How stiff the machine is: how deep and wide the speeds and feeds calculator's cuts go. "
+                          "Its speed comes from the spindle speeds and feeds above."));
+  form->addRow(tr("Spindle Power (kW)"), power);
+  form->addRow(tr("Rigidity"), rigidity);
+  form->setRowVisible(power, !lathe);
+  form->setRowVisible(rigidity, !lathe);
   auto* changer = new QComboBox;
   changer->setObjectName(QStringLiteral("camMachineChanger"));
   const QString changerKind = text(body.value(QStringLiteral("tool_changer")).toObject(), "kind");
@@ -1960,6 +1981,23 @@ void CamMachinesDialog::editMachine() {
     spindle.insert(QStringLiteral("spin_up_seconds"), rpm[2]);
     spindle.insert(QStringLiteral("nose_diameter"), values[3]);
     spindle.insert(QStringLiteral("nose_length"), values[4]);
+    if (!lathe) {
+      bool powerOk = false;
+      const double kw = power->text().trimmed().toDouble(&powerOk);
+      if (power->text().trimmed().isEmpty()) {
+        spindle.remove(QStringLiteral("power_kw"));
+      } else if (!powerOk || !(kw > 0.0)) {
+        message->setText(tr("The Spindle Power must be a number of kW above zero, or empty."));
+        return;
+      } else {
+        spindle.insert(QStringLiteral("power_kw"), kw);
+      }
+      if (rigidity->currentData().toString().isEmpty()) {
+        body.remove(QStringLiteral("rigidity"));
+      } else {
+        body.insert(QStringLiteral("rigidity"), rigidity->currentData().toString());
+      }
+    }
     body.insert(QStringLiteral("spindle"), spindle);
     body.insert(QStringLiteral("max_feed"), values[5]);
     body.insert(QStringLiteral("rapid_feed"), values[6]);
@@ -2351,6 +2389,9 @@ void CamMachinesDialog::addTool() {
   options.lathe = isLathe(machine.value(QStringLiteral("machine")).toObject());
   options.mills = latheMills(machine.value(QStringLiteral("machine")).toObject());
   options.query = m_host.query;
+  options.machines = {{text(machine.value(QStringLiteral("machine")).toObject(), "name"),
+                       machine.value(QStringLiteral("machine")).toObject()}};
+  options.material = designStockMaterial(text(machine, "id"));
   const std::optional<QJsonObject> tool = editCamTool(this, QJsonObject(), options);
   if (!tool) {
     return;
@@ -2373,6 +2414,26 @@ void CamMachinesDialog::addTool() {
                              .arg(text(kept, "name"));
     logToolOffset(id, kept);
   }
+}
+
+// The stock material of the design's first setup on the machine that has
+// one: what the speeds and feeds calculator offers first.
+QString CamMachinesDialog::designStockMaterial(const QString& machineId) const {
+  if (!m_design.query) {
+    return {};
+  }
+  try {
+    const QJsonArray setups =
+        m_design.query({{QStringLiteral("query"), QStringLiteral("cam_setups")}}).toObject().value(QStringLiteral("setups")).toArray();
+    for (const QJsonValue& value : setups) {
+      const QJsonObject setup = value.toObject();
+      if (text(setup, "machine") == machineId && !text(setup, "stock_material").isEmpty()) {
+        return text(setup, "stock_material");
+      }
+    }
+  } catch (const std::exception&) {
+  }
+  return {};
 }
 
 void CamMachinesDialog::editTool() {
@@ -2406,6 +2467,9 @@ void CamMachinesDialog::editTool() {
   options.lathe = isLathe(machine.value(QStringLiteral("machine")).toObject());
   options.mills = latheMills(machine.value(QStringLiteral("machine")).toObject());
   options.query = m_host.query;
+  options.machines = {{text(machine.value(QStringLiteral("machine")).toObject(), "name"),
+                       machine.value(QStringLiteral("machine")).toObject()}};
+  options.material = designStockMaterial(text(machine, "id"));
   const std::optional<QJsonObject> changed = editCamTool(this, tool, options);
   if (!changed) {
     return;

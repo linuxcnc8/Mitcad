@@ -37,12 +37,15 @@ pub mod tool_files;
 pub mod nest;
 pub use nest::{CamNest, NestSheetRef};
 pub mod tool_library;
+// The speeds and feeds calculator's query fields.
+pub mod cutting_query;
 mod tool_profile;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use mitcad_cam as engine;
+pub use mitcad_cam::cutting_data::WorkMaterial;
 use mitcad_cam::ops::{Direction, Side};
 use mitcad_cam::{Coolant, Cutting, Machine, PostSettings, SpindleDirection};
 
@@ -338,6 +341,14 @@ pub enum ToolMaterial {
     Insert,
 }
 
+/// A tool's speeds and feeds for one work material.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MaterialCutting {
+    pub material: WorkMaterial,
+    #[serde(flatten)]
+    pub cutting: Cutting,
+}
+
 /// Where a tool comes from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCatalog {
@@ -502,6 +513,12 @@ pub struct CamTool {
     /// Default speeds and feeds of the operations that use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutting: Option<Cutting>,
+    /// Its speeds and feeds for each work material (the speeds and feeds
+    /// calculator's, or typed): an operation of a setup of that stock
+    /// material takes them in place of `cutting`. Values safe in a
+    /// full-width cut: no stepdown or stepover, which are the operation's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cutting_data: Vec<MaterialCutting>,
     /// A narrower neck above the cutting end (milling tools).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub neck: Option<Neck>,
@@ -908,6 +925,20 @@ impl CamTool {
             ));
         }
         self.check_offset()?;
+        for (i, row) in self.cutting_data.iter().enumerate() {
+            if self.cutting_data[..i]
+                .iter()
+                .any(|r| r.material == row.material)
+            {
+                return Err(format!(
+                    "Tool {n} has speeds for {} twice.",
+                    row.material.label()
+                ));
+            }
+            row.cutting
+                .validate()
+                .map_err(|e| format!("Tool {n} in {}: {e}", row.material.label()))?;
+        }
         if let Some(cutting) = &self.cutting {
             cutting.validate().map_err(|e| format!("Tool {n}: {e}"))?;
         }
@@ -996,6 +1027,23 @@ impl CamTool {
             "cutting": self.cutting,
         });
         serde_json::from_value(value).map_err(|_| format!("Tool {} cannot be used.", self.number))
+    }
+}
+
+impl CamTool {
+    /// Its speeds and feeds row for `material`, if it has one.
+    pub fn material_row(&self, material: Option<WorkMaterial>) -> Option<&MaterialCutting> {
+        let material = material?;
+        self.cutting_data.iter().find(|r| r.material == material)
+    }
+
+    /// The speeds and feeds an operation of a setup of stock `material`
+    /// takes when its own are empty: the tool's row for the material, else
+    /// its plain speeds.
+    pub fn speeds_for(&self, material: Option<WorkMaterial>) -> Option<Cutting> {
+        self.material_row(material)
+            .map(|r| r.cutting)
+            .or(self.cutting)
     }
 }
 
@@ -1586,6 +1634,11 @@ pub struct CamSetup {
     pub bodies: Vec<CamBody>,
     #[serde(default)]
     pub stock: Stock,
+    /// What the stock is made of (the speeds and feeds calculator's work
+    /// material): the operations take their tool's speeds for it; none:
+    /// the tool's plain speeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_material: Option<WorkMaterial>,
     #[serde(default)]
     pub wcs: Wcs,
     /// 1 to 6 for G54 to G59.
@@ -3694,6 +3747,9 @@ pub struct CamSetupInput {
     /// A lathe setup's values (mitcad#1869); null clears them.
     #[serde(default, deserialize_with = "double")]
     pub lathe: Option<Option<LatheSetup>>,
+    /// The stock's material; null clears it.
+    #[serde(default, deserialize_with = "double")]
+    pub stock_material: Option<Option<WorkMaterial>>,
 }
 
 impl CamSetupInput {
@@ -3747,6 +3803,9 @@ impl CamSetupInput {
         }
         if let Some(lathe) = self.lathe {
             setup.lathe = lathe;
+        }
+        if let Some(material) = self.stock_material {
+            setup.stock_material = material;
         }
     }
 }
@@ -3997,6 +4056,11 @@ pub struct CamToolInput {
     pub tool_material: Option<ToolMaterial>,
     #[serde(default)]
     pub catalog: Option<ToolCatalog>,
+    /// Its speeds and feeds per work material; left out, a tool it
+    /// replaces keeps its own (an editor that does not show them never
+    /// drops them).
+    #[serde(default)]
+    pub cutting_data: Option<Vec<MaterialCutting>>,
 }
 
 /// A tool's neck as `cam_tool_put` takes it.
@@ -4401,6 +4465,7 @@ impl CamToolInput {
                 .filter(|h| !h.is_empty())
                 .map(str::to_owned),
             cutting,
+            cutting_data: self.cutting_data.clone().unwrap_or_default(),
             mount: self.mount,
             insert,
             offset: self.offset,
