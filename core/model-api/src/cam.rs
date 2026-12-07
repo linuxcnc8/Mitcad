@@ -1164,8 +1164,17 @@ pub(super) fn tool_shape<K: Kernel>(
     let (nose_radius, inside) = match tool.shape {
         ToolKind::Turning { nose_radius } => (nose_radius, false),
         ToolKind::Boring { nose_radius } => (nose_radius, true),
-        // A milling tool's revolved outline, from the tip up: its picture.
-        _ => return Ok(json!({"tool": tool, "profile": tool.profile()})),
+        // A milling tool's revolved outline, from the tip up, and its
+        // holder of the holder library above it (TL6a): its picture.
+        _ => {
+            let holder = tool.library_holder().and_then(Result::ok);
+            return Ok(json!({
+                "tool": tool,
+                "profile": tool.profile(),
+                "tool_holder": holder,
+                "holder_note": tool.holder_note(),
+            }));
+        }
     };
     let Some(geometry) = &tool.insert else {
         return Ok(json!({"tool": tool}));
@@ -1187,6 +1196,50 @@ pub(super) fn tool_shape<K: Kernel>(
         "holder": holder,
         "nose_radius_from_code": geometry.typed.nose_radius.is_none() && !geometry.insert.is_empty(),
         "outline": geometry.outline(nose_radius, inside, tool.diameter),
+    }))
+}
+
+/// The `cam_holders` query (TL6a): the holder library's common holders,
+/// its tapers and nose systems; with `name`, the holder it makes.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HoldersQuery {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// The `cam_holders` query.
+pub(super) fn holders(query: &HoldersQuery) -> Result<Value, ApiError> {
+    use engine::holder;
+    if let Some(name) = &query.name {
+        return match holder::library_holder(name) {
+            Some(made) => Ok(json!({"holder": made.map_err(ApiError)?})),
+            None => Err(ApiError(format!(
+                "{} is not a holder of the holder library: name it as taper, system and gauge length, such as BT40-ER32-70.",
+                name.trim()
+            ))),
+        };
+    }
+    let tapers: Vec<Value> = holder::TAPERS
+        .iter()
+        .map(|t| {
+            let systems: Vec<Value> = t
+                .systems
+                .iter()
+                .filter_map(|name| holder::SYSTEMS.iter().find(|s| s.name == *name))
+                .map(
+                    |s| json!({"name": s.name, "min_gauge_length": holder::min_gauge_length(t, s)}),
+                )
+                .collect();
+            json!({"name": t.name, "flange_diameter": t.flange_diameter,
+                   "flange_height": t.flange_height, "systems": systems})
+        })
+        .collect();
+    Ok(json!({
+        "holders": holder::standard_holders(),
+        "tapers": tapers,
+        "systems": holder::SYSTEMS,
+        "max_gauge_length": holder::MAX_GAUGE_LENGTH,
     }))
 }
 

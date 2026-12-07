@@ -7,6 +7,7 @@
 //!
 //! What the tool editor draws, and later what the holder collision check
 //! reads. The simulation and today's collision check do not read it yet.
+//! The holder above it: [`CamTool::library_holder`] (TL6a).
 
 use super::{CamTool, TaperTip, ToolKind, engine};
 
@@ -189,6 +190,39 @@ impl CamTool {
         p.push([0.0, top]);
         p.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9);
         Some(p)
+    }
+
+    /// The holder of the holder library its `holder` names (TL6a,
+    /// [`engine::holder::library_holder`]): none for a lathe tool, a tool
+    /// without a holder or one named in other words; refused in words when
+    /// the name starts with a taper of the library but makes no holder.
+    pub fn library_holder(&self) -> Option<Result<engine::holder::Holder, String>> {
+        if self.shape.is_turning() {
+            return None;
+        }
+        self.holder
+            .as_deref()
+            .and_then(engine::holder::library_holder)
+    }
+
+    /// What the tool editor says about the holder: a shank the library
+    /// holder does not grip, or a holder that is not in the library (the
+    /// simulation then draws the machine's spindle nose); none when it
+    /// fits or there is none.
+    pub fn holder_note(&self) -> Option<String> {
+        match self.library_holder() {
+            Some(Ok(holder)) => holder.fit(self.shank_diameter.unwrap_or(self.diameter)),
+            Some(Err(why)) => Some(why),
+            None => self
+                .holder
+                .as_deref()
+                .filter(|h| !h.trim().is_empty() && !self.shape.is_turning())
+                .map(|h| {
+                    format!(
+                        "{h} is not in the holder library: the simulation draws the machine's spindle nose above the tool."
+                    )
+                }),
+        }
     }
 }
 

@@ -506,8 +506,9 @@ pub struct CamTool {
     pub length: f64,
     #[serde(default = "two")]
     pub flutes: u32,
-    /// The holder the tool sits in: a holder of the machine's spindle
-    /// assembly, by its name.
+    /// The holder the tool sits in, by its name: a holder of the holder
+    /// library (`BT40-ER32-70`, [`CamTool::library_holder`]) or any other
+    /// holder named in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holder: Option<String>,
     /// Default speeds and feeds of the operations that use it.
@@ -4483,6 +4484,13 @@ impl CamToolInput {
         };
         if tool.name.is_empty() {
             tool.name = tool.default_name();
+        }
+        // A holder of the holder library (TL6a) kept by its name as the
+        // library writes it; refused when its name makes no holder.
+        match tool.library_holder() {
+            Some(Ok(holder)) => tool.holder = Some(holder.name),
+            Some(Err(why)) => return Err(format!("Tool {}: {why}", tool.number)),
+            None => {}
         }
         tool.check()?;
         Ok(tool)

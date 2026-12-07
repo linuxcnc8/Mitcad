@@ -12942,7 +12942,12 @@ every program starts with the same notice as comments.
   included angle, tip diameter, taper angle per side and tip, dovetail
   angle, a tap's pitch, tap drill, left hand, forming, a thread mill's
   angle and pitch, a counterbore's pilot, a boring head's smallest and
-  largest bore), Shaft (shank, neck), Holder (holder, stick-out), Cutting
+  largest bore), Shaft (shank, neck), Holder (holder, typed or picked
+  from **Library** (`camToolHolderPick`: the holder library's common holders
+  by taper, with what they grip, `cam_holders`); its holder drawn above the
+  tool in the picture and a note under it (`camToolHolderNote`) when the
+  shank is outside what it grips or the name is not in the holder library;
+  stick-out), Cutting
   Data (all three or none), Info (tool material, vendor, part number,
   notes) and, for a turning tool or boring bar, Insert (insert and holder
   codes, insert and approach angles, hand, back angle, Use Code Values, the

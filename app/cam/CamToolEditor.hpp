@@ -54,6 +54,10 @@ class CamToolPicture : public QWidget {
 public:
   explicit CamToolPicture(QWidget* parent = nullptr);
   void setProfile(QList<QPointF> profile, double fluteLength);
+  // Its holder of the holder library (`cam_tool_shape`'s `tool_holder`
+  // outline, `[r, h]` up from the holder's nose) drawn above the tool, its
+  // nose `stickOut` above the tip; an empty outline draws none.
+  void setHolder(QList<QPointF> holder, double stickOut);
 
 protected:
   void paintEvent(QPaintEvent* event) override;
@@ -61,6 +65,8 @@ protected:
 private:
   QList<QPointF> m_profile;
   double m_flute = 0.0;
+  QList<QPointF> m_holder;
+  double m_stickOut = 0.0;
 };
 
 // A turning tool's or boring bar's insert on its holder, from

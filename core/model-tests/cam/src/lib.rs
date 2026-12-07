@@ -54,6 +54,9 @@ mod plunge_tests;
 // A turning tool's and a boring bar's insert and holder (mitcad#2502).
 mod insert_tests;
 
+// The holder library: milling tools' holders by name (TL6a).
+mod holder_library_tests;
+
 // Turn Roughing into undercuts: its Plunge choice, the G71 kept for the
 // roughing without one, the finish after it (mitcad#2549).
 mod rough_plunge_tests;

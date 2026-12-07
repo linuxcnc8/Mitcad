@@ -1893,6 +1893,9 @@ named_enum! {
         // back angle and outline, for the tool editor (mitcad#2502,
         // `cam.rs`); nothing is kept.
         "cam_tool_shape" => CamToolShape(cam::ToolShapeQuery),
+        // The holder library's holders (TL6a, `cam.rs`): the common ones, or
+        // the one a name gives.
+        "cam_holders" => CamHolders(cam::HoldersQuery),
         // Minimum Radius: the smallest radius of curvature of faces and
         // those under a limit (mitcad#2518, `print.rs`).
         "min_radius_analysis" => MinRadiusAnalysis(print::MinRadiusQuery),
@@ -3048,6 +3051,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::PointCloudAlignment(fields) => point_clouds::alignment_json(self, &fields)?,
             // A lathe tool's insert and holder (mitcad#2502).
             Query::CamToolShape(query) => cam::tool_shape(self, &query)?,
+            Query::CamHolders(query) => cam::holders(&query)?,
             // Minimum Radius (mitcad#2518).
             Query::MinRadiusAnalysis(query) => self.min_radius_analysis_json(&query)?,
             // Construction sets (mitcad#2514).

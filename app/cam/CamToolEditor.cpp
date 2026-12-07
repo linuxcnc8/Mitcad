@@ -27,6 +27,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QHash>
 #include <QHeaderView>
 #include <QLocale>
 #include <QTableWidget>
@@ -61,6 +62,25 @@ void CamToolPicture::setProfile(QList<QPointF> profile, double fluteLength) {
   update();
 }
 
+void CamToolPicture::setHolder(QList<QPointF> holder, double stickOut) {
+  m_holder = std::move(holder);
+  m_stickOut = stickOut;
+  update();
+}
+
+// A revolved outline (`[r, h]` from the axis up) mirrored about the axis,
+// `base` mm above the tip.
+static QPolygonF mirrored(const QList<QPointF>& profile, double axis, double tip, double scale, double base) {
+  QPolygonF outline;
+  for (const QPointF& point : profile) {
+    outline << QPointF(axis + point.x() * scale, tip - (base + point.y()) * scale);
+  }
+  for (auto it = profile.crbegin(); it != profile.crend(); ++it) {
+    outline << QPointF(axis - it->x() * scale, tip - (base + it->y()) * scale);
+  }
+  return outline;
+}
+
 void CamToolPicture::paintEvent(QPaintEvent* /*event*/) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing);
@@ -75,16 +95,23 @@ void CamToolPicture::paintEvent(QPaintEvent* /*event*/) {
     painter.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, CamMachinesDialog::tr("No picture"));
     return;
   }
+  // The holder above the tool, its nose at the stick-out.
+  const bool holder = m_holder.size() >= 2;
+  if (holder) {
+    for (const QPointF& point : m_holder) {
+      radius = std::max(radius, point.x());
+      height = std::max(height, m_stickOut + point.y());
+    }
+  }
   const double margin = 10.0;
   const double scale = std::min((width() - 2 * margin) / (2 * radius), (this->height() - 2 * margin) / height);
   const double axis = width() / 2.0;
   const double tip = this->height() - margin - ((this->height() - 2 * margin) - height * scale) / 2.0;
-  QPolygonF outline;
-  for (const QPointF& point : m_profile) {
-    outline << QPointF(axis + point.x() * scale, tip - point.y() * scale);
-  }
-  for (auto it = m_profile.crbegin(); it != m_profile.crend(); ++it) {
-    outline << QPointF(axis - it->x() * scale, tip - it->y() * scale);
+  const QPolygonF outline = mirrored(m_profile, axis, tip, scale, 0.0);
+  if (holder) {
+    painter.setPen(QPen(palette().color(QPalette::Text), 1.0));
+    painter.setBrush(palette().color(QPalette::Midlight));
+    painter.drawPolygon(mirrored(m_holder, axis, tip, scale, m_stickOut));
   }
   painter.setPen(QPen(palette().color(QPalette::Text), 1.2));
   painter.setBrush(palette().color(QPalette::Mid));
@@ -688,11 +715,51 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
   // Holder.
   auto* holderPage = new QWidget;
   auto* holderForm = new QFormLayout(holderPage);
-  auto* holder = edit("camToolHolder", tr("For example ER32, BT40 shell mill arbor"),
-                      tr("The holder of the spindle the tool sits in, by its name"));
+  // A holder of the holder library by its name (taper, system and gauge
+  // length: BT40-ER32-70), picked from its common holders or typed; any
+  // other name is kept as written.
+  auto* holder = edit("camToolHolder", tr("For example BT40-ER32-70, or any name"),
+                      tr("A holder of the holder library by taper, system and gauge length in mm (BT40-ER32-70) is "
+                         "drawn in the simulation; any other name is kept as written"));
+  auto* holderPick = new QToolButton;
+  holderPick->setObjectName(QStringLiteral("camToolHolderPick"));
+  holderPick->setText(tr("Library"));
+  holderPick->setToolTip(tr("Pick a common holder of the holder library"));
+  holderPick->setPopupMode(QToolButton::InstantPopup);
+  auto* holderMenu = new QMenu(holderPick);
+  holderPick->setMenu(holderMenu);
+  if (options.query) {
+    try {
+      const QJsonObject library = options.query({{QStringLiteral("query"), QStringLiteral("cam_holders")}}).toObject();
+      QHash<QString, QMenu*> byTaper;
+      for (const QJsonValue& entry : library.value(QStringLiteral("holders")).toArray()) {
+        const QJsonObject h = entry.toObject();
+        const QString taper = text(h, "taper");
+        QMenu*& sub = byTaper[taper];
+        if (sub == nullptr) {
+          sub = holderMenu->addMenu(taper);
+        }
+        const QString name = text(h, "name");
+        sub->addAction(tr("%1 (grips %2 to %3 mm)")
+                           .arg(name, plain(h.value(QStringLiteral("grips")).toArray().at(0).toDouble()),
+                                plain(h.value(QStringLiteral("grips")).toArray().at(1).toDouble())),
+                       holder, [holder, name] { holder->setText(name); });
+      }
+    } catch (const std::exception& e) {
+      qWarning().noquote() << QStringLiteral("CAM tool editor: no holder library: %1").arg(QString::fromUtf8(e.what()));
+    }
+  }
+  holderPick->setEnabled(!holderMenu->isEmpty());
+  auto* holderRow = new QHBoxLayout;
+  holderRow->addWidget(holder, 1);
+  holderRow->addWidget(holderPick);
+  auto* holderNote = new QLabel;
+  holderNote->setObjectName(QStringLiteral("camToolHolderNote"));
+  holderNote->setWordWrap(true);
   auto* stickOutLabel = new QLabel(tr("Stick-Out"));
   auto* stickOut = edit("camToolStickOut");
-  holderForm->addRow(tr("Holder"), holder);
+  holderForm->addRow(tr("Holder"), holderRow);
+  holderForm->addRow(QString(), holderNote);
   holderForm->addRow(stickOutLabel, stickOut);
   tabs->addTab(holderPage, tr("Holder"));
 
@@ -839,7 +906,8 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
       stickOut->setPlaceholderText(tr("Empty: the flute length and 10 mm"));
       stickOut->setToolTip(tr("How far the tool reaches out of its holder"));
     }
-    holderForm->setRowVisible(holder, !latheTool);
+    holderForm->setRowVisible(holderRow, !latheTool);
+    holderForm->setRowVisible(holderNote, !latheTool);
     tabs->setTabVisible(insertTab, insert);
     tabs->setTabVisible(shaftTab, !latheTool);
     tabs->setTabVisible(cuttingTab, !latheTool);
@@ -1205,6 +1273,14 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
       profile << QPointF(point.toArray().at(0).toDouble(), point.toArray().at(1).toDouble());
     }
     picture->setProfile(profile, numberOf(shaped.value(QStringLiteral("tool")).toObject(), "flute_length"));
+    // The holder of the holder library above it, and what is said of it.
+    QList<QPointF> holderProfile;
+    const QJsonObject toolHolder = shaped.value(QStringLiteral("tool_holder")).toObject();
+    for (const QJsonValue& point : toolHolder.value(QStringLiteral("profile")).toArray()) {
+      holderProfile << QPointF(point.toArray().at(0).toDouble(), point.toArray().at(1).toDouble());
+    }
+    picture->setHolder(holderProfile, numberOf(shaped.value(QStringLiteral("tool")).toObject(), "length"));
+    holderNote->setText(modelMessage(userText(shaped.value(QStringLiteral("holder_note")).toString())));
     insertPicture->setOutline(shaped.value(QStringLiteral("outline")).toObject());
     const QJsonObject kept = shaped.value(QStringLiteral("tool")).toObject().value(QStringLiteral("insert")).toObject();
     tipAngle->setPlaceholderText(kept.contains(QStringLiteral("tip_angle")) ? plain(numberOf(kept, "tip_angle")) : QString());

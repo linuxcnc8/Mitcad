@@ -236,8 +236,34 @@ speeds and feeds (`Cutting`: spindle rpm, feed, plunge feed). A
 **tool library** (`ToolLibrary`) is a list of tools by number, kept as
 JSON: one per machine (the tools in its rack or drawer) and the project
 copies the tools its setups use, so a design machines the same after the
-library changes. Holders are a cylinder for now (the spindle's nose in
-the machine model); holders of their own come with the 3D phase.
+library changes. A tool's **holder** is named: a holder of the **holder
+library** (below) by its name, or any other holder in words (the spindle's
+nose in the machine model stands for it).
+
+### The holder library
+
+A holder turns with the spindle, so the room it sweeps is its largest
+radius at each height: a **revolved outline** (`[r, h]` from the holder's
+nose, where the stick-out is measured, up to the gauge line) is its true
+shape for the simulation's picture and the holder collision check. The
+library makes holders from a **spindle taper** (BT30, BT40, BT50,
+Tormach TTS) and a **nose system** (ER11, ER16, ER20, ER25, ER32, ER40,
+ER50 collet chucks, a DC16 slim collet chuck, APU13 and APU16 drill
+chucks) at a **gauge length** in millimetres: the name `BT40-ER32-70`
+gives one (any spelling: `bt40 er32 70mm`, `BT 40 ER 32`; without the
+gauge length the common one), any gauge length from the shortest its
+parts fit in up to 400 mm. The common holders are listed (Edit Tool's
+Holder › Library). The outlines are envelopes from the standards' and
+catalogues' sizes, never smaller than the steel: nut or sleeve at its
+outside diameter, the body as wide as it, 45° up to the flange, the
+flange whole up to the gauge line. Check them against your own holders;
+holders modelled as parts come later. A name written so that the library
+cannot make it (ER50 on BT30, a gauge length too short) is refused in
+words; any other name is a holder named in words, kept as before. A
+shank the collet or chuck does not grip is said in Edit Tool, not
+refused. The holder changes no G-code. Code: `core/cam/src/holder.rs`,
+`CamTool::library_holder` (`core/model/src/cam/tool_profile.rs`); plan
+and numbers: MitCad notes `designs/MitCad holder library - plan.md`.
 
 ### More milling kinds
 
