@@ -17,6 +17,7 @@
 #include <exception>
 #include <utility>
 
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -37,20 +38,31 @@
 namespace mitcad {
 namespace {
 
-// The most nodes of the stock's grid, as Simulate's window takes.
-constexpr int kPlayerNodes = 150000;
-
 // The playback query of the setup, or of some of its operations (from the
-// raw stock or from what the earlier ones leave).
-QJsonObject playbackRequest(int setup, const QJsonArray& operations, bool raw) {
+// raw stock or from what the earlier ones leave), on the grid Stock Detail
+// asks (S4c: `resolution` 0 leaves it to the tools).
+QJsonObject playbackRequest(int setup, const QJsonArray& operations, bool raw, double resolution, int maxNodes) {
   QJsonObject request{{QStringLiteral("query"), QStringLiteral("cam_playback")},
                       {QStringLiteral("setup"), setup},
-                      {QStringLiteral("max_nodes"), kPlayerNodes}};
+                      {QStringLiteral("max_nodes"), maxNodes}};
+  if (resolution > 0.0) {
+    request.insert(QStringLiteral("resolution"), resolution);
+  }
   if (!operations.isEmpty()) {
     request.insert(QStringLiteral("operations"), operations);
     request.insert(QStringLiteral("start"), raw ? QStringLiteral("raw") : QStringLiteral("earlier"));
   }
   return request;
+}
+
+// The tiles given, numbered, for updateCamStockTiles.
+std::vector<std::pair<int, cam::StockMesh>> numbered(const std::vector<int>& tiles, std::vector<cam::StockMesh> meshes) {
+  std::vector<std::pair<int, cam::StockMesh>> out;
+  out.reserve(tiles.size());
+  for (std::size_t k = 0; k < tiles.size() && k < meshes.size(); ++k) {
+    out.emplace_back(tiles[k], std::move(meshes[k]));
+  }
+  return out;
 }
 
 // Runs of nothing changed: `0, -n` over the whole grid.
@@ -127,13 +139,16 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   // once, in a job that shows its progress and can be cancelled.
   cam::PlayerTimeline timeline;
   QJsonObject first;
+  const CamPlayerDock::StockDetail detail = CamPlayerDock::stockDetail();
+  const double resolution = CamPlayerDock::stockResolution(detail);
+  const int maxNodes = CamPlayerDock::stockNodes(detail);
   try {
     QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_timeline")}, {QStringLiteral("setup"), setup}};
     if (!chosen.isEmpty()) {
       asked.insert(QStringLiteral("operations"), chosen);
     }
     timeline = cam::PlayerTimeline::of(query(asked).toObject());
-    QJsonObject request = playbackRequest(setup, chosen, raw);
+    QJsonObject request = playbackRequest(setup, chosen, raw, resolution, maxNodes);
     request.insert(QStringLiteral("at"), QJsonObject{{QStringLiteral("done"), 0}});
     first = jobQuery(request, tr("Simulating %1").arg(name));
   } catch (const ComputationCancelled&) {
@@ -148,6 +163,8 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   CamPlayerStock stock;
   stock.setup = setup;
   stock.name = name;
+  stock.resolution = resolution;
+  stock.maxNodes = maxNodes;
   stock.operations = chosen;
   stock.raw = raw;
   stock.grid = cam::StockGrid::of(first.value(QStringLiteral("grid")).toObject());
@@ -182,6 +199,7 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   } else {
     stock.heights.assign(stock.grid.nodes(), 0.0f);
     read = stock.grid.valid() && cam::applyRuns(first.value(QStringLiteral("heights")).toArray(), stock.heights);
+    stock.tiling = cam::StockTiling::of(stock.grid);
   }
   if (timeline.empty() || moves != static_cast<int>(timeline.moves.size()) || !read) {
     qWarning().noquote() << QStringLiteral("CAM player %1: the timeline and the stock do not fit (%2 and %3 moves)")
@@ -280,12 +298,28 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
                              .arg(turned.triangleCount());
     m_viewer->setCamStock(turned);
   } else {
-    m_viewer->setCamStock(cam::stockMesh(m_camPlayerStock->grid, m_camPlayerStock->heights, frame));
+    const CamPlayerStock& shown = *m_camPlayerStock;
+    QElapsedTimer drawing;
+    drawing.start();
+    m_viewer->setCamStockTiles(cam::stockTileMeshes(shown.grid, shown.heights, frame, shown.tiling, {}));
+    qInfo().noquote() << QStringLiteral("CAM stock tiles: %1 of %2 cells a side, step %3 mm, drawn in %4 ms")
+                             .arg(shown.tiling.count())
+                             .arg(shown.tiling.size)
+                             .arg(std::max(shown.grid.stepX, shown.grid.stepY), 0, 'f', 3)
+                             .arg(drawing.elapsed());
   }
   if (m_camPlayer == nullptr) {
     m_camPlayer = new CamPlayerDock(this);
     addDockWidget(Qt::BottomDockWidgetArea, m_camPlayer);
     connect(m_camPlayer.data(), &CamPlayerDock::timeChanged, this, [this](double seconds) { camPlayerAt(seconds); });
+    connect(m_camPlayer.data(), &CamPlayerDock::stockDetailChanged, this, [this] {
+      const CamPlayerDock::StockDetail detail = CamPlayerDock::stockDetail();
+      qInfo().noquote() << QStringLiteral("CAM player stock detail: %1")
+                               .arg(detail == CamPlayerDock::StockDetail::Coarse ? QStringLiteral("coarse")
+                                    : detail == CamPlayerDock::StockDetail::Fine ? QStringLiteral("fine")
+                                                                                 : QStringLiteral("normal"));
+      showHint(tr("Simulate again to see the stock in the new detail."));
+    });
     connect(m_camPlayer.data(), &CamPlayerDock::displayChanged, this, [this] {
       const CamPlayerDock::Display d = m_camPlayer->display();
       qInfo().noquote() << QStringLiteral("CAM player display: tool %1, holder %2, see-through %3, point %4")
@@ -316,7 +350,7 @@ void MainWindow::camPlayerAt(double seconds) {
   CamPlayerStock& stock = *m_camPlayerStock;
   const cam::PlayerTimeline& timeline = m_camPlayer->timeline();
   const cam::PlayerPlace place = timeline.at(seconds);
-  QJsonObject request = playbackRequest(stock.setup, stock.operations, stock.raw);
+  QJsonObject request = playbackRequest(stock.setup, stock.operations, stock.raw, stock.resolution, stock.maxNodes);
   request.insert(QStringLiteral("session"), static_cast<qint64>(stock.session));
   request.insert(QStringLiteral("at"),
                  QJsonObject{{QStringLiteral("done"), place.done}, {QStringLiteral("fraction"), place.fraction}});
@@ -329,7 +363,12 @@ void MainWindow::camPlayerAt(double seconds) {
     return;
   }
   bool changed = true;
+  // The tiles to draw again (S4c): those the change touched; all of them
+  // after a whole answer.
+  bool allTiles = false;
+  std::vector<int> dirtyTiles;
   if (answer.value(QStringLiteral("full")).toBool()) {
+    allTiles = true;
     // A new session: the design changed since Simulate began.
     if (answer.value(QStringLiteral("moves")).toInt() != stock.moves) {
       m_camPlayer->stop();
@@ -357,6 +396,9 @@ void MainWindow::camPlayerAt(double seconds) {
   } else {
     const QJsonArray runs = answer.value(QStringLiteral("runs")).toArray();
     changed = !unchanged(runs);
+    if (changed) {
+      dirtyTiles = cam::changedTiles(runs, stock.tiling);
+    }
     if (changed && !cam::applyRuns(runs, stock.heights)) {
       qWarning().noquote() << QStringLiteral("CAM player %1: the stock's changes do not fit the grid").arg(stock.name);
       m_camPlayer->stop();
@@ -423,13 +465,19 @@ void MainWindow::camPlayerAt(double seconds) {
   }
   // The stock, at the end shaded by the material left over the part.
   const bool shaded = place.done >= stock.moves && !stock.part.empty() && !stock.remaining.isEmpty();
-  if (changed || shaded != stock.shaded) {
+  const bool reshaded = shaded != stock.shaded;
+  if (changed || reshaded) {
     stock.shaded = shaded;
     const double tolerance = stock.remaining.value(QStringLiteral("tolerance")).toDouble(0.01);
     const double thickest = std::max({stock.remaining.value(QStringLiteral("max")).toDouble(),
                                       stock.remaining.value(QStringLiteral("beside")).toDouble(), 2.0 * tolerance});
-    m_viewer->setCamStock(
-        cam::stockMesh(stock.grid, stock.heights, stock.frame, shaded ? &stock.part : nullptr, tolerance, thickest));
+    if (allTiles || shaded || reshaded) {
+      m_viewer->setCamStockTiles(cam::stockTileMeshes(stock.grid, stock.heights, stock.frame, stock.tiling, {},
+                                                      shaded ? &stock.part : nullptr, tolerance, thickest));
+    } else if (!dirtyTiles.empty()) {
+      m_viewer->updateCamStockTiles(
+          numbered(dirtyTiles, cam::stockTileMeshes(stock.grid, stock.heights, stock.frame, stock.tiling, dirtyTiles)));
+    }
     if (shaded && !stock.remainingLogged) {
       stock.remainingLogged = true;
       qInfo().noquote() << cam::remainingLog(stock.name, stock.remaining);

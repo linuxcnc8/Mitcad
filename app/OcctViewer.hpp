@@ -597,6 +597,13 @@ public:
   // a cut into the part CamGouge); never picked. An empty mesh clears it.
   // Logs "CAM stock overlay: …" when it changes.
   void setCamStock(const cam::StockMesh& mesh);
+  // The same in tiles (simulation S4c, cam::StockTiling): `setCamStockTiles`
+  // replaces them all (one mesh per tile, empty ones drawn as nothing),
+  // `updateCamStockTiles` only the tiles given (by number), so that a frame
+  // of the player draws again only what its cut touched. Logged as one
+  // stock ("CAM stock overlay: …", the tiles' sums).
+  void setCamStockTiles(const std::vector<cam::StockMesh>& tiles);
+  void updateCamStockTiles(const std::vector<std::pair<int, cam::StockMesh>>& changed);
   // Simulate's tool as solids (simulation S4a, view/CamToolSolidOverlay.cpp,
   // cam::toolSolid): its parts lit in their colours (the flutes in the
   // handles' colour, the shank, holder and spindle nose in steel greys, a
@@ -3356,7 +3363,19 @@ private:
   occ::handle<AIS_InteractiveObject> m_camToolpaths;
   QString m_loggedCamToolpaths = QStringLiteral("CAM toolpath overlay: none");
   // Simulate's stock (setCamStock, mitcad#1013).
-  occ::handle<AIS_InteractiveObject> m_camStock;
+  // One object per tile (setCamStockTiles); null for an empty tile.
+  std::vector<occ::handle<AIS_InteractiveObject>> m_camStockTiles;
+  // Each tile's vertices and triangles, and whether it is shaded by the
+  // material left, for the log.
+  struct CamStockTileSize {
+    int vertices = 0;
+    int triangles = 0;
+    bool remaining = false;
+  };
+  std::vector<CamStockTileSize> m_camStockTileSizes;
+  bool camStockShown() const;
+  void showCamStockTile(std::size_t tile, const cam::StockMesh& mesh);
+  void camStockChanged();
   QString m_loggedCamStock = QStringLiteral("CAM stock overlay: none");
   // Simulate's tool as solids (setCamToolSolid, S4a).
   occ::handle<AIS_InteractiveObject> m_camToolSolid;

@@ -14,6 +14,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QActionGroup>
 #include <QMenu>
 #include <QSettings>
 #include <QShortcut>
@@ -134,6 +135,39 @@ CamPlayerDock::CamPlayerDock(QWidget* parent) : QDockWidget(tr("Simulate"), pare
   m_point = choice("camPlayerProgrammedPoint", tr("Programmed Point"),
                    tr("A cross at the point the program moves: the tool tip, a lathe tool's controlled point"),
                    "programmedPoint", true);
+  // How fine the stock is: Coarse, Normal or Fine, read when Simulate
+  // begins.
+  menu->addSeparator();
+  QMenu* detail = menu->addMenu(tr("Stock Detail"));
+  detail->setObjectName(QStringLiteral("camPlayerStockDetail"));
+  detail->setToolTipsVisible(true);
+  auto* details = new QActionGroup(detail);
+  const StockDetail current = stockDetail();
+  const struct {
+    const char* name;
+    QString text;
+    QString tip;
+    StockDetail detail;
+  } detailChoices[] = {
+      {"camPlayerStockCoarse", tr("Coarse"), tr("An eighth of the smallest tool apart: quickest, walls lean"),
+       StockDetail::Coarse},
+      {"camPlayerStockNormal", tr("Normal"), tr("Down to 0.05 mm apart, at most a million points"), StockDetail::Normal},
+      {"camPlayerStockFine", tr("Fine"), tr("Down to 0.02 mm apart, at most four million points: needs more memory"),
+       StockDetail::Fine},
+  };
+  for (const auto& c : detailChoices) {
+    QAction* action = detail->addAction(c.text);
+    action->setObjectName(QString::fromLatin1(c.name));
+    action->setToolTip(c.tip);
+    action->setCheckable(true);
+    action->setChecked(c.detail == current);
+    details->addAction(action);
+    const StockDetail chosen = c.detail;
+    connect(action, &QAction::triggered, this, [this, chosen] {
+      QSettings().setValue(QStringLiteral("camPlayer/stockDetail"), static_cast<int>(chosen));
+      emit stockDetailChanged();
+    });
+  }
   display->setMenu(menu);
   row->addWidget(display);
   layout->addLayout(row);
@@ -372,6 +406,38 @@ void CamPlayerDock::hideEvent(QHideEvent* event) {
 
 CamPlayerDock::Display CamPlayerDock::display() const {
   return {m_showTool->isChecked(), m_showHolder->isChecked(), m_seeThrough->isChecked(), m_point->isChecked()};
+}
+
+CamPlayerDock::StockDetail CamPlayerDock::stockDetail() {
+  const int value = QSettings().value(QStringLiteral("camPlayer/stockDetail"), static_cast<int>(StockDetail::Normal)).toInt();
+  if (value == static_cast<int>(StockDetail::Coarse) || value == static_cast<int>(StockDetail::Fine)) {
+    return static_cast<StockDetail>(value);
+  }
+  return StockDetail::Normal;
+}
+
+double CamPlayerDock::stockResolution(StockDetail detail) {
+  switch (detail) {
+  case StockDetail::Coarse:
+    return 0.0;
+  case StockDetail::Normal:
+    return 0.05;
+  case StockDetail::Fine:
+    return 0.02;
+  }
+  return 0.05;
+}
+
+int CamPlayerDock::stockNodes(StockDetail detail) {
+  switch (detail) {
+  case StockDetail::Coarse:
+    return 150000;
+  case StockDetail::Normal:
+    return 1000000;
+  case StockDetail::Fine:
+    return 4000000;
+  }
+  return 1000000;
 }
 
 } // namespace mitcad

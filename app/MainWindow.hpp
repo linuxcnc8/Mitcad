@@ -4503,7 +4503,14 @@ private:
     // stock or from what the earlier ones leave: asked with every request.
     QJsonArray operations;
     bool raw = false;
+    // The grid asked (Stock Detail when Simulate began, S4c): the same in
+    // every request, so the session stays the one built.
+    double resolution = 0.0;
+    int maxNodes = 150000;
     cam::StockGrid grid;
+    // The grid in tiles for drawing: a frame draws again only the tiles
+    // its cut touched.
+    cam::StockTiling tiling;
     cam::WorkFrame frame;
     quint64 session = 0;
     int moves = 0;

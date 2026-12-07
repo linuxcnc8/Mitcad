@@ -12602,7 +12602,18 @@ every program starts with the same notice as comments.
   holder of the holder library or the spindle nose, a lathe tool's insert
   and holder, built once per operation ("CAM tool solid: Pocket 1: mill,
   flutes, shank, holder (BT40-ER32-70), 768 triangles"; "… : none" and
-  lines as before when the tool has no body) and moved to the tip. Keys while it
+  lines as before when the tool has no body) and moved to the tip.
+  **Display ▸ Stock Detail** (`camPlayerStockDetail`; S4c, kept per user
+  under `camPlayer/stockDetail`, read when Simulate begins; changed while
+  it plays, a hint says to Simulate again; logged "CAM player stock
+  detail: normal"): **Coarse** (`camPlayerStockCoarse`: the tools' grid,
+  at most 150,000 nodes), **Normal** (`camPlayerStockNormal`, the default:
+  down to 0.05 mm, at most a million nodes), **Fine**
+  (`camPlayerStockFine`: down to 0.02 mm, at most four million). The
+  stock is drawn with sharp walls in tiles of 64 x 64 cells, a frame
+  drawing again only those its cut touched ("CAM stock tiles: 247 of 64
+  cells a side, step 0.130 mm, drawn in 161 ms"; docs/cam.md "Simulation
+  playback"). Keys while it
   has the focus: Space, Left/Right (a move), Page Up/Page Down (an
   operation), Home/End, Escape closes it. The timeline is `cam_timeline`;
   the stock comes from the model's playback session (`cam_playback`):

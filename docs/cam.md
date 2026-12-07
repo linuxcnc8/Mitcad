@@ -1780,6 +1780,22 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   Holder** (off: the cutter alone, a lathe tool's insert alone),
   **See-Through Tool**, **Programmed Point** (a cross at the point the
   program moves).
+- **The stock's detail** (S4c): Simulate's player asks for a finer grid
+  than the tools' (an eighth of the smallest tool): **Display ▸ Stock
+  Detail**, kept per user and read when Simulate begins: Coarse (the
+  tools' grid, at most 150,000 nodes, as before), Normal (the default:
+  down to 0.05 mm, at most a million nodes; 0.13 mm on a 150 x 100 mm
+  stock) or Fine (down to 0.02 mm, at most four million). Only the
+  player's grid changes: rest machining, the collision check and Post
+  Process keep the tools' grid, so no toolpath or program changes. The
+  surface is drawn with sharp walls: a node's normal does not lean into a
+  step beside it, and a triangle rising more than four of the grid's
+  steps across it is a wall with level normals of its own (turning
+  smoothly round a curved wall, from the heights round each node), so a
+  wall stands straight with crisp edges at its top and foot; cells split
+  along the diagonal nearer in height. It is drawn in tiles of 64 x 64
+  cells, built on the processor's cores side by side; a frame draws again
+  only the tiles its cut touched (and those whose normals it turned).
 - **Lathe setups** (`core/cam/src/turning/playback.rs`, `turning: true`,
   two axes for now as the timeline): the turned section, cut as
   `cam_simulate` cuts it (nodes 0.05 mm apart along Z by default, the

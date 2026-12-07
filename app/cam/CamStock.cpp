@@ -4,6 +4,9 @@
 #include "CamStock.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <numeric>
+#include <thread>
 #include <array>
 #include <cmath>
 #include <utility>
@@ -16,6 +19,12 @@ namespace {
 
 // A node at the stock's bottom this close holds no material (mm).
 constexpr double kEmpty = 1e-6;
+// Two slopes across a node further apart than this (rise per run: about
+// 45 degrees) are a step, not a smooth surface (S4c).
+constexpr double kSmoothTurn = 1.0;
+// A triangle rising more than this many of the grid's steps across it
+// (about 76 degrees) is a wall: drawn with level normals of its own.
+constexpr double kWallSteps = 4.0;
 
 void push3(std::vector<float>& out, const Point3& p) {
   out.push_back(static_cast<float>(p[0]));
@@ -87,8 +96,14 @@ QString StockMesh::log() const {
       .arg(remaining ? QStringLiteral("by the material left") : QStringLiteral("plain"));
 }
 
-StockMesh stockMesh(const StockGrid& grid, const std::vector<float>& heights, const WorkFrame& frame,
-                    const std::vector<float>* part, double tolerance, double thickest) {
+namespace {
+
+// The surface of the cells [ci0, ci1) x [cj0, cj1) of the grid (a tile, or
+// the whole grid): the nodes' top vertices in node order, the walls'
+// vertices after them, the sides where the cells reach the grid's edges.
+StockMesh stockCells(const StockGrid& grid, const std::vector<float>& heights, const WorkFrame& frame,
+                     const std::vector<float>* part, double tolerance, double thickest, int ci0, int ci1, int cj0,
+                     int cj1) {
   StockMesh mesh;
   if (!grid.valid() || heights.size() != grid.nodes() || grid.nx < 2 || grid.ny < 2) {
     return mesh;
@@ -97,8 +112,17 @@ StockMesh stockMesh(const StockGrid& grid, const std::vector<float>& heights, co
   mesh.remaining = shaded;
   const int nx = grid.nx;
   const int ny = grid.ny;
+  ci0 = std::clamp(ci0, 0, nx - 1);
+  ci1 = std::clamp(ci1, ci0, nx - 1);
+  cj0 = std::clamp(cj0, 0, ny - 1);
+  cj1 = std::clamp(cj1, cj0, ny - 1);
+  if (ci1 <= ci0 || cj1 <= cj0) {
+    return mesh;
+  }
   const auto index = [nx](int i, int j) { return static_cast<std::size_t>(j) * static_cast<std::size_t>(nx) + static_cast<std::size_t>(i); };
-  const auto height = [&heights, &index](int i, int j) { return static_cast<double>(heights[index(i, j)]); };
+  const auto height = [&heights, &index, nx, ny](int i, int j) {
+    return static_cast<double>(heights[index(std::clamp(i, 0, nx - 1), std::clamp(j, 0, ny - 1))]);
+  };
   const auto work = [&grid](int i, int j, double z) -> Point3 {
     return {grid.originX + grid.stepX * i, grid.originY + grid.stepY * j, z};
   };
@@ -129,34 +153,99 @@ StockMesh stockMesh(const StockGrid& grid, const std::vector<float>& heights, co
     }
     return 0.0f;
   };
-
-  // The top: a vertex per node, its normal from its neighbours' heights.
   const Point3 up = unitOr(frame.directionToModel({0.0, 0.0, 1.0}), {0.0, 0.0, 1.0});
-  for (int j = 0; j < ny; ++j) {
-    for (int i = 0; i < nx; ++i) {
+  // A slope across a node from its two sides: their mean on a smooth
+  // surface, the gentler side's at a step (the floor at a wall's foot and
+  // the top at its edge stay level instead of leaning into the wall).
+  const auto slope = [](double back, double ahead, bool hasBack, bool hasAhead) {
+    if (!hasBack) {
+      return hasAhead ? ahead : 0.0;
+    }
+    if (!hasAhead) {
+      return back;
+    }
+    if (std::abs(back - ahead) <= kSmoothTurn) {
+      return 0.5 * (back + ahead);
+    }
+    return std::abs(back) <= std::abs(ahead) ? back : ahead;
+  };
+  const auto topNormal = [&](int i, int j) {
+    const double h = height(i, j);
+    const double dx = slope((h - height(i - 1, j)) / grid.stepX, (height(i + 1, j) - h) / grid.stepX, i > 0, i + 1 < nx);
+    const double dy = slope((h - height(i, j - 1)) / grid.stepY, (height(i, j + 1) - h) / grid.stepY, j > 0, j + 1 < ny);
+    return unitOr(frame.directionToModel({-dx, -dy, 1.0}), up);
+  };
+  // A wall's normal at a node: level, away from the higher side, from the
+  // heights round it (Sobel), so that it turns smoothly round a curved wall
+  // drawn on the grid's steps.
+  const auto wallNormal = [&](int i, int j) {
+    const double gx = (height(i + 1, j - 1) + 2.0 * height(i + 1, j) + height(i + 1, j + 1) - height(i - 1, j - 1) -
+                       2.0 * height(i - 1, j) - height(i - 1, j + 1)) /
+                      grid.stepX;
+    const double gy = (height(i - 1, j + 1) + 2.0 * height(i, j + 1) + height(i + 1, j + 1) - height(i - 1, j - 1) -
+                       2.0 * height(i, j - 1) - height(i + 1, j - 1)) /
+                      grid.stepY;
+    return unitOr(frame.directionToModel({-gx, -gy, 0.0}), topNormal(i, j));
+  };
+
+  // The top: a vertex per node, in node order.
+  const int across = ci1 - ci0 + 1;
+  const int down = cj1 - cj0 + 1;
+  const auto local = [ci0, cj0, across](int i, int j) { return (j - cj0) * across + (i - ci0); };
+  for (int j = cj0; j <= cj1; ++j) {
+    for (int i = ci0; i <= ci1; ++i) {
       push3(mesh.points, frame.toModel(work(i, j, height(i, j))));
-      const int i0 = std::max(0, i - 1);
-      const int i1 = std::min(nx - 1, i + 1);
-      const int j0 = std::max(0, j - 1);
-      const int j1 = std::min(ny - 1, j + 1);
-      const double dx = (height(i1, j) - height(i0, j)) / (grid.stepX * (i1 - i0));
-      const double dy = (height(i, j1) - height(i, j0)) / (grid.stepY * (j1 - j0));
-      push3(mesh.normals, unitOr(frame.directionToModel({-dx, -dy, 1.0}), up));
+      push3(mesh.normals, topNormal(i, j));
       mesh.shades.push_back(shadeOf(i, j));
     }
   }
+  // A wall's vertex of a node, made the first time a wall needs it and
+  // shared by the wall's triangles beside it.
+  std::vector<int> walls(static_cast<std::size_t>(across) * static_cast<std::size_t>(down), -1);
+  const auto wallVertex = [&](int i, int j) {
+    int& v = walls[static_cast<std::size_t>(local(i, j))];
+    if (v < 0) {
+      v = mesh.vertices();
+      push3(mesh.points, frame.toModel(work(i, j, height(i, j))));
+      push3(mesh.normals, wallNormal(i, j));
+      mesh.shades.push_back(shadeOf(i, j));
+    }
+    return v;
+  };
+  // Steeper than this across a triangle it is a wall (mm).
+  const double cliff = kWallSteps * std::max(grid.stepX, grid.stepY);
+  const auto triangle = [&](const std::array<std::array<int, 2>, 3>& corners) {
+    double low = height(corners[0][0], corners[0][1]);
+    double high = low;
+    for (const auto& c : corners) {
+      low = std::min(low, height(c[0], c[1]));
+      high = std::max(high, height(c[0], c[1]));
+    }
+    const bool wall = high - low > cliff;
+    for (const auto& c : corners) {
+      mesh.triangles.push_back(wall ? wallVertex(c[0], c[1]) : local(c[0], c[1]));
+    }
+  };
   const auto empty = [&](int i, int j) { return height(i, j) <= grid.bottom + kEmpty; };
-  for (int j = 0; j + 1 < ny; ++j) {
-    for (int i = 0; i + 1 < nx; ++i) {
+  for (int j = cj0; j < cj1; ++j) {
+    for (int i = ci0; i < ci1; ++i) {
       if (empty(i, j) && empty(i + 1, j) && empty(i, j + 1) && empty(i + 1, j + 1)) {
         continue;
       }
-      const int a = static_cast<int>(index(i, j));
-      const int b = static_cast<int>(index(i + 1, j));
-      const int c = static_cast<int>(index(i + 1, j + 1));
-      const int d = static_cast<int>(index(i, j + 1));
-      // Counter-clockwise seen from above.
-      mesh.triangles.insert(mesh.triangles.end(), {a, b, c, a, c, d});
+      // Counter-clockwise seen from above, split along the diagonal whose
+      // ends are nearer in height: the triangles follow a wall or a ridge
+      // instead of cutting across it.
+      const std::array<int, 2> a{i, j};
+      const std::array<int, 2> b{i + 1, j};
+      const std::array<int, 2> c{i + 1, j + 1};
+      const std::array<int, 2> d{i, j + 1};
+      if (std::abs(height(i, j) - height(i + 1, j + 1)) <= std::abs(height(i + 1, j) - height(i, j + 1))) {
+        triangle({a, b, c});
+        triangle({a, c, d});
+      } else {
+        triangle({a, b, d});
+        triangle({b, c, d});
+      }
     }
   }
 
@@ -180,15 +269,130 @@ StockMesh stockMesh(const StockGrid& grid, const std::vector<float>& heights, co
     // first: a's top, +1 a's foot, +2 b's top, +3 b's foot.
     mesh.triangles.insert(mesh.triangles.end(), {first, first + 1, first + 3, first, first + 3, first + 2});
   };
-  for (int i = 0; i + 1 < nx; ++i) {
-    side(i, 0, i + 1, 0, {0.0, -1.0, 0.0});
-    side(i + 1, ny - 1, i, ny - 1, {0.0, 1.0, 0.0});
+  for (int i = ci0; i < ci1; ++i) {
+    if (cj0 == 0) {
+      side(i, 0, i + 1, 0, {0.0, -1.0, 0.0});
+    }
+    if (cj1 == ny - 1) {
+      side(i + 1, ny - 1, i, ny - 1, {0.0, 1.0, 0.0});
+    }
   }
-  for (int j = 0; j + 1 < ny; ++j) {
-    side(0, j + 1, 0, j, {-1.0, 0.0, 0.0});
-    side(nx - 1, j, nx - 1, j + 1, {1.0, 0.0, 0.0});
+  for (int j = cj0; j < cj1; ++j) {
+    if (ci0 == 0) {
+      side(0, j + 1, 0, j, {-1.0, 0.0, 0.0});
+    }
+    if (ci1 == nx - 1) {
+      side(nx - 1, j, nx - 1, j + 1, {1.0, 0.0, 0.0});
+    }
   }
   return mesh;
+}
+
+} // namespace
+
+StockMesh stockMesh(const StockGrid& grid, const std::vector<float>& heights, const WorkFrame& frame,
+                    const std::vector<float>* part, double tolerance, double thickest) {
+  return stockCells(grid, heights, frame, part, tolerance, thickest, 0, grid.nx - 1, 0, grid.ny - 1);
+}
+
+StockTiling StockTiling::of(const StockGrid& grid, int size) {
+  StockTiling out;
+  if (!grid.valid() || grid.nx < 2 || grid.ny < 2 || size < 1) {
+    return out;
+  }
+  out.nx = grid.nx;
+  out.ny = grid.ny;
+  out.size = size;
+  out.across = (grid.nx - 1 + size - 1) / size;
+  out.down = (grid.ny - 1 + size - 1) / size;
+  return out;
+}
+
+void StockTiling::touch(std::size_t first, std::size_t last, std::vector<char>& dirty) const {
+  if (count() == 0 || last <= first) {
+    return;
+  }
+  dirty.resize(static_cast<std::size_t>(count()), 0);
+  const auto row = static_cast<std::size_t>(nx);
+  const int j0 = static_cast<int>(first / row);
+  const int j1 = static_cast<int>((last - 1) / row);
+  const int i0 = j0 == j1 ? static_cast<int>(first % row) : 0;
+  const int i1 = j0 == j1 ? static_cast<int>((last - 1) % row) : nx - 1;
+  // A node's height turns its neighbours' normals too: the cells round
+  // them are drawn again.
+  const int ci0 = std::max(0, i0 - 2);
+  const int ci1 = std::min(nx - 2, i1 + 1);
+  const int cj0 = std::max(0, j0 - 2);
+  const int cj1 = std::min(ny - 2, j1 + 1);
+  for (int tj = cj0 / size; tj <= cj1 / size; ++tj) {
+    for (int ti = ci0 / size; ti <= ci1 / size; ++ti) {
+      dirty[static_cast<std::size_t>(tj * across + ti)] = 1;
+    }
+  }
+}
+
+std::vector<int> changedTiles(const QJsonArray& runs, const StockTiling& tiling) {
+  std::vector<char> dirty(static_cast<std::size_t>(tiling.count()), 0);
+  std::size_t at = 0;
+  for (qsizetype k = 0; k + 1 < runs.size(); k += 2) {
+    const double count = runs.at(k + 1).toDouble();
+    const auto n = static_cast<std::size_t>(std::llround(std::abs(count)));
+    if (count > 0.0) {
+      tiling.touch(at, at + n, dirty);
+    }
+    at += n;
+  }
+  std::vector<int> out;
+  for (std::size_t t = 0; t < dirty.size(); ++t) {
+    if (dirty[t] != 0) {
+      out.push_back(static_cast<int>(t));
+    }
+  }
+  return out;
+}
+
+StockMesh stockTileMesh(const StockGrid& grid, const std::vector<float>& heights, const WorkFrame& frame,
+                        const StockTiling& tiling, int tile, const std::vector<float>* part, double tolerance,
+                        double thickest) {
+  if (tile < 0 || tile >= tiling.count()) {
+    return {};
+  }
+  const int ci0 = (tile % tiling.across) * tiling.size;
+  const int cj0 = (tile / tiling.across) * tiling.size;
+  return stockCells(grid, heights, frame, part, tolerance, thickest, ci0, std::min(ci0 + tiling.size, grid.nx - 1),
+                    cj0, std::min(cj0 + tiling.size, grid.ny - 1));
+}
+
+std::vector<StockMesh> stockTileMeshes(const StockGrid& grid, const std::vector<float>& heights,
+                                       const WorkFrame& frame, const StockTiling& tiling,
+                                       const std::vector<int>& tiles, const std::vector<float>* part,
+                                       double tolerance, double thickest) {
+  std::vector<int> wanted = tiles;
+  if (wanted.empty()) {
+    wanted.resize(static_cast<std::size_t>(std::max(0, tiling.count())));
+    std::iota(wanted.begin(), wanted.end(), 0);
+  }
+  std::vector<StockMesh> out(wanted.size());
+  // Each worker takes the next tile not yet taken; the heights are only
+  // read meanwhile.
+  std::atomic<std::size_t> next{0};
+  const auto work = [&] {
+    for (std::size_t k = next++; k < wanted.size(); k = next++) {
+      out[k] = stockTileMesh(grid, heights, frame, tiling, wanted[k], part, tolerance, thickest);
+    }
+  };
+  const std::size_t cores = std::max(1u, std::thread::hardware_concurrency());
+  const std::size_t helpers = std::min(cores, wanted.size()) - (wanted.empty() ? 0 : 1);
+  std::vector<std::thread> threads;
+  threads.reserve(helpers);
+  for (std::size_t t = 0; t < helpers; ++t) {
+    threads.emplace_back(work);
+  }
+  work();
+  for (std::thread& thread : threads) {
+    thread.join();
+  }
+  return out;
 }
 
 StockMesh turnedStockMesh(const QJsonObject& stock, const WorkFrame& frame, int segments) {

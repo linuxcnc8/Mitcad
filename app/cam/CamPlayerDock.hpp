@@ -66,11 +66,23 @@ public:
     bool point = true;
   };
   Display display() const;
+  // How fine Simulate's stock is (simulation S4c), kept per user: Coarse
+  // (an eighth of the smallest tool, at most 150,000 nodes: as before
+  // S4c), Normal (down to 0.05 mm, at most a million nodes), Fine (down to
+  // 0.02 mm, at most four million). Read when Simulate begins.
+  enum class StockDetail { Coarse, Normal, Fine };
+  static StockDetail stockDetail();
+  // The `cam_playback` query's `resolution` (0: the tools') and
+  // `max_nodes` for it.
+  static double stockResolution(StockDetail detail);
+  static int stockNodes(StockDetail detail);
 
 signals:
   void timeChanged(double seconds);
   // A Display choice changed.
   void displayChanged();
+  // Stock Detail changed: it takes effect when Simulate begins again.
+  void stockDetailChanged();
   // Closed by its button or Escape.
   void closed();
 

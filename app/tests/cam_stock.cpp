@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -111,6 +112,96 @@ void frameTests() {
   CHECK(mitcad::cam::frameAt(places, 1000) == 3);
 }
 
+// A grid of nx x ny nodes `step` apart, the stock from -10 to 0.
+StockGrid squareGrid(int nx, int ny, double step) {
+  return StockGrid::of({{QStringLiteral("origin"), QJsonArray{0.0, 0.0}},
+                        {QStringLiteral("step"), QJsonArray{step, step}},
+                        {QStringLiteral("nx"), nx},
+                        {QStringLiteral("ny"), ny},
+                        {QStringLiteral("bottom"), -10.0},
+                        {QStringLiteral("top"), 0.0}});
+}
+
+// Sharp walls (S4c): a square boss 5 mm high on a floor, 0.5 mm grid.
+void wallTests() {
+  const int n = 20;
+  const StockGrid grid = squareGrid(n, n, 0.5);
+  std::vector<float> boss(grid.nodes(), -5.0f);
+  for (int j = 5; j <= 14; ++j) {
+    for (int i = 5; i <= 14; ++i) {
+      boss[static_cast<std::size_t>(j * n + i)] = 0.0f;
+    }
+  }
+  const mitcad::cam::StockMesh mesh = mitcad::cam::stockMesh(grid, boss, modelFrame());
+  const auto normalZ = [&mesh](int v) { return mesh.normals[static_cast<std::size_t>(v) * 3 + 2]; };
+  // The top at the wall's edge and the floor at its foot stay level: their
+  // normals do not lean into the wall (the first vertices are the nodes').
+  CHECK(std::abs(normalZ(10 * n + 5) - 1.0f) < 1e-6f);
+  CHECK(std::abs(normalZ(10 * n + 4) - 1.0f) < 1e-6f);
+  // The wall has vertices of its own, level, facing out: on the side at
+  // X = 2.5 (i = 5) along -X.
+  CHECK(mesh.vertices() > static_cast<int>(grid.nodes()) + 4 * 4 * (n - 1));
+  bool facesOut = false;
+  for (int v = static_cast<int>(grid.nodes()); v < mesh.vertices(); ++v) {
+    const auto k = static_cast<std::size_t>(v) * 3;
+    if (std::abs(mesh.points[k] - 2.5f) < 1e-6f && std::abs(mesh.points[k + 1] - 5.0f) < 1e-6f &&
+        std::abs(mesh.normals[k] + 1.0f) < 1e-6f && std::abs(mesh.normals[k + 2]) < 1e-6f) {
+      facesOut = true;
+    }
+  }
+  CHECK(facesOut);
+  // A gentle slope (a rise of half a step per step, 27 degrees) is no wall.
+  std::vector<float> ramp(grid.nodes());
+  for (int j = 0; j < n; ++j) {
+    for (int i = 0; i < n; ++i) {
+      ramp[static_cast<std::size_t>(j * n + i)] = static_cast<float>(-5.0 + 0.25 * i);
+    }
+  }
+  const mitcad::cam::StockMesh slope = mitcad::cam::stockMesh(grid, ramp, modelFrame());
+  CHECK(slope.vertices() == static_cast<int>(grid.nodes()) + 4 * 4 * (n - 1));
+}
+
+// Tiles (S4c): their surfaces add up to the whole one; a change draws again
+// only the tiles it touches and those whose normals it turns.
+void tileTests() {
+  const StockGrid grid = squareGrid(300, 200, 0.5);
+  const mitcad::cam::StockTiling tiling = mitcad::cam::StockTiling::of(grid, 128);
+  // 299 x 199 cells, 128 a side: 3 x 2 tiles; 64 a side (the default): 5 x 4.
+  CHECK(mitcad::cam::StockTiling::of(grid).count() == 20);
+  CHECK(tiling.across == 3 && tiling.down == 2 && tiling.count() == 6);
+  CHECK(mitcad::cam::StockTiling::of(StockGrid{}).count() == 0);
+  std::vector<float> heights(grid.nodes(), 0.0f);
+  for (std::size_t k = 0; k < heights.size(); k += 7) {
+    heights[k] = -3.0f;
+  }
+  int vertices = 0;
+  int triangles = 0;
+  for (int t = 0; t < tiling.count(); ++t) {
+    const mitcad::cam::StockMesh tile = mitcad::cam::stockTileMesh(grid, heights, modelFrame(), tiling, t);
+    triangles += tile.triangleCount();
+    vertices += tile.vertices();
+  }
+  const mitcad::cam::StockMesh whole = mitcad::cam::stockMesh(grid, heights, modelFrame());
+  CHECK(triangles == whole.triangleCount());
+  CHECK(vertices > whole.vertices()); // the tiles' edges' nodes are in both
+  // Built side by side, the same tiles in the order asked; none asked: all.
+  const std::vector<mitcad::cam::StockMesh> some =
+      mitcad::cam::stockTileMeshes(grid, heights, modelFrame(), tiling, {4, 1});
+  CHECK(some.size() == 2);
+  CHECK(some[0].points == mitcad::cam::stockTileMesh(grid, heights, modelFrame(), tiling, 4).points);
+  CHECK(some[1].triangles == mitcad::cam::stockTileMesh(grid, heights, modelFrame(), tiling, 1).triangles);
+  CHECK(mitcad::cam::stockTileMeshes(grid, heights, modelFrame(), tiling, {}).size() == 6);
+  // One node changed at (10, 10): the first tile only.
+  const auto node = [](int i, int j) { return static_cast<qint64>(j) * 300 + i; };
+  CHECK(mitcad::cam::changedTiles(QJsonArray{0, -node(10, 10), -1000, 1, 0, -(60000 - node(10, 10) - 1)}, tiling) ==
+        (std::vector<int>{0}));
+  // At (128, 10), beside the first tile's last cells: the first two.
+  CHECK(mitcad::cam::changedTiles(QJsonArray{0, -node(128, 10), -1000, 1, 0, -(60000 - node(128, 10) - 1)}, tiling) ==
+        (std::vector<int>{0, 1}));
+  // Nothing changed: none.
+  CHECK(mitcad::cam::changedTiles(QJsonArray{0, -60000}, tiling).empty());
+}
+
 void logTests() {
   CHECK(mitcad::cam::stockLog(QStringLiteral("Setup 1"), StockGrid::of(gridJson()), 60) ==
         QStringLiteral("CAM stock: Setup 1, 3 x 2 nodes, 60 snapshots"));
@@ -130,6 +221,8 @@ int camStockTests() {
   gridTests();
   runsTests();
   meshTests();
+  wallTests();
+  tileTests();
   frameTests();
   logTests();
   return failures;
