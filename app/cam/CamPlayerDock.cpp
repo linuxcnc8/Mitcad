@@ -217,7 +217,8 @@ void CamPlayerDock::setReadout(const cam::PlayerReadout& readout) {
   m_timeLabel->setText(readout.time);
   m_work->setText(readout.work);
   m_machine->setText(readout.machine);
-  m_machine->setToolTip(m_timeline.machineOrigin
+  m_machine->setToolTip(m_timeline.turning ? tr("Not shown yet for lathe setups")
+                        : m_timeline.machineOrigin
                             ? tr("The tool tip in the machine's coordinates (mm)")
                             : tr("Not known: the setup does not say where its work zero is on the machine "
                                  "(the setup's machine position)"));

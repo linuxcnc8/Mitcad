@@ -200,3 +200,185 @@ fn a_change_to_the_design_makes_a_new_session() {
     );
     assert_ne!(d["session"], c["session"]);
 }
+
+/// The region of a sketch's first rectangle.
+const R: &str = "r{c1[c4,c2],c2[c1,c3],c3[c2,c4],c4[c3,c1]}";
+
+/// A block 40 x 30 x 10 (the mock turns it as a box) on a two-axis lathe
+/// spinning up in 1.5 s: faced and roughed with tool 1, finished with
+/// tool 2.
+fn turned() -> Document<MockKernel> {
+    let mut doc = Document::new(MockKernel::default());
+    command(
+        &mut doc,
+        json!([
+            {"cmd": "sketch.create"},
+            {"cmd": "sketch.add_rectangle", "sketch": "F1", "corner": [0, 0], "width": 40, "height": 30},
+            {"cmd": "add_feature", "def": {"type": "extrude", "profiles": [{"sketch": "F1", "region": R}],
+              "extent": {"type": "distance", "distance": 10}, "operation": "new_body"}},
+            {"cmd": "cam_machine_put", "machine": {
+                "id": "lathe",
+                "machine": {
+                    "name": "Lathe", "controller": "fanuc_turning",
+                    "travel": {"min": [-5, 0, -300], "max": [150, 0, 200]},
+                    "spindle": {"min_rpm": 50, "max_rpm": 3000, "spin_up_seconds": 1.5,
+                                "nose_diameter": 0, "nose_length": 0},
+                    "max_feed": 5000, "rapid_feed": 20000,
+                    "lathe": {"turret_stations": 8, "chuck_diameter": 160, "chuck_length": 50}
+                },
+                "tools": {"tools": [
+                    {"number": 1, "name": "Roughing", "shape": {"kind": "turning", "nose_radius": 0.8},
+                     "diameter": 20, "flute_length": 3, "length": 30},
+                    {"number": 2, "name": "Finishing", "shape": {"kind": "turning", "nose_radius": 0.4},
+                     "diameter": 20, "flute_length": 3, "length": 30}
+                ]}}},
+            {"cmd": "cam_setup_add", "setup": {
+                "stock": {"kind": "around_bodies", "side": 2, "top": 1, "bottom": 5}}},
+            {"cmd": "cam_operation_add", "setup": 1, "operation": {"kind": {"type": "turn_face"}, "tool": 1}},
+            {"cmd": "cam_operation_add", "setup": 1, "operation": {"kind": {"type": "turn_rough", "side": "outside"}, "tool": 1}},
+            {"cmd": "cam_operation_add", "setup": 1, "operation": {"kind": {"type": "turn_finish", "side": "outside"}, "tool": 2}},
+        ]),
+    );
+    doc
+}
+
+#[test]
+fn a_lathe_setups_timeline_matches_generate_and_changes_at_the_turret() {
+    let mut doc = turned();
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let t = query(&doc, json!({"query": "cam_timeline", "setup": 1}));
+    assert_eq!(t["turning"], json!(true));
+    assert!(t["machine_origin"].is_null());
+    let ops = t["operations"].as_array().unwrap();
+    assert_eq!(ops.len(), 3, "{t}");
+    let made = generated["setups"][0]["operations"].as_array().unwrap();
+    for (timed, made) in ops.iter().zip(made) {
+        let minutes = made["duration"].as_f64().unwrap();
+        let seconds = timed["duration"].as_f64().unwrap();
+        assert!(
+            (seconds - minutes * 60.0).abs() < 1e-3,
+            "{}: {seconds} s, {minutes} min",
+            timed["name"]
+        );
+        // Feed moves carry the spindle's speed and the feed per rev.
+        let row = timed["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m[2] != json!("rapid"))
+            .unwrap();
+        assert_eq!(row.as_array().unwrap().len(), 9, "{row}");
+        let (feed, rpm, per_rev) = (
+            row[3].as_f64().unwrap(),
+            row[7].as_f64().unwrap(),
+            row[8].as_f64().unwrap(),
+        );
+        assert!((feed - rpm * per_rev).abs() < 1e-6);
+    }
+    let kinds: Vec<&str> = t["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "reposition",
+            "tool_change",
+            "spin_up",
+            "reposition",
+            "tool_change",
+            "spin_up",
+            "reposition"
+        ]
+    );
+    assert_eq!(t["events"][4]["change"], json!("controller"));
+    assert_eq!(
+        (t["tool_changes"].as_u64(), t["operator_stops"].as_u64()),
+        (Some(2), Some(0))
+    );
+}
+
+/// Applies a lathe answer's radii (whole or as changes).
+fn apply_radii(inner: &mut [i64], outer: &mut [i64], radii: &Value) {
+    apply(inner, &runs(&radii["inner"]));
+    apply(outer, &runs(&radii["outer"]));
+}
+
+#[test]
+fn a_lathe_session_gives_the_turned_section_anywhere_as_changes() {
+    let doc = turned();
+    let first = query(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "at": {"done": 0}}),
+    );
+    assert_eq!(first["turning"], json!(true));
+    assert_eq!(first["full"], json!(true));
+    let session = first["session"].as_u64().unwrap();
+    let total = first["moves"].as_u64().unwrap() as usize;
+    let n = first["section"].as_array().unwrap().len();
+    assert!(n > 100 && total > 5, "{n} nodes, {total} moves");
+    let mut inner = expand(&runs(&first["initial"]["inner"]));
+    let mut outer = expand(&runs(&first["initial"]["outer"]));
+    assert_eq!(inner.len(), n);
+    assert_eq!(
+        (
+            expand(&runs(&first["heights"]["inner"])),
+            expand(&runs(&first["heights"]["outer"]))
+        ),
+        (inner.clone(), outer.clone())
+    );
+    let places = [
+        (total / 2, 0.5),
+        (3, 0.0),
+        (total, 0.0),
+        (1, 0.25),
+        (total - 1, 1.0),
+    ];
+    for (done, fraction) in places {
+        let step = query(
+            &doc,
+            json!({"query": "cam_playback", "setup": 1, "session": session,
+                                      "at": {"done": done, "fraction": fraction}}),
+        );
+        assert_eq!(step["full"], json!(false));
+        apply_radii(&mut inner, &mut outer, &step["runs"]);
+        let whole = query(
+            &doc,
+            json!({"query": "cam_playback", "setup": 1, "at": {"done": done, "fraction": fraction}}),
+        );
+        let (wi, wo) = (
+            expand(&runs(&whole["heights"]["inner"])),
+            expand(&runs(&whole["heights"]["outer"])),
+        );
+        assert_eq!((&inner, &outer), (&wi, &wo), "at {done} + {fraction}");
+        assert_eq!(step["tip"], whole["tip"]);
+        assert_eq!(step["tip"][1], json!(0.0), "in the X-Z plane");
+        (inner, outer) = (wi, wo);
+    }
+    // The end is cam_simulate's turned stock, to the micrometre.
+    let end = query(&doc, json!({"query": "cam_playback", "setup": 1}));
+    let simulated = query(&doc, json!({"query": "cam_simulate", "setup": 1}));
+    let microns = |v: &Value| -> Vec<i64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| (x.as_f64().unwrap() * 1000.0).round() as i64)
+            .collect()
+    };
+    assert_eq!(
+        expand(&runs(&end["heights"]["outer"])),
+        microns(&simulated["stock"]["outer"])
+    );
+    assert_eq!(
+        expand(&runs(&end["heights"]["inner"])),
+        microns(&simulated["stock"]["inner"])
+    );
+    assert_eq!(end["left"], simulated["left"]);
+    assert_eq!(end["gouges"], simulated["gouges"]);
+    assert_eq!(
+        end["turret"].as_array().map(Vec::len),
+        simulated["turret"].as_array().map(Vec::len)
+    );
+}

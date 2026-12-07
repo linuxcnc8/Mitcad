@@ -4505,6 +4505,13 @@ private:
     QHash<int, double> diameters; // by operation id
     bool shaded = false;
     bool remainingLogged = false;
+    // A lathe setup's turned section (two axes for now): the nodes along
+    // the work Z and the radii shown; what is left at the end in words.
+    bool turning = false;
+    QJsonArray section;
+    std::vector<float> inner;
+    std::vector<float> outer;
+    QString turnedSummary;
   };
   std::optional<CamPlayerStock> m_camPlayerStock;
   QPointer<CamPlayerDock> m_camPlayer;

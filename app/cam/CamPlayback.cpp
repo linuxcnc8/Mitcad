@@ -31,10 +31,16 @@ QString coordinates(const Point3& p) {
       .arg(QString::number(p[0], 'f', 3), QString::number(p[1], 'f', 3), QString::number(p[2], 'f', 3));
 }
 
+// A lathe's: X as the program writes it, a diameter.
+QString latheCoordinates(const Point3& p) {
+  return QStringLiteral("X %1 (Ø)  Z %2").arg(QString::number(2.0 * p[0], 'f', 3), QString::number(p[2], 'f', 3));
+}
+
 } // namespace
 
 PlayerTimeline PlayerTimeline::of(const QJsonObject& timeline) {
   PlayerTimeline out;
+  out.turning = timeline.value(QStringLiteral("turning")).toBool();
   out.total = timeline.value(QStringLiteral("total")).toDouble();
   out.toolChanges = timeline.value(QStringLiteral("tool_changes")).toInt();
   out.operatorStops = timeline.value(QStringLiteral("operator_stops")).toInt();
@@ -64,6 +70,9 @@ PlayerTimeline PlayerTimeline::of(const QJsonObject& timeline) {
       timedMove.kind = m.at(2).toString();
       timedMove.feed = m.at(3).toDouble();
       timedMove.to = {m.at(4).toDouble(), m.at(5).toDouble(), m.at(6).toDouble()};
+      // Turning: [.., rpm, feed per rev], null for a rapid.
+      timedMove.rpm = m.at(7).toDouble();
+      timedMove.perRev = m.at(8).toDouble();
       timedMove.operation = index;
       timedMove.move = k;
       out.moves.push_back(timedMove);
@@ -84,6 +93,9 @@ PlayerTimeline PlayerTimeline::of(const QJsonObject& timeline) {
     event.change = e.value(QStringLiteral("change")).toString();
     event.rpm = e.value(QStringLiteral("rpm")).toDouble();
     event.z = e.value(QStringLiteral("z")).toDouble();
+    if (e.value(QStringLiteral("to")).isArray()) {
+      event.to = point(e.value(QStringLiteral("to")));
+    }
     out.events.push_back(event);
   }
   return out;
@@ -209,8 +221,8 @@ PlayerReadout readout(const PlayerTimeline& timeline, const PlayerPlace& place, 
   if (timeline.toolChanges > 0) {
     out.time += QLatin1Char(' ') + tr("+ %1 tool change(s)").arg(timeline.toolChanges);
   }
-  out.work = coordinates(tip);
-  if (timeline.machineOrigin) {
+  out.work = timeline.turning ? latheCoordinates(tip) : coordinates(tip);
+  if (timeline.machineOrigin && !timeline.turning) {
     const Point3& o = *timeline.machineOrigin;
     out.machine = coordinates({tip[0] + o[0], tip[1] + o[1], tip[2] + o[2]});
   } else {
@@ -237,10 +249,17 @@ PlayerReadout readout(const PlayerTimeline& timeline, const PlayerPlace& place, 
       out.feed = tr("Rapid %1 mm/min").arg(grouped(m.feed));
       out.action = tr("Rapid");
     } else {
-      out.feed = tr("F %1 mm/min").arg(grouped(m.feed));
-      out.action = m.kind == QStringLiteral("plunge") ? tr("Plunge")
-                   : m.kind == QStringLiteral("arc")  ? tr("Arc")
-                                                      : tr("Feed");
+      out.feed = m.perRev > 0.0 ? tr("F %1 mm/rev (%2 mm/min)").arg(QString::number(m.perRev, 'g', 4), grouped(m.feed))
+                                : tr("F %1 mm/min").arg(grouped(m.feed));
+      out.action = m.kind == QStringLiteral("plunge")   ? tr("Plunge")
+                   : m.kind == QStringLiteral("arc")    ? tr("Arc")
+                   : m.kind == QStringLiteral("thread") ? tr("Thread")
+                                                        : tr("Feed");
+    }
+    // Turning: the spindle's speed there (a constant surface speed's
+    // changes with the radius).
+    if (m.rpm > 0.0) {
+      out.spindle = tr("S %1 rpm").arg(grouped(m.rpm));
     }
   } else if (event != nullptr) {
     if (changing) {
@@ -254,6 +273,8 @@ PlayerReadout readout(const PlayerTimeline& timeline, const PlayerPlace& place, 
       out.action = tr("Retract");
     } else if (event->kind == QStringLiteral("park")) {
       out.action = tr("Park");
+    } else if (event->kind == QStringLiteral("reposition")) {
+      out.action = tr("To the tool change position");
     }
   } else if (place.atEnd) {
     out.action = tr("End");
@@ -262,6 +283,50 @@ PlayerReadout readout(const PlayerTimeline& timeline, const PlayerPlace& place, 
     out.action = tr("Start");
   }
   return out;
+}
+
+Point3 tipAt(const PlayerTimeline& timeline, const PlayerPlace& place, const Point3& answered) {
+  if (place.move >= 0) {
+    return answered;
+  }
+  const int count = static_cast<int>(timeline.moves.size());
+  // Where the last move ended (none before the first: the model's).
+  const bool started = place.done > 0 && place.done <= count;
+  Point3 at = started ? timeline.moves.at(static_cast<std::size_t>(place.done - 1)).to : answered;
+  const double lastEnd =
+      started ? timeline.moves.at(static_cast<std::size_t>(place.done - 1)).start +
+                    timeline.moves.at(static_cast<std::size_t>(place.done - 1)).duration
+              : 0.0;
+  // The events since the last move up to the time, in order: each takes
+  // the tool on.
+  for (const TimedEvent& e : timeline.events) {
+    if (e.start > place.time + kSame) {
+      break;
+    }
+    if (e.start + kSame < lastEnd) {
+      continue;
+    }
+    const double f =
+        e.duration > 0.0 ? std::clamp((place.time - e.start) / e.duration, 0.0, 1.0) : (place.time >= e.start ? 1.0 : 0.0);
+    if (e.kind == QStringLiteral("retract")) {
+      at[2] += (e.z - at[2]) * f;
+    } else if (e.kind == QStringLiteral("reposition") && e.to) {
+      for (int k = 0; k < 3; ++k) {
+        at[k] += ((*e.to)[k] - at[k]) * f;
+      }
+    }
+  }
+  // After a tool change the model's place (above the next operation's
+  // first point, or the change position): where the next move starts.
+  if (place.event >= 0) {
+    const TimedEvent& e = timeline.events.at(static_cast<std::size_t>(place.event));
+    if (e.kind == QStringLiteral("tool_change") || e.kind == QStringLiteral("spin_up")) {
+      return answered;
+    }
+  } else if (!place.atEnd && place.done < count) {
+    return answered;
+  }
+  return at;
 }
 
 QString playerLog(const PlayerTimeline& timeline, const PlayerPlace& place) {

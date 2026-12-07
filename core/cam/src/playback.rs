@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: MIT
 //! The stock at any place of a program, forwards and backwards
-//! (docs/cam.md "Simulation playback"): the program cut once to its end,
-//! the stock kept as **keyframes** every `interval` moves within a memory
-//! budget (twice as far apart, every other one dropped, when it is full);
-//! a seek takes the nearest keyframe at or before the place and cuts
-//! forward from it, or cuts on from where the last seek ended. The move
-//! in flight is cut to a share of its length on a copy.
+//! (docs/cam.md "Simulation playback").
 //!
-//! The moves are cut exactly as [`crate::stock::simulate`] cuts them (the
-//! same start of each operation, the same [`HeightMap::cut_move`]), so a
-//! seek gives the stock a straight run to that place gives, to the bit.
+//! [`Keyframes`] is the engine for any stock and any program: the program
+//! cut once to its end, the stock kept as **keyframes** every `interval`
+//! moves within a memory budget (twice as far apart, every other one
+//! dropped, when it is full); a seek takes the nearest keyframe at or
+//! before the place, or where the last seek ended when that is nearer, and
+//! cuts forward. What a program is and how its moves cut its stock is a
+//! [`Cuts`]: the milling programs' height map here ([`Playback`]), the
+//! turned section in `turning::playback`; a mill-turn's stock is another
+//! one, the engine the same.
+//!
+//! The milling moves are cut exactly as [`crate::stock::simulate`] cuts
+//! them (the same start of each operation, the same
+//! [`HeightMap::cut_move`]), so a seek gives the stock a straight run to
+//! that place gives, to the bit.
 
 use crate::program::Program;
 use crate::stock::{Cutter, HeightMap, RAPID_TOLERANCE, RapidCut, rapid_cut_message, rapid_legs};
@@ -17,7 +23,170 @@ use crate::toolpath::{Move, arc_sweep};
 
 pub type P3 = [f64; 3];
 
-/// A move of the program, with where it starts.
+/// A program's moves and how they cut its stock, for [`Keyframes`].
+pub trait Cuts {
+    /// The stock as cut.
+    type Stock: Clone;
+    /// A keyframe: the stock kept, without loss.
+    type Frame;
+    /// The moves of the program, in order.
+    fn moves(&self) -> usize;
+    /// Cuts the move `index` into `stock`, all of it.
+    fn cut(&self, stock: &mut Self::Stock, index: usize);
+    /// Cuts the first `fraction` (0 to 1) of the move `index`.
+    fn cut_part(&self, stock: &mut Self::Stock, index: usize, fraction: f64);
+    /// Where the tool's controlled point is `fraction` of the way through
+    /// the move `index` (work coordinates).
+    fn tip(&self, index: usize, fraction: f64) -> P3;
+    fn freeze(&self, stock: &Self::Stock) -> Self::Frame;
+    fn thaw(&self, frame: &Self::Frame, stock: &mut Self::Stock);
+    fn frame_bytes(frame: &Self::Frame) -> usize;
+}
+
+/// The first keyframes' spacing (moves) and the memory they may take.
+pub const FIRST_INTERVAL: usize = 32;
+pub const DEFAULT_BUDGET: usize = 256 * 1024 * 1024;
+
+/// Why a playback was not built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stopped;
+
+/// The stock of a program at any place: the engine (the module's
+/// documentation).
+#[derive(Clone, Debug)]
+pub struct Keyframes<C: Cuts> {
+    pub cuts: C,
+    initial: C::Stock,
+    /// (moves cut before it, the stock then)
+    frames: Vec<(usize, C::Frame)>,
+    interval: usize,
+    budget: usize,
+    /// The stock after `cursor_done` moves.
+    cursor: C::Stock,
+    cursor_done: usize,
+    /// The stock at the end.
+    pub end: C::Stock,
+}
+
+impl<C: Cuts> Keyframes<C> {
+    /// Cuts the program out of `stock` to its end with `cut_counted` (which
+    /// cuts the move as [`Cuts::cut`] does and notes what it finds),
+    /// keeping keyframes within `budget` bytes; `progress(done, total)`
+    /// after each move says whether to go on (false: stopped, nothing
+    /// kept).
+    pub fn build(
+        cuts: C,
+        stock: C::Stock,
+        budget: usize,
+        mut cut_counted: impl FnMut(&C, &mut C::Stock, usize),
+        mut progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Self, Stopped> {
+        let total = cuts.moves();
+        let mut map = stock.clone();
+        let mut keys = Keyframes {
+            cuts,
+            cursor: stock.clone(),
+            end: stock.clone(),
+            initial: stock,
+            frames: Vec::new(),
+            interval: FIRST_INTERVAL,
+            budget,
+            cursor_done: 0,
+        };
+        for index in 0..total {
+            cut_counted(&keys.cuts, &mut map, index);
+            let done = index + 1;
+            if done % keys.interval == 0 && done < total {
+                let frame = keys.cuts.freeze(&map);
+                keys.keep(done, frame);
+            }
+            if !progress(done, total) {
+                return Err(Stopped);
+            }
+        }
+        keys.end = map;
+        Ok(keys)
+    }
+
+    fn keep(&mut self, done: usize, frame: C::Frame) {
+        self.frames.push((done, frame));
+        while self.keyframe_bytes() > self.budget && self.interval < usize::MAX / 2 {
+            self.interval *= 2;
+            let interval = self.interval;
+            self.frames.retain(|(d, _)| d % interval == 0);
+        }
+    }
+
+    pub fn moves(&self) -> usize {
+        self.cuts.moves()
+    }
+
+    /// The keyframes kept and how far apart (moves).
+    pub fn keyframes(&self) -> (usize, usize) {
+        (self.frames.len(), self.interval)
+    }
+
+    /// The bytes the keyframes take.
+    pub fn keyframe_bytes(&self) -> usize {
+        self.frames.iter().map(|(_, f)| C::frame_bytes(f)).sum()
+    }
+
+    pub fn initial(&self) -> &C::Stock {
+        &self.initial
+    }
+
+    /// The stock after `done` moves (all, when more).
+    pub fn seek(&mut self, done: usize) -> &C::Stock {
+        let done = done.min(self.moves());
+        if done < self.cursor_done || done - self.cursor_done > self.interval {
+            // The nearest start at or before the place: a keyframe, the
+            // stock before the cut, or the cursor when it is nearer.
+            let frame = self.frames.iter().rev().find(|(d, _)| *d <= done);
+            let best = frame.map_or(0, |(d, _)| *d);
+            if !(self.cursor_done <= done && self.cursor_done >= best) {
+                match frame {
+                    Some((_, f)) => self.cuts.thaw(f, &mut self.cursor),
+                    None => self.cursor = self.initial.clone(),
+                }
+                self.cursor_done = best;
+            }
+        }
+        while self.cursor_done < done {
+            self.cuts.cut(&mut self.cursor, self.cursor_done);
+            self.cursor_done += 1;
+        }
+        &self.cursor
+    }
+
+    /// The stock with `done` moves cut and the next one cut over
+    /// `fraction` of its way (0 to 1), and where the tool's controlled
+    /// point is then (after the last move: where it ended).
+    pub fn seek_partial(&mut self, done: usize, fraction: f64) -> (C::Stock, P3) {
+        let fraction = if fraction.is_finite() {
+            fraction.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mut stock = self.seek(done).clone();
+        let total = self.moves();
+        if done >= total {
+            let tip = if total > 0 {
+                self.cuts.tip(total - 1, 1.0)
+            } else {
+                [0.0; 3]
+            };
+            return (stock, tip);
+        }
+        if fraction > 0.0 {
+            self.cuts.cut_part(&mut stock, done, fraction);
+        }
+        (stock, self.cuts.tip(done, fraction))
+    }
+}
+
+// --- Milling: the height map. ---
+
+/// A milling move of the program, with where it starts.
 #[derive(Clone, Debug)]
 struct Step {
     operation: usize,
@@ -27,16 +196,45 @@ struct Step {
     m: Move,
 }
 
+/// A milling program's moves on the height map.
+#[derive(Clone, Debug)]
+pub struct MillCuts {
+    steps: Vec<Step>,
+    cutters: Vec<Cutter>,
+}
+
 /// The heights of a keyframe, without loss: runs of equal values.
 #[derive(Clone, Debug)]
-struct Frame {
-    /// Moves cut before it.
-    done: usize,
+pub struct MillFrame {
     runs: Vec<(f64, u32)>,
 }
 
-impl Frame {
-    fn of(done: usize, map: &HeightMap) -> Frame {
+impl Cuts for MillCuts {
+    type Stock = HeightMap;
+    type Frame = MillFrame;
+
+    fn moves(&self) -> usize {
+        self.steps.len()
+    }
+
+    fn cut(&self, stock: &mut HeightMap, index: usize) {
+        let step = &self.steps[index];
+        stock.cut_move(&self.cutters[step.cutter], step.from, &step.m);
+    }
+
+    fn cut_part(&self, stock: &mut HeightMap, index: usize, fraction: f64) {
+        let step = &self.steps[index];
+        if let Some(part) = partial_move(step.from, &step.m, fraction) {
+            stock.cut_move(&self.cutters[step.cutter], step.from, &part);
+        }
+    }
+
+    fn tip(&self, index: usize, fraction: f64) -> P3 {
+        let step = &self.steps[index];
+        partial_move(step.from, &step.m, fraction.clamp(0.0, 1.0)).map_or(step.from, |m| m.to())
+    }
+
+    fn freeze(&self, map: &HeightMap) -> MillFrame {
         let mut runs: Vec<(f64, u32)> = Vec::new();
         for &z in &map.z {
             match runs.last_mut() {
@@ -44,49 +242,33 @@ impl Frame {
                 _ => runs.push((z, 1)),
             }
         }
-        Frame { done, runs }
+        MillFrame { runs }
     }
 
-    fn bytes(&self) -> usize {
-        self.runs.len() * std::mem::size_of::<(f64, u32)>()
-    }
-
-    fn restore(&self, map: &mut HeightMap) {
+    fn thaw(&self, frame: &MillFrame, map: &mut HeightMap) {
         let mut k = 0;
-        for &(v, n) in &self.runs {
+        for &(v, n) in &frame.runs {
             let n = n as usize;
             map.z[k..k + n].fill(v);
             k += n;
         }
     }
+
+    fn frame_bytes(frame: &MillFrame) -> usize {
+        frame.runs.len() * std::mem::size_of::<(f64, u32)>()
+    }
 }
 
-/// The first keyframes' spacing (moves) and the memory they may take.
-pub const FIRST_INTERVAL: usize = 32;
-pub const DEFAULT_BUDGET: usize = 256 * 1024 * 1024;
-
-/// A program's stock at any place.
+/// A milling program's stock at any place.
 #[derive(Clone, Debug)]
 pub struct Playback {
-    steps: Vec<Step>,
-    cutters: Vec<Cutter>,
-    initial: HeightMap,
-    frames: Vec<Frame>,
-    interval: usize,
-    budget: usize,
-    /// The stock after `cursor_done` moves.
-    cursor: HeightMap,
-    cursor_done: usize,
+    keys: Keyframes<MillCuts>,
     /// The program's rapids into the stock and the volume it takes off.
     pub rapid_cuts: Vec<RapidCut>,
     pub removed: f64,
     /// The stock at the end.
     pub end: HeightMap,
 }
-
-/// Why a playback was not built.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stopped;
 
 impl Playback {
     /// Cuts the program out of `stock` to its end, keeping keyframes
@@ -96,7 +278,7 @@ impl Playback {
         program: &Program,
         stock: HeightMap,
         budget: usize,
-        mut progress: impl FnMut(usize, usize) -> bool,
+        progress: impl FnMut(usize, usize) -> bool,
     ) -> Result<Playback, Stopped> {
         let mut steps = Vec::new();
         let mut cutters = Vec::new();
@@ -126,111 +308,84 @@ impl Playback {
             }
             previous = Some((op.tool.number, at));
         }
-        let total = steps.len();
-        let (stock_grid, stock_bottom) = (stock.grid, stock.bottom);
-        let mut playback = Playback {
-            steps,
-            cutters,
-            cursor: stock.clone(),
-            initial: stock,
-            frames: Vec::new(),
-            interval: FIRST_INTERVAL,
+        let mut rapid_cuts = Vec::new();
+        let mut removed = 0.0;
+        let keys = Keyframes::build(
+            MillCuts { steps, cutters },
+            stock,
             budget,
-            cursor_done: 0,
-            rapid_cuts: Vec::new(),
-            removed: 0.0,
-            end: HeightMap {
-                grid: stock_grid,
-                bottom: stock_bottom,
-                z: Vec::new(),
+            |cuts, map, index| {
+                let step = &cuts.steps[index];
+                let removals = map.cut_move(&cuts.cutters[step.cutter], step.from, &step.m);
+                let rapid = matches!(step.m, Move::Rapid { .. });
+                let to = step.m.to();
+                let legs = if rapid {
+                    rapid_legs(step.from, to)
+                } else {
+                    vec![(step.from, to)]
+                };
+                for (leg, removal) in removals.iter().enumerate() {
+                    removed += removal.volume;
+                    if rapid && removal.cut(RAPID_TOLERANCE) {
+                        let (a, b) = legs.get(leg).copied().unwrap_or((step.from, to));
+                        let s = removal.first.unwrap_or(0.0);
+                        rapid_cuts.push(RapidCut {
+                            message: String::new(),
+                            operation: step.operation,
+                            move_index: step.move_index,
+                            leg,
+                            depth: removal.depth,
+                            at: std::array::from_fn(|k| a[k] + (b[k] - a[k]) * s),
+                        });
+                    }
+                }
             },
-        };
-        let mut map = playback.initial.clone();
-        for done in 0..total {
-            playback.cut(&mut map, done, true);
-            let done = done + 1;
-            if done % playback.interval == 0 && done < total {
-                playback.keep(Frame::of(done, &map));
-            }
-            if !progress(done, total) {
-                return Err(Stopped);
-            }
-        }
-        playback.end = map;
-        Ok(playback)
+            progress,
+        )?;
+        let end = keys.end.clone();
+        Ok(Playback {
+            keys,
+            rapid_cuts,
+            removed,
+            end,
+        })
     }
 
     /// The moves of the program.
     pub fn moves(&self) -> usize {
-        self.steps.len()
+        self.keys.moves()
     }
 
     /// The keyframes kept and how far apart (moves).
     pub fn keyframes(&self) -> (usize, usize) {
-        (self.frames.len(), self.interval)
+        self.keys.keyframes()
     }
 
     /// The bytes the keyframes take.
     pub fn keyframe_bytes(&self) -> usize {
-        self.frames.iter().map(Frame::bytes).sum()
+        self.keys.keyframe_bytes()
     }
 
     pub fn initial(&self) -> &HeightMap {
-        &self.initial
+        self.keys.initial()
     }
 
     /// The operation and move index of the move `index` of the program.
     pub fn place(&self, index: usize) -> Option<(usize, usize)> {
-        self.steps.get(index).map(|s| (s.operation, s.move_index))
+        self.keys
+            .cuts
+            .steps
+            .get(index)
+            .map(|s| (s.operation, s.move_index))
     }
 
     /// The index in the program of an operation's move.
     pub fn index_of(&self, operation: usize, move_index: usize) -> Option<usize> {
-        self.steps
+        self.keys
+            .cuts
+            .steps
             .iter()
             .position(|s| s.operation == operation && s.move_index == move_index)
-    }
-
-    fn keep(&mut self, frame: Frame) {
-        self.frames.push(frame);
-        while self.keyframe_bytes() > self.budget && self.interval < usize::MAX / 2 {
-            self.interval *= 2;
-            let interval = self.interval;
-            self.frames.retain(|f| f.done % interval == 0);
-        }
-    }
-
-    /// Cuts the move `index` into `map`; while building, its rapid cuts and
-    /// volume are counted.
-    fn cut(&mut self, map: &mut HeightMap, index: usize, count: bool) {
-        let step = &self.steps[index];
-        let removals = map.cut_move(&self.cutters[step.cutter], step.from, &step.m);
-        if !count {
-            return;
-        }
-        let rapid = matches!(step.m, Move::Rapid { .. });
-        let to = step.m.to();
-        let legs = if rapid {
-            rapid_legs(step.from, to)
-        } else {
-            vec![(step.from, to)]
-        };
-        let (operation, move_index) = (step.operation, step.move_index);
-        for (leg, removal) in removals.iter().enumerate() {
-            self.removed += removal.volume;
-            if rapid && removal.cut(RAPID_TOLERANCE) {
-                let (a, b) = legs.get(leg).copied().unwrap_or((step.from, to));
-                let s = removal.first.unwrap_or(0.0);
-                self.rapid_cuts.push(RapidCut {
-                    message: String::new(),
-                    operation,
-                    move_index,
-                    leg,
-                    depth: removal.depth,
-                    at: std::array::from_fn(|k| a[k] + (b[k] - a[k]) * s),
-                });
-            }
-        }
     }
 
     /// Names the rapid cuts' operations (`names` by operation index).
@@ -242,63 +397,18 @@ impl Playback {
 
     /// The stock after `done` moves (all, when more).
     pub fn seek(&mut self, done: usize) -> &HeightMap {
-        let done = done.min(self.steps.len());
-        if done < self.cursor_done || done - self.cursor_done > self.interval {
-            // The nearest start at or before the place: a keyframe, the
-            // stock before the cut, or the cursor when it is nearer.
-            let frame = self.frames.iter().rev().find(|f| f.done <= done);
-            let best = frame.map_or(0, |f| f.done);
-            if !(self.cursor_done <= done && self.cursor_done >= best) {
-                match frame {
-                    Some(f) => f.restore(&mut self.cursor),
-                    None => self.cursor.z.copy_from_slice(&self.initial.z),
-                }
-                self.cursor_done = best;
-            }
-        }
-        // Cut outside `self`: `cut` reads the steps.
-        let empty = HeightMap {
-            grid: self.initial.grid,
-            bottom: self.initial.bottom,
-            z: Vec::new(),
-        };
-        let mut cursor = std::mem::replace(&mut self.cursor, empty);
-        while self.cursor_done < done {
-            self.cut(&mut cursor, self.cursor_done, false);
-            self.cursor_done += 1;
-        }
-        self.cursor = cursor;
-        &self.cursor
+        self.keys.seek(done)
     }
 
     /// The stock with `done` moves cut and the next one cut over
     /// `fraction` of its way (0 to 1), and where the tool's tip is then.
     pub fn seek_partial(&mut self, done: usize, fraction: f64) -> (HeightMap, P3) {
-        let fraction = if fraction.is_finite() {
-            fraction.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let mut map = self.seek(done).clone();
-        let Some(step) = self.steps.get(done) else {
-            let tip = self.steps.last().map_or([0.0; 3], |s| s.m.to());
-            return (map, tip);
-        };
-        let part = partial_move(step.from, &step.m, fraction);
-        let tip = part.as_ref().map_or(step.from, Move::to);
-        if let Some(part) = part {
-            map.cut_move(&self.cutters[step.cutter], step.from, &part);
-        }
-        (map, tip)
+        self.keys.seek_partial(done, fraction)
     }
 
     /// Where the tip is `fraction` of the way through the move `index`.
     pub fn tip(&self, index: usize, fraction: f64) -> Option<P3> {
-        let step = self.steps.get(index)?;
-        Some(
-            partial_move(step.from, &step.m, fraction.clamp(0.0, 1.0))
-                .map_or(step.from, |m| m.to()),
-        )
+        (index < self.moves()).then(|| self.keys.cuts.tip(index, fraction))
     }
 }
 

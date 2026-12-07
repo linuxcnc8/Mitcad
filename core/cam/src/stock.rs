@@ -628,43 +628,13 @@ impl HeightMap {
     /// The heights to the micrometre as runs over the nodes in their order:
     /// pairs of `height` (µm) and `count`.
     pub fn runs(&self) -> Vec<i64> {
-        let mut out: Vec<i64> = Vec::new();
-        for &z in &self.z {
-            let v = microns(z);
-            let n = out.len();
-            if n >= 2 && out[n - 2] == v && out[n - 1] > 0 {
-                out[n - 1] += 1;
-            } else {
-                out.push(v);
-                out.push(1);
-            }
-        }
-        out
+        value_runs(&self.z)
     }
 
     /// The heights changed since `before` (the same grid) as runs: pairs of
     /// `height` (µm) and `count`, or `0` and `-count` for nodes unchanged.
     pub fn runs_since(&self, before: &HeightMap) -> Vec<i64> {
-        let mut out: Vec<i64> = Vec::new();
-        for (k, &z) in self.z.iter().enumerate() {
-            let v = microns(z);
-            let same = before.z.get(k).is_some_and(|&b| microns(b) == v);
-            let n = out.len();
-            if same {
-                if n >= 2 && out[n - 1] < 0 {
-                    out[n - 1] -= 1;
-                } else {
-                    out.push(0);
-                    out.push(-1);
-                }
-            } else if n >= 2 && out[n - 2] == v && out[n - 1] > 0 {
-                out[n - 1] += 1;
-            } else {
-                out.push(v);
-                out.push(1);
-            }
-        }
-        out
+        value_runs_since(&self.z, &before.z)
     }
 
     /// Applies runs of [`HeightMap::runs`] or [`HeightMap::runs_since`].
@@ -695,6 +665,48 @@ impl HeightMap {
 
 fn microns(z: f64) -> i64 {
     (z * MICRONS).round() as i64
+}
+
+/// Values (mm) to the micrometre as runs in their order: pairs of `value`
+/// (µm) and `count` (the heights of a stock, the radii of a turned one).
+pub fn value_runs(values: &[f64]) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    for &z in values {
+        let v = microns(z);
+        let n = out.len();
+        if n >= 2 && out[n - 2] == v && out[n - 1] > 0 {
+            out[n - 1] += 1;
+        } else {
+            out.push(v);
+            out.push(1);
+        }
+    }
+    out
+}
+
+/// The values changed since `before` (as many) as runs: pairs of `value`
+/// (µm) and `count`, or `0` and `-count` for values unchanged.
+pub fn value_runs_since(values: &[f64], before: &[f64]) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    for (k, &z) in values.iter().enumerate() {
+        let v = microns(z);
+        let same = before.get(k).is_some_and(|&b| microns(b) == v);
+        let n = out.len();
+        if same {
+            if n >= 2 && out[n - 1] < 0 {
+                out[n - 1] -= 1;
+            } else {
+                out.push(0);
+                out.push(-1);
+            }
+        } else if n >= 2 && out[n - 2] == v && out[n - 1] > 0 {
+            out[n - 1] += 1;
+        } else {
+            out.push(v);
+            out.push(1);
+        }
+    }
+    out
 }
 
 /// A place in a program: an operation's index and a move's index in its

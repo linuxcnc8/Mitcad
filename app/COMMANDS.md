@@ -12603,7 +12603,23 @@ every program starts with the same notice as comments.
   readouts, as below. Each time is logged ("CAM player at 12.3 s of
   45.6: Pocket 1, move 12 of 40"); closing it takes the tool and the stock
   away ("CAM simulate closed").
-- **Simulate of a lathe setup** (`CamSimulateDialog`, beside the view):
+- **A lathe setup in the player** (two axes for now): the same dock and
+  transport over the turned section, drawn revolved about the spindle
+  axis as each time has cut it ("CAM stock: Setup 1, turned section of
+  1201 nodes, 4 keyframes 32 moves apart", "CAM turned stock: Setup 1:
+  left 0.02, 0 gouge(s), 0 rapid cut(s)"). The readouts as the program
+  writes them: X as a diameter ("X 24.000 (Ø)  Z -3.000"), the feed per
+  revolution with its mm/min ("F 0.25 mm/rev (900 mm/min)"), the
+  spindle's speed of the move (a constant surface speed's changes with
+  the diameter), Thread for a threading pass, and "To the tool change
+  position" for the rapid there before each tool change and at the end;
+  the machine coordinates are not shown yet. The turret's body and the
+  zones round the tool are drawn per operation as in Simulate's window.
+  At the end the words say what is left over the part and whether a tool
+  cut into it.
+- **Simulate of a lathe setup with live tools or the sub-spindle**
+  (`CamSimulateDialog`, beside the view, until mill-turn plays in the
+  player):
   the setup's toolpaths (all its operations computed now) as the tool
   tip's places along the moves; the slider and **Play** move the tool,
   drawn as a cylinder of its diameter along the work's Z in the `Handle`

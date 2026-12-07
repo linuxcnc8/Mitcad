@@ -199,6 +199,7 @@ fn the_same_tool_links_straight_and_a_new_one_retracts_changes_and_spins_up() {
             Event::ToolChange { .. } => "change",
             Event::SpinUp { .. } => "spin_up",
             Event::Park { .. } => "park",
+            Event::Reposition { .. } => "reposition",
         })
         .collect();
     assert_eq!(

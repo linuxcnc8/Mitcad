@@ -177,6 +177,71 @@ void wordsTests() {
         QStringLiteral("CAM player at 12.8 s of 12.9: Drill 1, after its last move"));
 }
 
+// A lathe's: T1 from the change position (40, 50) faces at 0.2 mm/rev,
+// then the rapid back to the change position at the end.
+QJsonObject latheJson() {
+  QJsonArray face{QJsonArray{0.0, 0.5, QStringLiteral("rapid"), 20000, 22.0, 0.0, 1.0, QJsonValue(), QJsonValue()},
+                  QJsonArray{0.5, 2.0, QStringLiteral("line"), 300, -0.8, 0.0, 1.0, 1500, 0.2}};
+  QJsonObject op{{QStringLiteral("id"), 2},
+                 {QStringLiteral("name"), QStringLiteral("Turn Facing 1")},
+                 {QStringLiteral("tool"), QJsonObject{{QStringLiteral("number"), 1},
+                                                      {QStringLiteral("name"), QStringLiteral("Roughing")}}},
+                 {QStringLiteral("spindle_rpm"), 3000},
+                 {QStringLiteral("start"), 0.0},
+                 {QStringLiteral("moves"), face}};
+  QJsonArray events{
+      QJsonObject{{QStringLiteral("kind"), QStringLiteral("reposition")}, {QStringLiteral("start"), 0.0},
+                  {QStringLiteral("duration"), 0.0}, {QStringLiteral("to"), QJsonArray{40.0, 0.0, 50.0}}},
+      QJsonObject{{QStringLiteral("kind"), QStringLiteral("tool_change")}, {QStringLiteral("start"), 0.0},
+                  {QStringLiteral("duration"), 0.0}, {QStringLiteral("tool"), 1},
+                  {QStringLiteral("name"), QStringLiteral("Roughing")}, {QStringLiteral("change"), QStringLiteral("controller")}},
+      QJsonObject{{QStringLiteral("kind"), QStringLiteral("reposition")}, {QStringLiteral("start"), 2.5},
+                  {QStringLiteral("duration"), 1.0}, {QStringLiteral("to"), QJsonArray{40.0, 0.0, 50.0}}}};
+  return {{QStringLiteral("turning"), true},           {QStringLiteral("total"), 3.5},
+          {QStringLiteral("tool_changes"), 1},         {QStringLiteral("operator_stops"), 0},
+          {QStringLiteral("machine_origin"), QJsonValue()}, {QStringLiteral("operations"), QJsonArray{op}},
+          {QStringLiteral("events"), events}};
+}
+
+void latheTests() {
+  const PlayerTimeline t = PlayerTimeline::of(latheJson());
+  CHECK(t.turning);
+  CHECK(t.moves.at(1).rpm == 1500.0 && near(t.moves.at(1).perRev, 0.2));
+  CHECK(t.events.at(0).to.has_value());
+  // Facing: X as a diameter, the feed per rev, the speed at the radius.
+  auto r = mitcad::cam::readout(t, t.at(1.0), {10.0, 0.0, 1.0});
+  CHECK(r.work == QStringLiteral("X 20.000 (Ø)  Z 1.000"));
+  CHECK(r.machine == QStringLiteral("—"));
+  CHECK(r.feed == QStringLiteral("F 0.2 mm/rev (300 mm/min)"));
+  CHECK(r.spindle.startsWith(QStringLiteral("S 1")) && r.spindle.endsWith(QStringLiteral("500 rpm")));
+  CHECK(r.action == QStringLiteral("Feed"));
+  // Back to the change position at the end: halfway there, then there.
+  const PlayerPlace half = t.at(3.0);
+  CHECK(half.event == 2);
+  const mitcad::cam::Point3 mid = mitcad::cam::tipAt(t, half, {0.0, 0.0, 0.0});
+  CHECK(near(mid[0], (-0.8 + 40.0) / 2.0) && near(mid[2], (1.0 + 50.0) / 2.0));
+  CHECK(mitcad::cam::readout(t, half, mid).action == QStringLiteral("To the tool change position"));
+  const mitcad::cam::Point3 end = mitcad::cam::tipAt(t, t.at(3.5), {0.0, 0.0, 0.0});
+  CHECK(near(end[0], 40.0) && near(end[2], 50.0));
+  // On a move: the model's.
+  const mitcad::cam::Point3 on = mitcad::cam::tipAt(t, t.at(1.0), {7.0, 0.0, 1.0});
+  CHECK(near(on[0], 7.0));
+}
+
+void millingTipTests() {
+  const PlayerTimeline t = PlayerTimeline::of(timelineJson(true));
+  // Up the retract after Contour 1 (from Z -2 to 15): halfway at 9.58.
+  const mitcad::cam::Point3 up = mitcad::cam::tipAt(t, t.at(9.58), {1.0, 1.0, 1.0});
+  CHECK(near(up[0], 60.0) && near(up[2], -2.0 + (15.0 + 2.0) * 0.5));
+  // The spin-up after the change: the model's place (above the drill's
+  // first point).
+  const mitcad::cam::Point3 waiting = mitcad::cam::tipAt(t, t.at(10.0), {100.0, 0.0, 15.0});
+  CHECK(near(waiting[0], 100.0));
+  // At the end: up at the safe height over the last point.
+  const mitcad::cam::Point3 end = mitcad::cam::tipAt(t, t.at(12.91), {0.0, 0.0, 0.0});
+  CHECK(near(end[0], 100.0) && near(end[2], 15.0));
+}
+
 } // namespace
 
 int camPlayerTests() {
@@ -185,6 +250,8 @@ int camPlayerTests() {
   placeTests();
   jumpTests();
   wordsTests();
+  latheTests();
+  millingTipTests();
   return failures;
 }
 MITCAD_UNIT_TEST(camPlayerTests);

@@ -36,6 +36,8 @@ pub enum MoveKind {
     Plunge,
     /// An arc or a helix.
     Arc,
+    /// A turning thread's pass, synchronised with the spindle.
+    Thread,
 }
 
 /// A move of an operation on the timeline.
@@ -51,6 +53,14 @@ pub struct TimedMove {
     pub feed: f64,
     /// Where it ends, work coordinates (mm).
     pub to: P3,
+    /// The spindle's speed during it (rpm) when the feed is per
+    /// revolution (turning: at the move's mean radius, a constant surface
+    /// speed under its limit); none for a rapid and in milling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rpm: Option<f64>,
+    /// The feed per revolution (mm/rev; a thread's lead) in turning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub per_rev: Option<f64>,
 }
 
 /// How a tool is changed.
@@ -91,6 +101,9 @@ pub enum Event {
     /// To the machine's park position at the end (time known only with
     /// the work zero's machine position).
     Park { start: f64, duration: f64 },
+    /// A rapid to a place the post goes to by itself: a lathe's tool change
+    /// position before a change and at the end (`to`, work coordinates).
+    Reposition { start: f64, duration: f64, to: P3 },
 }
 
 impl Event {
@@ -99,7 +112,8 @@ impl Event {
             Event::Retract { duration, .. }
             | Event::ToolChange { duration, .. }
             | Event::SpinUp { duration, .. }
-            | Event::Park { duration, .. } => duration,
+            | Event::Park { duration, .. }
+            | Event::Reposition { duration, .. } => duration,
         }
     }
 }
@@ -282,6 +296,8 @@ pub fn timeline(program: &Program, settings: &TimelineSettings) -> Timeline {
                 kind: kind_of(at, m),
                 feed,
                 to: m.to(),
+                rpm: None,
+                per_rev: None,
             });
             now += took;
             at = Some(m.to());
@@ -320,8 +336,22 @@ pub fn timeline(program: &Program, settings: &TimelineSettings) -> Timeline {
         }
     }
 
+    let tools = tool_times(&operations);
+    Timeline {
+        total: now,
+        tool_changes,
+        operator_stops,
+        operations,
+        events,
+        tools,
+    }
+}
+
+/// Each tool's share: its operations' links and moves, in the order the
+/// tools come.
+pub(crate) fn tool_times(operations: &[TimedOperation]) -> Vec<ToolTime> {
     let mut tools: Vec<ToolTime> = Vec::new();
-    for op in &operations {
+    for op in operations {
         let time = op.link + op.duration;
         match tools.iter_mut().find(|t| t.tool == op.tool) {
             Some(t) => {
@@ -336,14 +366,7 @@ pub fn timeline(program: &Program, settings: &TimelineSettings) -> Timeline {
             }),
         }
     }
-    Timeline {
-        total: now,
-        tool_changes,
-        operator_stops,
-        operations,
-        events,
-        tools,
-    }
+    tools
 }
 
 #[cfg(test)]

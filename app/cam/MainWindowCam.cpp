@@ -4954,9 +4954,16 @@ void MainWindow::simulateCam(int setup) {
     return;
   }
   const cam::WorkFrame frame = cam::WorkFrame::of(answer.value(QStringLiteral("work")).toObject());
-  // A milling setup plays in the player dock (cam/MainWindowCamPlayer.cpp);
-  // a lathe setup in Simulate's window, as before.
-  if (!answer.value(QStringLiteral("turning")).toBool()) {
+  // A milling setup and a lathe setup turning in X and Z play in the
+  // player dock (cam/MainWindowCamPlayer.cpp); a lathe setup with live
+  // tools or the sub-spindle in Simulate's window until mill-turn plays
+  // there too.
+  bool millTurn = false;
+  for (const QJsonValue& value : answer.value(QStringLiteral("operations")).toArray()) {
+    const QJsonObject op = value.toObject();
+    millTurn = millTurn || op.contains(QStringLiteral("live")) || op.value(QStringLiteral("sub_spindle")).toBool();
+  }
+  if (!millTurn) {
     playCam(id, json, answer, frame);
     return;
   }

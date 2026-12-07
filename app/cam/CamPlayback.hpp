@@ -25,9 +25,11 @@ struct TimedMove {
   double duration = 0.0;
   int operation = 0; // index into PlayerTimeline::operations
   int move = 0;      // in its operation
-  QString kind;      // rapid, line, plunge, arc
+  QString kind;      // rapid, line, plunge, arc, thread
   double feed = 0.0; // mm/min
   Point3 to{0.0, 0.0, 0.0};
+  double rpm = 0.0;    // turning: the spindle's speed during it; 0 none
+  double perRev = 0.0; // turning: the feed per revolution (a thread's lead); 0 none
 };
 
 struct TimedOperation {
@@ -43,7 +45,7 @@ struct TimedOperation {
 };
 
 // What the post writes between the moves: retract, tool_change, spin_up,
-// park.
+// park, reposition (a lathe's rapid to its tool change position, `to`).
 struct TimedEvent {
   QString kind;
   double start = 0.0;
@@ -53,6 +55,7 @@ struct TimedEvent {
   QString change; // manual, controller, program
   double rpm = 0.0;
   double z = 0.0; // a retract's height
+  std::optional<Point3> to; // a reposition's end
 };
 
 // The place a time is at.
@@ -67,6 +70,7 @@ struct PlayerPlace {
 };
 
 struct PlayerTimeline {
+  bool turning = false; // a lathe setup's: X a radius, written as a diameter
   double total = 0.0;
   int toolChanges = 0;
   int operatorStops = 0;
@@ -95,15 +99,22 @@ QString timeText(double seconds);
 // The readouts' words at a place, the tip in work coordinates.
 struct PlayerReadout {
   QString time;      // "1:05.3 / 12:40.0 + 3 tool changes"
-  QString work;      // "X 12.000  Y -3.500  Z 2.000"
+  QString work;      // "X 12.000  Y -3.500  Z 2.000"; a lathe's "X 24.000 (Ø)  Z -3.000"
   QString machine;   // the same in machine coordinates; "—" not known
-  QString feed;      // "F 800 mm/min", "Rapid 6,000 mm/min", "—"
+  QString feed;      // "F 800 mm/min", "F 0.25 mm/rev (900 mm/min)", "Rapid 6,000 mm/min", "—"
   QString spindle;   // "S 9,000 rpm", "—"
   QString tool;      // "T3 6 mm end mill"
   QString operation; // "Pocket 1, move 12 of 40"
   QString action;    // "Feed", "Plunge", "Tool change (by hand)", "End"…
 };
 PlayerReadout readout(const PlayerTimeline& timeline, const PlayerPlace& place, const Point3& tip);
+
+// Where the tool is at a place: `answered`, the model's (on a move and
+// before one), or between the operations where the moves and the post
+// take it: up the retract from where the last move ended (milling), along
+// the rapid to the change position (turning), and at the end where the
+// last of them left it.
+Point3 tipAt(const PlayerTimeline& timeline, const PlayerPlace& place, const Point3& answered);
 
 // "CAM player at 12.3 s of 45.6: Pocket 1, move 12 of 40", for the UI
 // tests.

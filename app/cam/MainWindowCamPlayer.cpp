@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Simulate of a milling setup (docs/cam.md "Simulation playback",
-// MainWindow.hpp playCam): the player dock over the setup's timeline, the
-// stock at the player's time from the model's playback session, the tool
-// where the time has it, the readouts. A lathe setup keeps Simulate's
-// window (MainWindowCam.cpp, MainWindowCamStock.cpp).
+// Simulate in the player (docs/cam.md "Simulation playback", MainWindow.hpp
+// playCam): the player dock over the setup's timeline, the stock at the
+// player's time from the model's playback session (a milling setup's
+// height map, a lathe setup's turned section), the tool where the time has
+// it, a lathe's turret and zones, the readouts. A lathe setup with live
+// tools or the sub-spindle keeps Simulate's window until mill-turn plays
+// here (MainWindowCam.cpp, MainWindowCamStock.cpp).
 //
 // Messages a person sees say what is wrong in words; the log lines carry
 // the numbers UI tests read.
@@ -53,6 +55,19 @@ int idOf(const QJsonObject& object) { return object.value(QStringLiteral("id")).
 cam::Point3 pointOf(const QJsonValue& value) {
   const QJsonArray a = value.toArray();
   return {a.at(0).toDouble(), a.at(1).toDouble(), a.at(2).toDouble()};
+}
+
+// A lathe setup's turned section as `turnedStockMesh` reads it.
+QJsonObject sectionJson(const QJsonArray& z, const std::vector<float>& inner, const std::vector<float>& outer) {
+  QJsonArray in;
+  QJsonArray out;
+  for (const float r : inner) {
+    in.append(static_cast<double>(r));
+  }
+  for (const float r : outer) {
+    out.append(static_cast<double>(r));
+  }
+  return {{QStringLiteral("z"), z}, {QStringLiteral("inner"), in}, {QStringLiteral("outer"), out}};
 }
 
 } // namespace
@@ -119,9 +134,22 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   stock.session = static_cast<quint64>(first.value(QStringLiteral("session")).toInteger());
   stock.moves = moves;
   stock.diameters = std::move(diameters);
-  stock.heights.assign(stock.grid.nodes(), 0.0f);
-  if (timeline.empty() || moves != static_cast<int>(timeline.moves.size()) || !stock.grid.valid() ||
-      !cam::applyRuns(first.value(QStringLiteral("heights")).toArray(), stock.heights)) {
+  stock.turning = first.value(QStringLiteral("turning")).toBool();
+  bool read = false;
+  if (stock.turning) {
+    // The turned section: its nodes along Z and their radii.
+    stock.section = first.value(QStringLiteral("section")).toArray();
+    const auto n = static_cast<std::size_t>(stock.section.size());
+    stock.inner.assign(n, 0.0f);
+    stock.outer.assign(n, 0.0f);
+    const QJsonObject heights = first.value(QStringLiteral("heights")).toObject();
+    read = n >= 2 && cam::applyRuns(heights.value(QStringLiteral("inner")).toArray(), stock.inner) &&
+           cam::applyRuns(heights.value(QStringLiteral("outer")).toArray(), stock.outer);
+  } else {
+    stock.heights.assign(stock.grid.nodes(), 0.0f);
+    read = stock.grid.valid() && cam::applyRuns(first.value(QStringLiteral("heights")).toArray(), stock.heights);
+  }
+  if (timeline.empty() || moves != static_cast<int>(timeline.moves.size()) || !read) {
     qWarning().noquote() << QStringLiteral("CAM player %1: the timeline and the stock do not fit (%2 and %3 moves)")
                                 .arg(name)
                                 .arg(timeline.moves.size())
@@ -144,12 +172,32 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
                            .arg(moves)
                            .arg(QString::number(timeline.total, 'f', 1))
                            .arg(timeline.toolChanges);
-  qInfo().noquote() << QStringLiteral("CAM stock: %1, %2 x %3 nodes, %4 keyframes %5 moves apart")
-                           .arg(name)
-                           .arg(stock.grid.nx)
-                           .arg(stock.grid.ny)
-                           .arg(keyframes.value(QStringLiteral("count")).toInt())
-                           .arg(keyframes.value(QStringLiteral("interval")).toInt());
+  if (stock.turning) {
+    qInfo().noquote() << QStringLiteral("CAM stock: %1, turned section of %2 nodes, %3 keyframes %4 moves apart")
+                             .arg(name)
+                             .arg(stock.section.size())
+                             .arg(keyframes.value(QStringLiteral("count")).toInt())
+                             .arg(keyframes.value(QStringLiteral("interval")).toInt());
+    // What is left at the end, in the words of Simulate's window.
+    const double left = first.value(QStringLiteral("left")).toDouble();
+    const int gouges = static_cast<int>(first.value(QStringLiteral("gouges")).toArray().size());
+    qInfo().noquote() << QStringLiteral("CAM turned stock: %1: left %2, %3 gouge(s), %4 rapid cut(s)")
+                             .arg(name, cam::shortNumber(left))
+                             .arg(gouges)
+                             .arg(first.value(QStringLiteral("rapid_cuts")).toArray().size());
+    const QString cut = gouges > 0 ? tr("The tools cut into the part.") : tr("No tool cuts into the part.");
+    stock.turnedSummary = cam::shortNumber(left) == QStringLiteral("0")
+                              ? tr("The turned part: no material left over it. %1").arg(cut)
+                              : tr("The turned part: at most %1 mm of material left over it. %2")
+                                    .arg(cam::shortNumber(left), cut);
+  } else {
+    qInfo().noquote() << QStringLiteral("CAM stock: %1, %2 x %3 nodes, %4 keyframes %5 moves apart")
+                             .arg(name)
+                             .arg(stock.grid.nx)
+                             .arg(stock.grid.ny)
+                             .arg(keyframes.value(QStringLiteral("count")).toInt())
+                             .arg(keyframes.value(QStringLiteral("interval")).toInt());
+  }
   // A rapid that cuts the stock is a fault of the program.
   const QJsonArray cuts = first.value(QStringLiteral("rapid_cuts")).toArray();
   for (const QJsonValue& cut : cuts) {
@@ -162,7 +210,23 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   clearCamStock();
   m_camPlayerStock = std::move(stock);
   m_camPlaybackAxis = frame.z;
-  m_viewer->setCamStock(cam::stockMesh(m_camPlayerStock->grid, m_camPlayerStock->heights, frame));
+  if (m_camPlayerStock->turning) {
+    // The turret's body and the zones round the tool, per operation
+    // (mitcad#2412), as Simulate's window draws them.
+    const QJsonArray zones = first.value(QStringLiteral("zones")).toArray();
+    const QJsonArray turret = first.value(QStringLiteral("turret")).toArray();
+    if (!zones.isEmpty() || !turret.isEmpty()) {
+      m_camMachineDrawn = CamMachineDrawn{name, zones, turret, frame};
+    }
+    const cam::StockMesh turned = cam::turnedStockMesh(
+        sectionJson(m_camPlayerStock->section, m_camPlayerStock->inner, m_camPlayerStock->outer), frame);
+    qInfo().noquote() << QStringLiteral("CAM turned stock overlay: %1 vertices, %2 triangles")
+                             .arg(turned.vertices())
+                             .arg(turned.triangleCount());
+    m_viewer->setCamStock(turned);
+  } else {
+    m_viewer->setCamStock(cam::stockMesh(m_camPlayerStock->grid, m_camPlayerStock->heights, frame));
+  }
   if (m_camPlayer == nullptr) {
     m_camPlayer = new CamPlayerDock(this);
     addDockWidget(Qt::BottomDockWidgetArea, m_camPlayer);
@@ -209,7 +273,23 @@ void MainWindow::camPlayerAt(double seconds) {
       return;
     }
     stock.session = static_cast<quint64>(answer.value(QStringLiteral("session")).toInteger());
-    changed = cam::applyRuns(answer.value(QStringLiteral("heights")).toArray(), stock.heights);
+    if (stock.turning) {
+      const QJsonObject heights = answer.value(QStringLiteral("heights")).toObject();
+      changed = cam::applyRuns(heights.value(QStringLiteral("inner")).toArray(), stock.inner) &&
+                cam::applyRuns(heights.value(QStringLiteral("outer")).toArray(), stock.outer);
+    } else {
+      changed = cam::applyRuns(answer.value(QStringLiteral("heights")).toArray(), stock.heights);
+    }
+  } else if (stock.turning) {
+    const QJsonObject runs = answer.value(QStringLiteral("runs")).toObject();
+    const QJsonArray inner = runs.value(QStringLiteral("inner")).toArray();
+    const QJsonArray outer = runs.value(QStringLiteral("outer")).toArray();
+    changed = !unchanged(inner) || !unchanged(outer);
+    if (changed && !(cam::applyRuns(inner, stock.inner) && cam::applyRuns(outer, stock.outer))) {
+      qWarning().noquote() << QStringLiteral("CAM player %1: the section's changes do not fit").arg(stock.name);
+      m_camPlayer->stop();
+      return;
+    }
   } else {
     const QJsonArray runs = answer.value(QStringLiteral("runs")).toArray();
     changed = !unchanged(runs);
@@ -221,29 +301,8 @@ void MainWindow::camPlayerAt(double seconds) {
   }
 
   // The tip: the model's on a move and before one; between the
-  // operations where the last move left it, up the retract.
-  cam::Point3 tip = pointOf(answer.value(QStringLiteral("tip")));
-  if (place.move < 0 && place.done > 0) {
-    const cam::TimedEvent* event =
-        place.event >= 0 ? &timeline.events.at(static_cast<std::size_t>(place.event)) : nullptr;
-    const bool retract = event != nullptr && event->kind == QStringLiteral("retract");
-    const bool atEnd = place.done >= stock.moves;
-    if (retract || atEnd) {
-      tip = timeline.moves.at(static_cast<std::size_t>(place.done - 1)).to;
-      double safe = tip[2];
-      for (const cam::TimedEvent& e : timeline.events) {
-        if (e.kind == QStringLiteral("retract") && e.start <= place.time + 1e-6) {
-          safe = e.z;
-        }
-      }
-      if (retract && event->duration > 0.0) {
-        const double f = std::clamp((place.time - event->start) / event->duration, 0.0, 1.0);
-        tip[2] += (event->z - tip[2]) * f;
-      } else if (atEnd) {
-        tip[2] = std::max(tip[2], safe);
-      }
-    }
-  }
+  // operations where the moves and the post take it.
+  const cam::Point3 tip = cam::tipAt(timeline, place, pointOf(answer.value(QStringLiteral("tip"))));
   const int opIndex = place.operation;
   const cam::TimedOperation* op =
       opIndex >= 0 ? &timeline.operations.at(static_cast<std::size_t>(opIndex)) : nullptr;
@@ -258,6 +317,26 @@ void MainWindow::camPlayerAt(double seconds) {
     m_camCurrentOperation = op->id;
   }
 
+  // The turret and the zones round the tool (a lathe's, mitcad#2412).
+  if (m_camMachineDrawn && op != nullptr) {
+    m_camMachineLines.clear();
+    showCamMachineParts(op->id, op->name, tip);
+  }
+  // A lathe's turned section, and what is left at the end in words.
+  if (stock.turning) {
+    const bool atEnd = place.done >= stock.moves;
+    if (changed) {
+      m_viewer->setCamStock(cam::turnedStockMesh(sectionJson(stock.section, stock.inner, stock.outer), stock.frame));
+    }
+    if (atEnd != stock.shaded) {
+      stock.shaded = atEnd;
+      m_camPlayer->setRemaining(atEnd ? stock.turnedSummary : QString(), {});
+    }
+    m_camPlayer->setReadout(cam::readout(timeline, place, tip));
+    qDebug().noquote() << cam::playerLog(timeline, place);
+    drawCamScene();
+    return;
+  }
   // The stock, at the end shaded by the material left over the part.
   const bool shaded = place.done >= stock.moves && !stock.part.empty() && !stock.remaining.isEmpty();
   if (changed || shaded != stock.shaded) {
@@ -284,6 +363,11 @@ void MainWindow::camPlayerAt(double seconds) {
 void MainWindow::clearCamPlayer() {
   const bool shown = m_camPlayerStock.has_value();
   m_camPlayerStock.reset();
+  // A lathe's turret and zones drawn with it.
+  m_camMachineDrawn.reset();
+  m_camMachineLines.clear();
+  m_loggedCamZones.clear();
+  m_loggedCamTurret.clear();
   m_camTool.reset();
   m_camCurrentOperation = 0;
   if (shown) {

@@ -397,7 +397,7 @@ pub(super) fn shaft_program(part: &TurnPart) -> TurningProgram {
     program
 }
 
-fn lathe() -> Machine {
+pub(super) fn lathe() -> Machine {
     Machine {
         name: "Lathe".into(),
         controller: "fanuc_turning".into(),

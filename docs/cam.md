@@ -1683,13 +1683,27 @@ is its **link**; its other moves are its `duration`, equal to
   `duration`) and per tool (`duration`, `operations`). With `operations`
   the timeline of that selection as Post Process writes it
   (`earlier_left_out` says how many earlier operations it leaves out).
-  Lathe setups are refused (turning is not part of this).
+- **Lathe setups** (`core/cam/src/turning/timeline.rs`, `turning: true`,
+  two axes for now: a live tool or the sub-spindle is refused in words
+  until mill-turn plays): moves end at `[x, 0, z]` (x a radius; the app
+  shows it as the diameter the program writes); kinds `rapid`, `line`,
+  `arc` and `thread`. A feed is per revolution: a move takes its length
+  at the feed times the spindle's speed at its mean radius (a constant
+  surface speed under its limit), as `cam_generate`'s `duration`; each
+  feed move's row adds that speed and the feed per revolution (a
+  thread's lead), null for a rapid. Between the operations: the
+  **reposition**, the rapid to the tool change position (`to`) before a
+  tool change and at the end; the turret's **tool change**
+  (`controller`); the **spin-up** when the spindle's speed changes.
+  `machine_origin` is null for now.
 
 ### Simulation playback
 
-`core/cam/src/playback.rs`, query `cam_playback`: the stock of a milling
-setup's program at any place, forwards and backwards, for Simulate's
-player.
+`core/cam/src/playback.rs`, query `cam_playback`: the stock of a setup's
+program at any place, forwards and backwards, for Simulate's player. The
+engine is the same for every kind of stock (`Cuts`: how a move cuts it,
+where the tip is, a keyframe of it); a milling setup's is the height
+map, a lathe setup's the turned section (below), a mill-turn's to come.
 - **Keyframes.** The program is cut once to its end; the stock is kept
   every 32 moves, without loss (runs of equal heights), within 256 MB.
   When that is full they are kept twice as far apart and every other one
@@ -1713,6 +1727,17 @@ player.
   and `fraction` of the next; the answer's `tip` is the tool's tip there
   (work coordinates). The app turns a time into a place with
   `cam_timeline`, whose moves are the same ones in the same order.
+- **Lathe setups** (`core/cam/src/turning/playback.rs`, `turning: true`,
+  two axes for now as the timeline): the turned section, cut as
+  `cam_simulate` cuts it (nodes 0.05 mm apart along Z by default, the
+  same places along each move, each operation's first move not cut), so
+  the stock at the end is that simulation's to the bit. The first answer
+  has `section` (the nodes' Z), `initial` and `heights` as `inner` and
+  `outer` radii (runs, micrometres), `left`, `left_at` and `gouges`
+  against the part, `rapid_cuts`, and the turret and zones per operation
+  as `cam_simulate` draws them; later answers' `runs` have `inner` and
+  `outer`. The program starts at the tool change position and goes back
+  to it at each tool change, as the post writes it.
 
 ### Stock simulation
 
