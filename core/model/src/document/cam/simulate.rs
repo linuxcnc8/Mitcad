@@ -38,7 +38,7 @@ use crate::transform::Transform;
 
 /// How closely a body is meshed for a grid: a quarter of its step, from
 /// a micrometre to 0.05 mm.
-fn mesh_deviation(grid: &Grid) -> f64 {
+pub(super) fn mesh_deviation(grid: &Grid) -> f64 {
     (grid.step[0].min(grid.step[1]) / 4.0).clamp(0.001, 0.05)
 }
 
@@ -268,7 +268,7 @@ impl<K: Kernel> Document<K> {
 
     /// The material left as JSON, each place in work coordinates (`at`)
     /// and in the model (`model`).
-    fn cam_remaining_json(left: &Remaining, sf: &SetupFrame) -> Value {
+    pub(super) fn cam_remaining_json(left: &Remaining, sf: &SetupFrame) -> Value {
         let places = |found: &[sim::Thickness]| -> Vec<Value> {
             found
                 .iter()

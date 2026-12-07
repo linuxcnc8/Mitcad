@@ -12574,11 +12574,40 @@ every program starts with the same notice as comments.
   only, a setup in error or deleted draws none. While Simulate shows the
   stock as cut the uncut stock is set aside, and it comes back, as the
   setups are then, when that stock clears.
-- **Simulate** (`CamSimulateDialog`, beside the view): the setup's
-  toolpaths (all its operations computed now) as the tool tip's places
-  along the moves; the slider and **Play** move the tool, drawn as a
-  cylinder of its diameter along the work's Z in the `Handle` color, its
-  operation the current one; closing it takes the tool away.
+- **Simulate of a milling setup** (`CamPlayerDock`, `cam/CamPlayback.*`,
+  `cam/MainWindowCamPlayer.cpp`; docs/cam.md "Simulation playback"): a
+  dock under the 3D view like a video player, which can be moved or
+  floated. One row: the transport (**|◀** start, **T◀** the tool change
+  before, **◀◀** the operation's start or the one before, **◀|** the
+  move's start or the one before, **▶** play or stop, **|▶** the next
+  move, **▶▶** the next operation, **▶T** the next tool change, **▶|**
+  the end), **Reverse**, the time slider, the time ("1:05.3 / 12:40.0 + 3
+  tool change(s)": the machine's time at its feeds and rapid rate, tool
+  changes counted, not timed) and the speed (0.1x to 200x, and Max: the
+  whole program in about ten seconds when that is faster; 10x at first;
+  1x is the machine's time). Under it the readouts: the tip in work
+  coordinates and in the machine's (— with a tip saying why when the
+  setup has no machine position), the feed (F or Rapid, mm/min), the
+  spindle (S rpm), the tool, the operation and its move, and what the
+  machine does (Rapid, Feed, Plunge, Arc, Retract, Tool change, by hand
+  when the program stops, Spindle speeding up, Park, End). Keys while it
+  has the focus: Space, Left/Right (a move), Page Up/Page Down (an
+  operation), Home/End, Escape closes it. The timeline is `cam_timeline`;
+  the stock comes from the model's playback session (`cam_playback`):
+  built once in a job with progress and Cancel ("CAM player: Setup 1, 4
+  operations, 380 moves, 312.4 s, 3 tool change(s)", "CAM stock: Setup 1,
+  300 x 200 nodes, 11 keyframes 32 moves apart"), then only the nodes
+  changed at each time, the move in flight cut to its share. Between the
+  operations the tool rises with the retract. At the end the stock is
+  shaded by the material left, with the words and legend under the
+  readouts, as below. Each time is logged ("CAM player at 12.3 s of
+  45.6: Pocket 1, move 12 of 40"); closing it takes the tool and the stock
+  away ("CAM simulate closed").
+- **Simulate of a lathe setup** (`CamSimulateDialog`, beside the view):
+  the setup's toolpaths (all its operations computed now) as the tool
+  tip's places along the moves; the slider and **Play** move the tool,
+  drawn as a cylinder of its diameter along the work's Z in the `Handle`
+  color, its operation the current one; closing it takes the tool away.
 - **Simulate's stock** (phase 3, `cam/MainWindowCamStock.cpp`,
   `cam/CamStock.*`, `view/CamStockOverlay.cpp`; `cam_simulate`, commands.md
   "CAM: stock simulation"): when Simulate opens, the stock as the setup's

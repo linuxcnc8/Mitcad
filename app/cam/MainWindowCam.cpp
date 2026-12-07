@@ -84,6 +84,7 @@
 #include "CamToolLibraryDialog.hpp"
 #include "CamManualCode.hpp"
 #include "CamProgramUnits.hpp"
+#include "CamPlayerDock.hpp"
 #include "CamSimulateDialog.hpp"
 #include "CamStock.hpp"
 #include "CamToolFit.hpp"
@@ -4953,6 +4954,15 @@ void MainWindow::simulateCam(int setup) {
     return;
   }
   const cam::WorkFrame frame = cam::WorkFrame::of(answer.value(QStringLiteral("work")).toObject());
+  // A milling setup plays in the player dock (cam/MainWindowCamPlayer.cpp);
+  // a lathe setup in Simulate's window, as before.
+  if (!answer.value(QStringLiteral("turning")).toBool()) {
+    playCam(id, json, answer, frame);
+    return;
+  }
+  if (m_camPlayer != nullptr && m_camPlayer->isVisible()) {
+    m_camPlayer->close();
+  }
   m_camPlayback.clear();
   m_camPlaybackOperations.clear();
   std::optional<cam::Point3> at;

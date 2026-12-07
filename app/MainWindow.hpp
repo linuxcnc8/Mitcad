@@ -159,6 +159,7 @@ class RepeatKeyFilter;
 class StartPage;
 class PaintWatch; // whether the widgets over the view reach the screen (mitcad#2031)
 class CamSimulateDialog;
+class CamPlayerDock;
 class FormCageOverlay; // a Form's cage over the view (mitcad#1757)
 class RenderWorkspace; // the Render tab's workspace (mitcad#2013)
 class TutorialGuide;   // the in-app tutorials' guide step (mitcad#2012)
@@ -4481,6 +4482,32 @@ private:
   // tool drawn at the place its slider gives.
   void simulateCam(int setup);
   void camSimulateAt(int index);
+  // Simulate of a milling setup (docs/cam.md "Simulation playback";
+  // cam/MainWindowCamPlayer.cpp): the player dock under the 3D view
+  // (CamPlayerDock) over the setup's timeline (`cam_timeline`), the stock
+  // at its time from the model's playback session (`cam_playback`, built
+  // in a job with Cancel, then only the nodes changed), the tool where the
+  // time has it and the readouts ("CAM player: …", "CAM player at …").
+  // A lathe setup keeps CamSimulateDialog.
+  void playCam(int setup, const QJsonObject& setupJson, const QJsonObject& toolpaths, const cam::WorkFrame& frame);
+  void camPlayerAt(double seconds);
+  void clearCamPlayer();
+  struct CamPlayerStock {
+    int setup = 0;
+    QString name;
+    cam::StockGrid grid;
+    cam::WorkFrame frame;
+    quint64 session = 0;
+    int moves = 0;
+    std::vector<float> heights; // the stock shown
+    std::vector<float> part;    // empty: the setup has no bodies
+    QJsonObject remaining;
+    QHash<int, double> diameters; // by operation id
+    bool shaded = false;
+    bool remainingLogged = false;
+  };
+  std::optional<CamPlayerStock> m_camPlayerStock;
+  QPointer<CamPlayerDock> m_camPlayer;
   // Simulate's stock (mitcad#1013, phase 3; cam/MainWindowCamStock.cpp):
   // cam_simulate read once with snapshots at places along the playback
   // ("CAM stock: …"), the stock as cut drawn at the slider's place

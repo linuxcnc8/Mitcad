@@ -11,7 +11,9 @@
 //! controller's acceleration. Each operation's own time leaves out its
 //! first move, the rapid from wherever the tool is, so that it equals the
 //! operation's `duration` of `cam_generate`; that rapid is the
-//! operation's **link**, counted in the total. A tool change takes no
+//! operation's **link**, counted in the total (after a tool change, from
+//! above the operation's first point at the safe height, as the stock
+//! simulation takes it). A tool change takes no
 //! time yet (counted, and a change by hand is an operator stop); the
 //! spindle's spin-up takes the machine's spin-up time.
 
@@ -234,11 +236,13 @@ pub fn timeline(program: &Program, settings: &TimelineSettings) -> Timeline {
                 previous: tool,
                 change,
             });
-            // The post goes to the safe height after the change; where in
-            // X and Y the change left the tool is the controller's: taken
-            // as where it was.
-            if let Some(p) = &mut at {
-                p[2] = safe;
+            // After the change the tool is taken as above the operation's
+            // first point at the safe height, as the stock simulation and
+            // the collision check take it (where the change left it in X
+            // and Y is the controller's).
+            if let Some(first) = op.toolpath.moves.first() {
+                let to = first.to();
+                at = Some([to[0], to[1], to[2].max(safe)]);
             }
             tool = Some(op.tool.number);
         }

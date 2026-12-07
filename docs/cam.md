@@ -1673,15 +1673,46 @@ is its **link**; its other moves are its `duration`, equal to
 `cam_generate`'s `duration` (minutes there, seconds here).
 - **Time model** for now: length at feed, rapids at the rapid rate, no
   acceleration; a tool change takes no time (counted in `tool_changes`,
-  the by-hand ones in `operator_stops`). A move from a place not known
-  (the first, and X and Y after a change are taken as before it) takes
-  none. The machine's acceleration and a tool change time come later
-  (simulation plan S7).
+  the by-hand ones in `operator_stops`). After a tool change the tool is
+  taken as above the operation's first point at the safe height, as the
+  stock simulation takes it, so the link is the way down from there; the
+  retract before the first tool takes none (its place is not known). The
+  machine's acceleration and a tool change time come later (simulation
+  plan S7).
 - **Totals**: `total` (everything), per operation (`start`, `link`,
   `duration`) and per tool (`duration`, `operations`). With `operations`
   the timeline of that selection as Post Process writes it
   (`earlier_left_out` says how many earlier operations it leaves out).
   Lathe setups are refused (turning is not part of this).
+
+### Simulation playback
+
+`core/cam/src/playback.rs`, query `cam_playback`: the stock of a milling
+setup's program at any place, forwards and backwards, for Simulate's
+player.
+- **Keyframes.** The program is cut once to its end; the stock is kept
+  every 32 moves, without loss (runs of equal heights), within 256 MB.
+  When that is full they are kept twice as far apart and every other one
+  dropped. A place is reached from the nearest keyframe at or before it,
+  or from where the last one was when that is nearer, cutting the moves
+  in between: the stock is bit for bit what a straight run to that place
+  gives (the same start of each operation, the same cuts as
+  `stock::simulate`). The move in flight is cut to its share (`fraction`)
+  on a copy: a line or an arc to the point that far along it, a rapid
+  along its legs as the posts write them.
+- **Session.** The model keeps one per document (a side cache) for the
+  document's revision, the setup and the grid asked. Its first answer
+  (`full: true`) is whole: grid, `initial`, `part`, `remaining` at the
+  end, `rapid_cuts`, `operations` (`first` move index, `moves`),
+  `keyframes` and `heights` at the place. Then, with `session`, only the
+  nodes changed since its last answer (`runs`, as `cam_simulate`'s
+  frames). Any change to the design makes a new session (a whole answer
+  again). Building it reports its progress to the document's job and
+  stops when the job is cancelled; nothing is kept then.
+- **Places** are `done` (moves of the program cut, in operation order)
+  and `fraction` of the next; the answer's `tip` is the tool's tip there
+  (work coordinates). The app turns a time into a place with
+  `cam_timeline`, whose moves are the same ones in the same order.
 
 ### Stock simulation
 

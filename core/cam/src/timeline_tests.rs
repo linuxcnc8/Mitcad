@@ -150,10 +150,11 @@ fn moves_take_their_length_at_their_feed() {
         },
     );
     let c1 = &t.operations[0];
-    // The first rapid comes from a place not known: no time.
+    // After the first change the tool is above the first point at the
+    // safe height 15: down 10 mm at 6000 mm/min, 0.1 s.
     assert_eq!(c1.moves[0].kind, MoveKind::Rapid);
-    assert_eq!(c1.moves[0].duration, 0.0);
-    assert_eq!(c1.link, 0.0);
+    assert!(near(c1.moves[0].duration, 0.1));
+    assert!(near(c1.link, 0.1));
     // 7 mm down at 300 mm/min: 1.4 s, a plunge.
     assert_eq!(c1.moves[1].kind, MoveKind::Plunge);
     assert!(near(c1.moves[1].duration, 1.4));
@@ -223,10 +224,9 @@ fn the_same_tool_links_straight_and_a_new_one_retracts_changes_and_spins_up() {
         other => panic!("{other:?}"),
     }
     assert_eq!((t.tool_changes, t.operator_stops), (2, 0));
-    // Drill 1's link: from (60, 50, 15) after the change to (100, 0, 5).
+    // Drill 1's link: from above its first point at 15 down to 5: 0.1 s.
     let d1 = &t.operations[2];
-    let link = (40.0_f64.powi(2) + 50.0_f64.powi(2) + 10.0_f64.powi(2)).sqrt() / 6000.0 * 60.0;
-    assert!(near(d1.link, link), "{} vs {link}", d1.link);
+    assert!(near(d1.link, 0.1), "{}", d1.link);
     // The total is everything: moves, links, retracts, spin-ups.
     let moves: f64 = t.operations.iter().map(|o| o.link + o.duration).sum();
     let events: f64 = t.events.iter().map(Event::duration).sum();

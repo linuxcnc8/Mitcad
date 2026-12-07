@@ -2622,6 +2622,10 @@ target_sources(mitcad PRIVATE
   cam/CamToolLibraryDialog.hpp
   cam/CamManualCode.cpp
   cam/CamManualCode.hpp
+  cam/CamPlayback.cpp
+  cam/CamPlayback.hpp
+  cam/CamPlayerDock.cpp
+  cam/CamPlayerDock.hpp
   cam/CamSimulateDialog.cpp
   cam/CamSimulateDialog.hpp
   cam/CamToolpaths.cpp
@@ -2633,6 +2637,7 @@ target_sources(mitcad PRIVATE
 target_sources(mitcad PRIVATE
   cam/CamStock.cpp
   cam/CamStock.hpp
+  cam/MainWindowCamPlayer.cpp
   cam/MainWindowCamStock.cpp
   cam/MainWindowCamTurning.cpp
   view/CamStockOverlay.cpp)

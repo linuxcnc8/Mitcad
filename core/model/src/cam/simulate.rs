@@ -58,3 +58,39 @@ pub const REMAINING_TOLERANCE: f64 = 0.01;
 
 /// The most snapshots one query gives.
 pub const MAX_FRAMES: usize = 1000;
+
+/// The `cam_playback` query (docs/cam.md "Simulation playback"): the
+/// stock at a place of a milling setup's program, from a session the
+/// model keeps (`session`: the one the caller has, whose stock it last
+/// gave; a new one when left out or no longer the model's).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybackQuery {
+    pub setup: crate::cam::SetupRef,
+    /// The grid's step (mm); an eighth of the smallest tool's diameter
+    /// when left out.
+    #[serde(default)]
+    pub resolution: Option<f64>,
+    /// The most nodes of the grid.
+    #[serde(default)]
+    pub max_nodes: Option<usize>,
+    /// Thicknesses up to this count as none in the material left (mm).
+    #[serde(default)]
+    pub tolerance: Option<f64>,
+    #[serde(default)]
+    pub session: Option<u64>,
+    /// Where: the moves cut and the next one's share; the end when left
+    /// out.
+    #[serde(default)]
+    pub at: Option<PlaybackAt>,
+}
+
+/// A place of the playback: `done` moves of the program cut, the next
+/// one over `fraction` of its way.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybackAt {
+    pub done: usize,
+    #[serde(default)]
+    pub fraction: f64,
+}

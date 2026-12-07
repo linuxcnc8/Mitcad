@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+// Simulate's player for milling setups (app/COMMANDS.md "The CNC group",
+// docs/cam.md "Simulation playback"): a dock under the 3D view, like a
+// video player. One row with the transport (start, previous and next tool
+// change, operation and move, play, end, reverse), the time slider, the
+// time and the speed; the readouts under it (work and machine
+// coordinates, feed, spindle, tool, operation, what the machine does);
+// the material left at the end with the legend of the stock's shades.
+// 1x is the machine's time (cam::PlayerTimeline). The main window draws
+// the tool and the stock at the time it says (timeChanged).
+//
+// Keys while it has the focus: Space plays or stops, Left and Right step a
+// move, Page Up and Page Down an operation, Home and End go to the start
+// and the end, Escape closes it.
+
+#include <QColor>
+#include <QDockWidget>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QList>
+#include <QString>
+#include <QTimer>
+
+#include "CamPlayback.hpp"
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QSlider;
+class QToolButton;
+
+namespace mitcad {
+
+class CamPlayerDock : public QDockWidget {
+  Q_OBJECT
+
+public:
+  explicit CamPlayerDock(QWidget* parent = nullptr);
+
+  // A setup's timeline, the time at its start (timeChanged).
+  void setTimeline(const cam::PlayerTimeline& timeline, const QString& setup);
+  const cam::PlayerTimeline& timeline() const { return m_timeline; }
+  double time() const { return m_time; }
+  // Goes to `seconds` on the timeline (timeChanged).
+  void setTime(double seconds);
+  void setReadout(const cam::PlayerReadout& readout);
+  // The material left at the end in words with the legend of the stock's
+  // shades (`colors`: the stock, thin, thick and cut into the part); an
+  // empty text hides both.
+  void setRemaining(const QString& text, const QList<QColor>& colors);
+  void stop();
+  bool playing() const { return m_timer.isActive(); }
+  // Times the machine's: 0.1 to 200; Max (0) plays the whole program in
+  // about ten seconds when that is faster than 200x.
+  double speed() const;
+
+signals:
+  void timeChanged(double seconds);
+  // Closed by its button or Escape.
+  void closed();
+
+protected:
+  bool event(QEvent* event) override;
+  bool eventFilter(QObject* watched, QEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
+  void closeEvent(QCloseEvent* event) override;
+  void hideEvent(QHideEvent* event) override;
+
+private:
+  void togglePlay();
+  void step();
+  void showTime();
+  QToolButton* transport(const char* name, const QString& text, const QString& tip);
+
+  cam::PlayerTimeline m_timeline;
+  double m_time = 0.0;
+  QSlider* m_slider = nullptr;
+  QToolButton* m_play = nullptr;
+  QCheckBox* m_reverse = nullptr;
+  QComboBox* m_speed = nullptr;
+  QLabel* m_timeLabel = nullptr;
+  QLabel* m_work = nullptr;
+  QLabel* m_machine = nullptr;
+  QLabel* m_feed = nullptr;
+  QLabel* m_spindle = nullptr;
+  QLabel* m_tool = nullptr;
+  QLabel* m_operation = nullptr;
+  QLabel* m_action = nullptr;
+  QLabel* m_remaining = nullptr;
+  QLabel* m_legend = nullptr;
+  QHash<int, QToolButton*> m_keyButtons; // the slider's keys
+  QTimer m_timer;
+  QElapsedTimer m_clock;
+};
+
+} // namespace mitcad
