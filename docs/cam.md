@@ -1653,6 +1653,36 @@ the stored program, Write Anyway… writing it and advancing the record.
 - **Later:** the machine model's bodies moved with the axes and checked
   against the zones.
 
+### Simulation timeline
+
+`core/cam/src/timeline.rs`, query `cam_timeline` (`setup`, optional
+`operations`): a milling setup's program as the playback runs it, in
+machine time. Every move has its start and duration in seconds, its kind
+(`rapid`, `line`, `plunge` = straight down, `arc` = arc or helix), its
+feed (a rapid's: the machine's rapid rate) and its end in work
+coordinates; machine coordinates are those plus `machine_origin` (the
+setup's work zero machine position; null when not set). Between the
+operations it has what the post writes: the **retract** to the safe
+height before a tool change and at the end, the **tool change** (`change`:
+`manual` = an operator stop, `controller`, or `program` for a rack the
+program drives), the spindle's **spin-up** (the machine's spin-up time,
+also on controllers that wait by themselves: the machine waits either
+way) and the **park** at the end (timed only with the work zero machine
+position). An operation's first move, the rapid from where the tool is,
+is its **link**; its other moves are its `duration`, equal to
+`cam_generate`'s `duration` (minutes there, seconds here).
+- **Time model** for now: length at feed, rapids at the rapid rate, no
+  acceleration; a tool change takes no time (counted in `tool_changes`,
+  the by-hand ones in `operator_stops`). A move from a place not known
+  (the first, and X and Y after a change are taken as before it) takes
+  none. The machine's acceleration and a tool change time come later
+  (simulation plan S7).
+- **Totals**: `total` (everything), per operation (`start`, `link`,
+  `duration`) and per tool (`duration`, `operations`). With `operations`
+  the timeline of that selection as Post Process writes it
+  (`earlier_left_out` says how many earlier operations it leaves out).
+  Lathe setups are refused (turning is not part of this).
+
 ### Stock simulation
 
 `core/cam/src/stock.rs` (mitcad#1013, phase 3), Rust, no OCCT:

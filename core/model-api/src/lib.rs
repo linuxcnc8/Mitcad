@@ -1758,6 +1758,8 @@ named_enum! {
         // The stock simulation (mitcad#1013, phase 3, `cam.rs`): a setup's
         // program cut out of its stock on a height map.
         "cam_simulate" => CamSimulate(cam::SimulateQuery),
+        // A setup's moves with their times, for the playback.
+        "cam_timeline" => CamTimeline(cam::TimelineQuery),
         // The design at values of a parameter, tried on a copy (mitcad#1730,
         // `parameter_range.rs`).
         "parameter_range" => ParameterRange(parameter_range::ParameterRangeQuery),
@@ -2955,6 +2957,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamLibrary(query) => cam::library_json(self, &query),
             // The stock simulation (mitcad#1013, phase 3).
             Query::CamSimulate(query) => cam::simulate(self, query)?,
+            Query::CamTimeline(query) => cam::timeline(self, &query)?,
             // The design at values of a parameter, on a copy (mitcad#1730).
             Query::ParameterRange(query) => parameter_range::query(self, &query)?,
             // Whether a link to a file would be followed (mitcad#1719).

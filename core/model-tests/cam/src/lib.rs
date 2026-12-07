@@ -172,3 +172,4 @@ mod milling_tool_kinds_tests;
 // The speeds and feeds calculator: stock material, a tool's speeds per
 // material, and `cam_cutting_calculate`.
 mod cutting_calculator_tests;
+mod timeline_tests;

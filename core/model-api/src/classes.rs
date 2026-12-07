@@ -1131,6 +1131,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_crib_groups", FileIo),
     ("cam_design_tool_changes", FileIo),
     ("cam_cutting_calculate", Model),
+    ("cam_timeline", Model),
     ("cam_tools_place", Model),
     ("cam_tools_export", Model),
     // Purchased items of a design (mitcad#2913).

@@ -54,9 +54,11 @@ pub mod sheet_cut;
 // (mitcad#2838).
 pub mod my_post;
 pub use my_post::MyPost;
+// The speeds and feeds calculator; a program's timeline for the playback.
+pub mod cutting_data;
+pub mod timeline;
 // Router bits: the profiles of the tool library's router bits, which Router
 // Edge cuts in the model (mitcad#2604).
-pub mod cutting_data;
 pub mod router;
 pub use router::{BitSegment, RouterBit, RouterProfile};
 

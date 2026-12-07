@@ -392,6 +392,25 @@ pub(super) struct PostQuery {
     operations: Option<Vec<u32>>,
 }
 
+/// The `cam_timeline` query: a milling setup's moves with their times.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TimelineQuery {
+    setup: SetupRef,
+    /// Only these operations of the setup (ids), as Post Process writes
+    /// them; the whole setup when left out.
+    #[serde(default)]
+    operations: Option<Vec<u32>>,
+}
+
+/// The `cam_timeline` query.
+pub(super) fn timeline<K: Kernel>(
+    doc: &Document<K>,
+    query: &TimelineQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_timeline_json(&query.setup, query.operations.as_deref())?)
+}
+
 /// The `cam_auto_bottom` query (mitcad#2792): the Bottom an operation's
 /// panel would get with Bottom empty.
 #[derive(Debug, Deserialize)]

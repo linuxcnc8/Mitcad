@@ -857,6 +857,10 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
         "Gives conservative starting speeds and feeds from the speeds and feeds calculator: a tool's spindle speed, feed and plunge feed for a work material on a machine, or an operation's speeds, stepover and step down for its kind of cut, with the reasons in words, without changing the design.",
     ),
     (
+        "cam_timeline",
+        "Gives a milling setup's program as a timeline: every move's start time and duration in seconds, kind, feed and end point, the tool changes, retracts and spindle spin-up between operations, and the time per operation and per tool, without changing the design.",
+    ),
+    (
         "cam_my_post_template",
         "Gives a post of your own to start from: a built-in dialect copied as it writes today, with an id the design does not use, or one of the design's posts of your own.",
     ),

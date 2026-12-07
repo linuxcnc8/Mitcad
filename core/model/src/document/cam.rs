@@ -98,6 +98,7 @@ mod router;
 mod nest;
 // The speeds and feeds calculator's query (`cam_cutting_calculate`).
 mod cutting_calc;
+mod timeline;
 
 /// A setup's work coordinates and stock at the timeline marker.
 #[derive(Debug, Clone, Copy, PartialEq)]
