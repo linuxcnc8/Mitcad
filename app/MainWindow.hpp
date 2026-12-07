@@ -4511,6 +4511,11 @@ private:
     std::vector<float> part;    // empty: the setup has no bodies
     QJsonObject remaining;
     QHash<int, double> diameters; // by operation id
+    // What is drawn of each operation's tool (`cam_tool_bodies`, S4a), by
+    // operation id; the solid shown: its operation and Display choices.
+    QHash<int, QJsonObject> bodies;
+    QString solidKey;
+    bool solid = false;
     bool shaded = false;
     bool remainingLogged = false;
     // A lathe setup's turned section (two axes for now): the nodes along

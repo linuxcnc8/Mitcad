@@ -251,6 +251,14 @@ enum class ColorRole {
   DesignTag5,
   DesignTag6,
   DesignTag7,
+  // Simulate's tool as solids (simulation S4a, view/CamToolSolidOverlay.cpp):
+  // the flutes are the handles' orange; the shank a light steel, the holder
+  // a darker steel, the spindle nose darker still (each apart from the next
+  // so the stick-out and the gauge line read), a lathe insert carbide gold.
+  CamToolShank,
+  CamToolHolder,
+  CamToolSpindle,
+  CamToolInsert,
   // Not a role: the number of roles, which the color roles test compares
   // with the table, so that a role added to the enum without its row is
   // found whichever branch adds it. New roles go before it.

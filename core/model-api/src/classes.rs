@@ -1076,6 +1076,8 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_tool_shape", Model),
     // The holder library (TL6a): tables, nothing read or kept.
     ("cam_holders", Model),
+    // Simulate's tool bodies (S4a): outlines, nothing computed.
+    ("cam_tool_bodies", Model),
     // Minimum Radius (mitcad#2518).
     ("min_radius_analysis", Model),
     // Construction sets (mitcad#2514).

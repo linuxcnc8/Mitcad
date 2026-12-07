@@ -719,8 +719,7 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
   // length: BT40-ER32-70), picked from its common holders or typed; any
   // other name is kept as written.
   auto* holder = edit("camToolHolder", tr("For example BT40-ER32-70, or any name"),
-                      tr("A holder of the holder library by taper, system and gauge length in mm (BT40-ER32-70) is "
-                         "drawn in the simulation; any other name is kept as written"));
+                      tr("Taper, system, gauge length in mm (BT40-ER32-70): drawn in Simulate; any other name is kept"));
   auto* holderPick = new QToolButton;
   holderPick->setObjectName(QStringLiteral("camToolHolderPick"));
   holderPick->setText(tr("Library"));

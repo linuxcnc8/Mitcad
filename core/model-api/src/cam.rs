@@ -1199,6 +1199,14 @@ pub(super) fn tool_shape<K: Kernel>(
     }))
 }
 
+/// The `cam_tool_bodies` query (simulation S4a): a setup's operations
+/// with what the player draws for their tools.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ToolBodiesQuery {
+    pub(super) setup: SetupRef,
+}
+
 /// The `cam_holders` query (TL6a): the holder library's common holders,
 /// its tapers and nose systems; with `name`, the holder it makes.
 #[derive(Debug, Deserialize)]

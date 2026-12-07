@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QAction>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -13,6 +14,8 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QMenu>
+#include <QSettings>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -100,6 +103,39 @@ CamPlayerDock::CamPlayerDock(QWidget* parent) : QDockWidget(tr("Simulate"), pare
   }
   m_speed->setCurrentIndex(kDefaultSpeed);
   row->addWidget(m_speed);
+  // What is drawn of the tool, kept per user.
+  auto* display = new QToolButton;
+  display->setObjectName(QStringLiteral("camPlayerDisplay"));
+  display->setText(tr("Display"));
+  display->setToolTip(tr("What Simulate draws of the tool"));
+  display->setPopupMode(QToolButton::InstantPopup);
+  auto* menu = new QMenu(display);
+  const QSettings settings;
+  const auto choice = [&](const char* name, const QString& text, const QString& tip, const char* key, bool on) {
+    QAction* action = menu->addAction(text);
+    action->setObjectName(QString::fromLatin1(name));
+    action->setToolTip(tip);
+    action->setCheckable(true);
+    action->setChecked(settings.value(QStringLiteral("camPlayer/%1").arg(QLatin1String(key)), on).toBool());
+    connect(action, &QAction::toggled, this, [this, key](bool checked) {
+      QSettings().setValue(QStringLiteral("camPlayer/%1").arg(QLatin1String(key)), checked);
+      emit displayChanged();
+    });
+    return action;
+  };
+  menu->setToolTipsVisible(true);
+  m_showTool = choice("camPlayerShowTool", tr("Show Tool"), tr("The tool as solids: flutes, shank and holder"),
+                      "showTool", true);
+  m_showHolder = choice("camPlayerShowHolder", tr("Show Holder"),
+                        tr("The holder, or the spindle nose without a library holder; off: the cutter or insert alone"),
+                        "showHolder", true);
+  m_seeThrough = choice("camPlayerSeeThrough", tr("See-Through Tool"), tr("The tool drawn see-through"),
+                        "seeThrough", false);
+  m_point = choice("camPlayerProgrammedPoint", tr("Programmed Point"),
+                   tr("A cross at the point the program moves: the tool tip, a lathe tool's controlled point"),
+                   "programmedPoint", true);
+  display->setMenu(menu);
+  row->addWidget(display);
   layout->addLayout(row);
 
   // The readouts.
@@ -332,6 +368,10 @@ void CamPlayerDock::closeEvent(QCloseEvent* event) {
 void CamPlayerDock::hideEvent(QHideEvent* event) {
   stop();
   QDockWidget::hideEvent(event);
+}
+
+CamPlayerDock::Display CamPlayerDock::display() const {
+  return {m_showTool->isChecked(), m_showHolder->isChecked(), m_seeThrough->isChecked(), m_point->isChecked()};
 }
 
 } // namespace mitcad

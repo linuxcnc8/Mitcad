@@ -12590,7 +12590,19 @@ every program starts with the same notice as comments.
   setup has no machine position), the feed (F or Rapid, mm/min), the
   spindle (S rpm), the tool, the operation and its move, and what the
   machine does (Rapid, Feed, Plunge, Arc, Retract, Tool change, by hand
-  when the program stops, Spindle speeding up, Park, End). Keys while it
+  when the program stops, Spindle speeding up, Park, End). **Display**
+  (`camPlayerDisplay`, after the speed; kept per user under
+  `camPlayer/…`): **Show Tool** (`camPlayerShowTool`), **Show Holder**
+  (`camPlayerShowHolder`; off: the cutter alone, a lathe tool's insert
+  alone), **See-Through Tool** (`camPlayerSeeThrough`), **Programmed
+  Point** (`camPlayerProgrammedPoint`: a cross at the tip in the gouge
+  color); logged "CAM player display: tool on, holder on, see-through
+  off, point on". The tool is drawn as solids (S4a, `cam_tool_bodies`,
+  `cam/CamToolSolid.*`, `view/CamToolSolidOverlay.cpp`): flutes, shank,
+  holder of the holder library or the spindle nose, a lathe tool's insert
+  and holder, built once per operation ("CAM tool solid: Pocket 1: mill,
+  flutes, shank, holder (BT40-ER32-70), 768 triangles"; "… : none" and
+  lines as before when the tool has no body) and moved to the tip. Keys while it
   has the focus: Space, Left/Right (a move), Page Up/Page Down (an
   operation), Home/End, Escape closes it. The timeline is `cam_timeline`;
   the stock comes from the model's playback session (`cam_playback`):

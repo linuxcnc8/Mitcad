@@ -1766,6 +1766,20 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   `start`, `earlier` ids, `earlier_cut`). In the app: an operation's
   Browser row, **Simulate** or **Simulate from Raw Stock**, with the
   other operations of its setup selected.
+- **The tool as solids** (S4a, query `cam_tool_bodies`): each
+  operation's tool drawn as lit solids, built once per tool in its own
+  frame and only moved as it plays (no cost to the stock's cutting or to
+  the toolpaths). A milling tool: its revolved outline, the flutes in the
+  handles' color and the neck and shank in steel; above its stick-out
+  its holder of the holder library ("The holder library") or, without
+  one, the machine's spindle nose. A turning tool or boring bar: its
+  insert (gold, the insert's thickness) and its holder (the holder's
+  size) from the outline Edit Tool draws, the insert codes' or an 80°
+  insert in a 95° holder. Other lathe tools are drawn as lines as before.
+  The player's **Display** menu, kept per user: **Show Tool**, **Show
+  Holder** (off: the cutter alone, a lathe tool's insert alone),
+  **See-Through Tool**, **Programmed Point** (a cross at the point the
+  program moves).
 - **Lathe setups** (`core/cam/src/turning/playback.rs`, `turning: true`,
   two axes for now as the timeline): the turned section, cut as
   `cam_simulate` cuts it (nodes 0.05 mm apart along Z by default, the

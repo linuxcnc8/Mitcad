@@ -7,6 +7,7 @@
 // cylinder of lines, a lathe's sub-spindle as lines in the edges' color
 // (mitcad#2405), its zones and its turret too (mitcad#2412). Nothing of it
 // is picked.
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <utility>
@@ -118,6 +119,21 @@ std::vector<float> toolLines(const cam::ToolpathScene::Tool& tool) {
   return out;
 }
 
+// The programmed point as a cross of three lines through the tip, about
+// half the tool's diameter long (at least 3 mm).
+std::vector<float> pointLines(const cam::ToolpathScene::Tool& tool) {
+  const double half = std::max(1.5, tool.diameter / 4.0);
+  std::vector<float> out;
+  for (int axis = 0; axis < 3; ++axis) {
+    for (const double side : {-half, half}) {
+      for (int k = 0; k < 3; ++k) {
+        out.push_back(static_cast<float>(tool.tip[static_cast<std::size_t>(k)] + (k == axis ? side : 0.0)));
+      }
+    }
+  }
+  return out;
+}
+
 class CamToolpaths : public AIS_InteractiveObject {
 public:
   CamToolpaths(cam::ToolpathScene scene, bool dark) : m_scene(std::move(scene)), m_dark(dark) {}
@@ -134,8 +150,12 @@ protected:
       const LineLook look = lookOf(group.look);
       addLines(presentation, group.segments, viewColor(look.role, m_dark), look.type, look.width);
     }
-    if (m_scene.tool) {
+    if (m_scene.tool && m_scene.tool->lines) {
       addLines(presentation, toolLines(*m_scene.tool), viewColor(ColorRole::Handle, m_dark), Aspect_TOL_SOLID, 2.0);
+    }
+    // The programmed point (S4a): a cross at the tip, over the tool.
+    if (m_scene.tool && m_scene.tool->point) {
+      addLines(presentation, pointLines(*m_scene.tool), viewColor(ColorRole::CamGouge, m_dark), Aspect_TOL_SOLID, 3.0);
     }
     // The machine's parts where they are as the tool cuts (a lathe's
     // sub-spindle, mitcad#2405; its zones and its turret, mitcad#2412), in

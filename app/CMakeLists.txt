@@ -2624,6 +2624,8 @@ target_sources(mitcad PRIVATE
   cam/CamManualCode.hpp
   cam/CamPlayback.cpp
   cam/CamPlayback.hpp
+  cam/CamToolSolid.cpp
+  cam/CamToolSolid.hpp
   cam/CamPlayerDock.cpp
   cam/CamPlayerDock.hpp
   cam/CamSimulateDialog.cpp
@@ -2640,7 +2642,8 @@ target_sources(mitcad PRIVATE
   cam/MainWindowCamPlayer.cpp
   cam/MainWindowCamStock.cpp
   cam/MainWindowCamTurning.cpp
-  view/CamStockOverlay.cpp)
+  view/CamStockOverlay.cpp
+  view/CamToolSolidOverlay.cpp)
 # The cutters a milling operation's panel offers and starts with
 # (mitcad#2590): the ones its toolpath's generator takes.
 target_sources(mitcad PRIVATE cam/CamToolFit.cpp cam/CamToolFit.hpp)

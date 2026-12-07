@@ -125,6 +125,7 @@ struct PrintOverlay;
 struct ProxyMesh;
 namespace cam {
 struct ToolpathScene;
+struct ToolSolid;
 struct StockMesh;
 struct UncutStock;
 struct WorkZero;
@@ -596,6 +597,18 @@ public:
   // a cut into the part CamGouge); never picked. An empty mesh clears it.
   // Logs "CAM stock overlay: …" when it changes.
   void setCamStock(const cam::StockMesh& mesh);
+  // Simulate's tool as solids (simulation S4a, view/CamToolSolidOverlay.cpp,
+  // cam::toolSolid): its parts lit in their colours (the flutes in the
+  // handles' colour, the shank, holder and spindle nose in steel greys, a
+  // lathe insert gold), see-through when asked, in the stock's layer so
+  // the stock hides what is inside it; never picked. Built in the tool's
+  // frame once per tool, then moved by setCamToolPlace. An empty solid
+  // clears it. Logs "CAM tool solid overlay: …" when it changes.
+  void setCamToolSolid(const cam::ToolSolid& solid, bool seeThrough);
+  // Where the tool solid's frame is: its origin (the tip) and its X, Y and
+  // Z axes in the design.
+  void setCamToolPlace(const std::array<double, 3>& origin, const std::array<double, 3>& x,
+                       const std::array<double, 3>& y, const std::array<double, 3>& z);
   // The uncut stock (mitcad#2552, view/CamStockOverlay.cpp,
   // cam::uncutStockOfSetups): the shown setups' stock before any cut,
   // see-through in CamStock's colour with its edges thin in CamStockEdge's
@@ -3345,6 +3358,9 @@ private:
   // Simulate's stock (setCamStock, mitcad#1013).
   occ::handle<AIS_InteractiveObject> m_camStock;
   QString m_loggedCamStock = QStringLiteral("CAM stock overlay: none");
+  // Simulate's tool as solids (setCamToolSolid, S4a).
+  occ::handle<AIS_InteractiveObject> m_camToolSolid;
+  QString m_loggedCamToolSolid = QStringLiteral("CAM tool solid overlay: none");
   // The uncut stock (setCamUncutStock, mitcad#2552): its object, its log
   // line without the state, the line logged last; recolored for the
   // background's tone; logged again when Simulate's stock sets it aside or

@@ -9,7 +9,13 @@
 //! reads. The simulation and today's collision check do not read it yet.
 //! The holder above it: [`CamTool::library_holder`] (TL6a).
 
+use serde_json::{Value, json};
+
 use super::{CamTool, TaperTip, ToolKind, engine};
+use engine::turning::{InsertGeometry, TypedInsert, parse_insert};
+
+/// A thickness for an insert without a code (mm): the common 04 (4.76).
+const INSERT_THICKNESS: f64 = 4.76;
 
 /// Segments of a quarter circle.
 const ARC_STEPS: usize = 8;
@@ -190,6 +196,55 @@ impl CamTool {
         p.push([0.0, top]);
         p.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9);
         Some(p)
+    }
+
+    /// What Simulate's player draws for the tool (simulation S4a, the
+    /// `cam_tool_bodies` query): a milling tool's outline with its holder
+    /// of the holder library or, without one, `machine`'s spindle nose; a
+    /// turning tool's or boring bar's insert and holder outlines with the
+    /// insert's thickness (its code's, else 4.76 mm) and the holder's
+    /// size; null for the other lathe tools.
+    pub fn body(&self, machine: &engine::Machine) -> Value {
+        let tool = self;
+        let (nose_radius, inside) = match tool.shape {
+            ToolKind::Turning { nose_radius } => (nose_radius, false),
+            ToolKind::Boring { nose_radius } => (nose_radius, true),
+            _ if tool.shape.is_turning() => return Value::Null,
+            _ => {
+                let Some(profile) = tool.profile() else {
+                    return Value::Null;
+                };
+                let holder = tool.library_holder().and_then(Result::ok);
+                let nose = &machine.spindle;
+                let spindle = (holder.is_none()
+                    && nose.nose_diameter > 0.0
+                    && nose.nose_length > 0.0)
+                    .then(|| json!({"diameter": nose.nose_diameter, "length": nose.nose_length}));
+                return json!({
+                    "kind": "mill",
+                    "profile": profile,
+                    "flute_length": tool.flute_length,
+                    "stick_out": tool.length,
+                    "holder": holder,
+                    "spindle": spindle,
+                });
+            }
+        };
+        let geometry = match &tool.insert {
+            Some(g) => g.clone(),
+            None => match InsertGeometry::read("", "", TypedInsert::default()) {
+                Ok(read) => read.geometry,
+                Err(_) => return Value::Null,
+            },
+        };
+        let thickness = parse_insert(&geometry.insert).map_or(INSERT_THICKNESS, |i| i.thickness);
+        json!({
+            "kind": "turn",
+            "outline": geometry.outline(nose_radius, inside, tool.diameter),
+            "inside": inside,
+            "thickness": thickness,
+            "holder_size": tool.diameter,
+        })
     }
 
     /// The holder of the holder library its `holder` names (TL6a,

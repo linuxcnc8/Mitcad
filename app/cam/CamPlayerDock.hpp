@@ -25,6 +25,7 @@
 
 #include "CamPlayback.hpp"
 
+class QAction;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -55,9 +56,21 @@ public:
   // Times the machine's: 0.1 to 200; Max (0) plays the whole program in
   // about ten seconds when that is faster than 200x.
   double speed() const;
+  // What it draws of the tool (S4a), kept per user: the tool, its holder
+  // (a lathe tool's too: off shows the insert alone), see-through, the
+  // programmed point.
+  struct Display {
+    bool tool = true;
+    bool holder = true;
+    bool seeThrough = false;
+    bool point = true;
+  };
+  Display display() const;
 
 signals:
   void timeChanged(double seconds);
+  // A Display choice changed.
+  void displayChanged();
   // Closed by its button or Escape.
   void closed();
 
@@ -80,6 +93,10 @@ private:
   QToolButton* m_play = nullptr;
   QCheckBox* m_reverse = nullptr;
   QComboBox* m_speed = nullptr;
+  QAction* m_showTool = nullptr;
+  QAction* m_showHolder = nullptr;
+  QAction* m_seeThrough = nullptr;
+  QAction* m_point = nullptr;
   QLabel* m_timeLabel = nullptr;
   QLabel* m_work = nullptr;
   QLabel* m_machine = nullptr;

@@ -100,6 +100,8 @@ mod nest;
 mod cutting_calc;
 mod playback;
 mod timeline;
+// What the player draws for each operation's tool (simulation S4a).
+mod tool_bodies;
 
 /// A setup's work coordinates and stock at the timeline marker.
 #[derive(Debug, Clone, Copy, PartialEq)]

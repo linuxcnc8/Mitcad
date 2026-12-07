@@ -31,6 +31,7 @@
 #include "CamPlayerDock.hpp"
 #include "CamSimulateDialog.hpp"
 #include "CamStock.hpp"
+#include "CamToolSolid.hpp"
 #include "CamToolpaths.hpp"
 
 namespace mitcad {
@@ -154,6 +155,19 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   stock.session = static_cast<quint64>(first.value(QStringLiteral("session")).toInteger());
   stock.moves = moves;
   stock.diameters = std::move(diameters);
+  // What the player draws of each operation's tool (S4a); without it the
+  // tool is drawn as lines, as before.
+  try {
+    const QJsonObject bodies =
+        query(QJsonObject{{QStringLiteral("query"), QStringLiteral("cam_tool_bodies")}, {QStringLiteral("setup"), setup}})
+            .toObject();
+    for (const QJsonValue& entry : bodies.value(QStringLiteral("operations")).toArray()) {
+      const QJsonObject op = entry.toObject();
+      stock.bodies.insert(idOf(op), op.value(QStringLiteral("body")).toObject());
+    }
+  } catch (const std::exception& e) {
+    qWarning().noquote() << QStringLiteral("CAM player %1: no tool bodies: %2").arg(name, QString::fromUtf8(e.what()));
+  }
   stock.turning = first.value(QStringLiteral("turning")).toBool();
   bool read = false;
   if (stock.turning) {
@@ -272,6 +286,15 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
     m_camPlayer = new CamPlayerDock(this);
     addDockWidget(Qt::BottomDockWidgetArea, m_camPlayer);
     connect(m_camPlayer.data(), &CamPlayerDock::timeChanged, this, [this](double seconds) { camPlayerAt(seconds); });
+    connect(m_camPlayer.data(), &CamPlayerDock::displayChanged, this, [this] {
+      const CamPlayerDock::Display d = m_camPlayer->display();
+      qInfo().noquote() << QStringLiteral("CAM player display: tool %1, holder %2, see-through %3, point %4")
+                               .arg(d.tool ? QStringLiteral("on") : QStringLiteral("off"),
+                                    d.holder ? QStringLiteral("on") : QStringLiteral("off"),
+                                    d.seeThrough ? QStringLiteral("on") : QStringLiteral("off"),
+                                    d.point ? QStringLiteral("on") : QStringLiteral("off"));
+      camPlayerAt(m_camPlayer->time());
+    });
     connect(m_camPlayer.data(), &CamPlayerDock::closed, this, [this] {
       clearCamPlayer();
       qDebug().noquote() << QStringLiteral("CAM simulate closed");
@@ -349,11 +372,31 @@ void MainWindow::camPlayerAt(double seconds) {
       opIndex >= 0 ? &timeline.operations.at(static_cast<std::size_t>(opIndex)) : nullptr;
   if (op != nullptr) {
     const double diameter = stock.diameters.value(op->id, 6.0);
+    const CamPlayerDock::Display display = m_camPlayer->display();
     cam::ToolpathScene::Tool tool;
     tool.tip = stock.frame.toModel(tip);
     tool.axis = m_camPlaybackAxis;
     tool.diameter = diameter;
     tool.length = std::max(10.0, diameter * 3.0);
+    tool.point = display.point;
+    // The tool as solids (S4a), built once per operation and Display
+    // choice, then only moved; lines when its body has none.
+    const QString key = display.tool ? QStringLiteral("%1 %2 %3").arg(op->id).arg(display.holder).arg(display.seeThrough)
+                                     : QStringLiteral("hidden");
+    if (key != stock.solidKey) {
+      stock.solidKey = key;
+      const cam::ToolSolid solid =
+          display.tool ? cam::toolSolid(stock.bodies.value(op->id), display.holder) : cam::ToolSolid{};
+      stock.solid = !solid.empty();
+      m_viewer->setCamToolSolid(solid, display.seeThrough);
+      if (display.tool) {
+        qInfo().noquote() << solid.log(op->name);
+      }
+    }
+    tool.lines = display.tool && !stock.solid;
+    if (stock.solid) {
+      m_viewer->setCamToolPlace(tool.tip, stock.frame.x, stock.frame.y, stock.frame.z);
+    }
     m_camTool = tool;
     m_camCurrentOperation = op->id;
   }
@@ -413,6 +456,7 @@ void MainWindow::clearCamPlayer() {
   m_camCurrentOperation = 0;
   if (shown) {
     m_viewer->setCamStock(cam::StockMesh{});
+    m_viewer->setCamToolSolid(cam::ToolSolid{}, false);
   }
 }
 

@@ -487,6 +487,13 @@ const std::vector<RoleEntry>& roleTable() {
       MITCAD_ROLE(DesignTag5, hex(0x3939c6), hex(0x8c8cde), Indicator, DesignTag5),
       MITCAD_ROLE(DesignTag6, hex(0xb56a4a), hex(0xc3866c), Indicator, DesignTag6),
       MITCAD_ROLE(DesignTag7, hex(0xb339c6), hex(0xca75d7), Indicator, DesignTag7),
+      // Simulate's tool as solids (S4a): lit steel greys stepping darker from
+      // the shank to the holder to the spindle nose, and a carbide gold for a
+      // lathe insert; the same on either background (lit solids, not lines).
+      MITCAD_SAME(CamToolShank, hex(0xb4bac2), View),
+      MITCAD_SAME(CamToolHolder, hex(0x7d8590), View),
+      MITCAD_SAME(CamToolSpindle, hex(0x5f6670), View),
+      MITCAD_SAME(CamToolInsert, hex(0xd4a017), View),
   };
   return table;
 }
