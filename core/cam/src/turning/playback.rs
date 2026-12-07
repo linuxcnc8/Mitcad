@@ -202,8 +202,11 @@ impl Cuts for TurnCuts {
         stock.clone_from(frame);
     }
 
-    fn frame_bytes(frame: &TurnStock) -> usize {
-        (frame.z.len() + frame.inner.len() + frame.outer.len()) * std::mem::size_of::<f64>()
+    fn frames_bytes(&self, frames: &[(usize, TurnStock)]) -> usize {
+        frames
+            .iter()
+            .map(|(_, f)| (f.z.len() + f.inner.len() + f.outer.len()) * std::mem::size_of::<f64>())
+            .sum()
     }
 }
 

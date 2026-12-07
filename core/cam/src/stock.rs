@@ -58,6 +58,23 @@ pub const RAPID_TOLERANCE: f64 = 0.001;
 /// Heights are compared and written to the micrometre.
 const MICRONS: f64 = 1000.0;
 
+/// How far below a node a bound of the tool's reach must come before the
+/// node is searched (mm): far above the rounding of the bound and of the
+/// search, so that skipping a node changes nothing (simulation S4d).
+const REACH_MARGIN: f64 = 1e-9;
+
+/// How a cut finds the lowest the tool's end reaches over a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Search {
+    /// A golden section search, for every end: what Simulate, rest
+    /// machining and the posts' checks have always cut, bit for bit.
+    Exact,
+    /// Worked out directly for a ball or a cone end (the search for a bull
+    /// nose): the same to about 1e-12 mm, many times faster. For the
+    /// player, which only shows the stock (simulation S4d).
+    Closed,
+}
+
 /// The nodes of a height map: `nx` by `ny` from `origin` (work X and Y of
 /// node 0, 0), `step` apart.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -280,15 +297,27 @@ pub struct Removal {
     pub first: Option<f64>,
     /// The nodes lowered: `[i0, i1, j0, j1]`, both ends included.
     pub nodes: Option<[usize; 4]>,
+    /// Where the deepest node came in the sweep: the fraction where its
+    /// piece begins, its row, its column. Of nodes lowered as deep, the
+    /// first in this order is `at`, as one sweep in order finds it; so the
+    /// removals of rows cut on several threads add up to the same
+    /// (simulation S4d).
+    order: Option<(f64, usize, usize)>,
 }
 
 impl Removal {
     /// Adds the removal of a part of the sweep from `s0` to `s1` (fractions
     /// of the whole).
     pub(crate) fn add(&mut self, other: Removal, s0: f64, s1: f64) {
-        if other.depth > self.depth {
+        let order = other.order.map(|(s, j, i)| (s0 + s * (s1 - s0), j, i));
+        let earlier = match (order, self.order) {
+            (Some(a), Some(b)) => a.0 < b.0 || (a.0 == b.0 && (a.1, a.2) < (b.1, b.2)),
+            _ => false,
+        };
+        if other.depth > self.depth || (other.depth == self.depth && other.depth > 0.0 && earlier) {
             self.depth = other.depth;
             self.at = other.at;
+            self.order = order;
         }
         self.volume += other.volume;
         if let Some(f) = other.first {
@@ -339,6 +368,79 @@ struct Stretch {
 impl Stretch {
     fn z(&self, t: f64) -> f64 {
         self.a[2] + t * self.u[2]
+    }
+
+    /// [`Stretch::lowest`] as `search` finds it.
+    fn lowest_by(
+        &self,
+        search: Search,
+        cutter: &Cutter,
+        q: [f64; 2],
+        t0: f64,
+        t1: f64,
+    ) -> (f64, f64) {
+        if search == Search::Exact
+            || cutter.flat()
+            || self.uu <= 1e-18
+            || self.u[2].abs() <= 1e-12
+            || matches!(cutter.profile, Profile::Bull { .. })
+        {
+            return self.lowest(cutter, q, t0, t1);
+        }
+        // Along the stretch the end's height over the node is convex; its
+        // lowest is at an end of the stretch, where it turns, or at a
+        // corner of the profile. Those places worked out, the lowest of
+        // them is the answer (simulation S4d).
+        let dist = |t: f64| {
+            // Not `hypot` (slow); the last bit does not matter here.
+            let (x, y) = (q[0] - t * self.u[0], q[1] - t * self.u[1]);
+            (x * x + y * y).sqrt()
+        };
+        let f = |t: f64| self.z(t) + cutter.height(dist(t));
+        let (uu, uz) = (self.uu, self.u[2]);
+        let qu = q[0] * self.u[0] + q[1] * self.u[1];
+        let cross = q[0] * self.u[1] - q[1] * self.u[0];
+        // Nearest the node, and the distance there squared.
+        let tc = qu / uu;
+        let pp = cross * cross / uu;
+        let mut places = [t0, t1, f64::NAN, f64::NAN, f64::NAN, f64::NAN];
+        match cutter.profile {
+            Profile::Ball => {
+                // Where the node's vertical meets the cylinder the ball's
+                // centre sweeps, from below.
+                let r = cutter.radius;
+                let vv = uu + uz * uz;
+                let disc = vv * (uu * r * r - cross * cross);
+                if disc >= 0.0 {
+                    let zeta = (qu * uz - disc.sqrt()) / uu;
+                    places[2] = (qu + zeta * uz) / vv;
+                }
+            }
+            Profile::Cone { tip, slope } => {
+                places[2] = tc;
+                // Where the cone's side turns, when the move is less steep
+                // than the side.
+                let k = slope * slope * uu - uz * uz;
+                if k > 0.0 {
+                    places[3] = tc - uz.signum() * uz.abs() * (pp / (uu * k)).sqrt();
+                }
+                // Where the node leaves the flat tip.
+                if pp <= tip * tip {
+                    let w = ((tip * tip - pp) / uu).sqrt();
+                    places[4] = tc - w;
+                    places[5] = tc + w;
+                }
+            }
+            Profile::Flat | Profile::Bull { .. } => {}
+        }
+        places
+            .into_iter()
+            .filter(|t| !t.is_nan())
+            .map(|t| t.clamp(t0, t1))
+            .fold((f64::INFINITY, t0), |best, t| {
+                let z = f(t);
+                if z < best.0 { (z, t) } else { best }
+            })
     }
 
     /// The lowest the cutter's end reaches over the node `q` (relative to
@@ -500,102 +602,16 @@ impl HeightMap {
     /// Sweeps the cutter's end along a straight move of its tip from `a`
     /// to `b`, lowering the nodes it passes over.
     pub fn cut_line(&mut self, cutter: &Cutter, a: P3, b: P3) -> Removal {
-        let r = cutter.radius;
-        let mut out = Removal::default();
-        if r.is_nan() || r <= 0.0 || self.z.is_empty() {
-            return out;
-        }
-        // Long moves in pieces, so that the nodes looked at stay near them.
-        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-        let limit = (4.0 * r).max(16.0 * self.grid.step[0].min(self.grid.step[1]));
-        let n = ((length / limit).ceil() as usize).clamp(1, 1 << 20);
-        for k in 0..n {
-            let s0 = k as f64 / n as f64;
-            let s1 = (k + 1) as f64 / n as f64;
-            let p = |s: f64| -> P3 { std::array::from_fn(|m| a[m] + (b[m] - a[m]) * s) };
-            let piece = self.cut_stretch(cutter, p(s0), p(s1));
-            out.add(piece, s0, s1);
-        }
-        out
-    }
-
-    fn cut_stretch(&mut self, cutter: &Cutter, a: P3, b: P3) -> Removal {
-        let r = cutter.radius;
-        let g = self.grid;
-        let mut out = Removal::default();
-        let Some((i0, i1)) = g.span(0, a[0].min(b[0]) - r, a[0].max(b[0]) + r) else {
-            return out;
-        };
-        let Some((j0, j1)) = g.span(1, a[1].min(b[1]) - r, a[1].max(b[1]) + r) else {
-            return out;
-        };
-        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let stretch = Stretch {
+        let (grid, bottom) = (self.grid, self.bottom);
+        cut_line_rows(
+            Search::Exact,
+            grid,
+            bottom,
+            &mut AllRows::of(self),
+            cutter,
             a,
-            u,
-            uu: u[0] * u[0] + u[1] * u[1],
-        };
-        let lowest_tip = a[2].min(b[2]);
-        let rr = r * r;
-        let area = g.cell_area();
-        for j in j0..=j1 {
-            let qy = g.y(j) - a[1];
-            for i in i0..=i1 {
-                let k = g.index(i, j);
-                let old = self.z[k];
-                // Nothing there, or nothing the tip's height can reach.
-                if old <= self.bottom || old <= lowest_tip {
-                    continue;
-                }
-                let qx = g.x(i) - a[0];
-                let qq = qx * qx + qy * qy;
-                // Where along the stretch the node is under the tool.
-                let (t0, t1) = if stretch.uu <= 1e-18 {
-                    if qq > rr * (1.0 + 1e-12) {
-                        continue;
-                    }
-                    (0.0, 1.0)
-                } else {
-                    let qu = qx * u[0] + qy * u[1];
-                    let disc = qu * qu - stretch.uu * (qq - rr * (1.0 + 1e-12));
-                    if disc < 0.0 {
-                        continue;
-                    }
-                    let s = disc.sqrt();
-                    let lo = ((qu - s) / stretch.uu).max(0.0);
-                    let hi = ((qu + s) / stretch.uu).min(1.0);
-                    if lo > hi {
-                        continue;
-                    }
-                    (lo, hi)
-                };
-                let (low, t) = stretch.lowest(cutter, [qx, qy], t0, t1);
-                let new = low.max(self.bottom);
-                if new >= old {
-                    continue;
-                }
-                self.z[k] = new;
-                let drop = old - new;
-                out.volume += drop * area;
-                if drop > out.depth {
-                    out.depth = drop;
-                    out.at = Some([g.x(i), g.y(j), new]);
-                }
-                // Where the tool first takes something off the node: as it
-                // comes over it, or, going down, where the tip passes the
-                // node's old height.
-                let mut first = t0;
-                if u[2] < 0.0 {
-                    first = first.max(((old - a[2]) / u[2]).clamp(t0, t1)).min(t);
-                }
-                out.first = Some(out.first.map_or(first, |f| f.min(first)));
-                out.nodes = Some(match out.nodes {
-                    None => [i, i, j, j],
-                    Some(m) => [m[0].min(i), m[1].max(i), m[2].min(j), m[3].max(j)],
-                });
-            }
-        }
-        out
+            b,
+        )
     }
 
     /// Sweeps the cutter along a move of its tip from `from`: a line, an
@@ -603,26 +619,27 @@ impl HeightMap {
     /// posts write it. One removal per line the move is written as (a
     /// rapid's way up or across, and down).
     pub fn cut_move(&mut self, cutter: &Cutter, from: P3, m: &Move) -> Vec<Removal> {
-        match *m {
-            Move::Rapid { to } => rapid_legs(from, to)
-                .into_iter()
-                .map(|(a, b)| self.cut_line(cutter, a, b))
-                .collect(),
-            Move::Line { to, .. } => vec![self.cut_line(cutter, from, to)],
-            Move::Arc { .. } => {
-                let tolerance = (self.grid.step[0].min(self.grid.step[1]) / 4.0).clamp(1e-4, 0.05);
-                let points = move_points(from, m, tolerance);
-                let n = points.len().max(1) as f64;
-                let mut out = Removal::default();
-                let mut at = from;
-                for (k, p) in points.into_iter().enumerate() {
-                    let piece = self.cut_line(cutter, at, p);
-                    out.add(piece, k as f64 / n, (k + 1) as f64 / n);
-                    at = p;
-                }
-                vec![out]
-            }
-        }
+        self.cut_move_by(Search::Exact, cutter, from, m)
+    }
+
+    /// [`HeightMap::cut_move`] with the lowest found as `search` says.
+    pub fn cut_move_by(
+        &mut self,
+        search: Search,
+        cutter: &Cutter,
+        from: P3,
+        m: &Move,
+    ) -> Vec<Removal> {
+        let (grid, bottom) = (self.grid, self.bottom);
+        cut_move_rows(
+            search,
+            grid,
+            bottom,
+            &mut AllRows::of(self),
+            cutter,
+            from,
+            m,
+        )
     }
 
     /// The heights to the micrometre as runs over the nodes in their order:
@@ -663,6 +680,211 @@ impl HeightMap {
     }
 }
 
+/// Rows of a height map's nodes a cut may lower (simulation S4d): all of
+/// them, or a worker's share when rows are cut on several threads side by
+/// side. A node's cut is the same whoever cuts it.
+pub trait NodeRows {
+    /// Whether the row `j` is among them.
+    fn owns(&self, j: usize) -> bool;
+    /// The row `j` (one of them).
+    fn row(&mut self, j: usize) -> &mut [f64];
+}
+
+/// All the rows of a map.
+struct AllRows<'a> {
+    z: &'a mut [f64],
+    nx: usize,
+}
+
+impl<'a> AllRows<'a> {
+    fn of(map: &'a mut HeightMap) -> Self {
+        AllRows {
+            nx: map.grid.nx,
+            z: &mut map.z,
+        }
+    }
+}
+
+impl NodeRows for AllRows<'_> {
+    fn owns(&self, _j: usize) -> bool {
+        true
+    }
+
+    fn row(&mut self, j: usize) -> &mut [f64] {
+        &mut self.z[j * self.nx..(j + 1) * self.nx]
+    }
+}
+
+/// [`HeightMap::cut_line`] on some of the map's rows.
+pub fn cut_line_rows<R: NodeRows>(
+    search: Search,
+    grid: Grid,
+    bottom: f64,
+    rows: &mut R,
+    cutter: &Cutter,
+    a: P3,
+    b: P3,
+) -> Removal {
+    let r = cutter.radius;
+    let mut out = Removal::default();
+    if r.is_nan() || r <= 0.0 || grid.nodes() == 0 {
+        return out;
+    }
+    // Long moves in pieces, so that the nodes looked at stay near them.
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let limit = (4.0 * r).max(16.0 * grid.step[0].min(grid.step[1]));
+    let n = ((length / limit).ceil() as usize).clamp(1, 1 << 20);
+    for k in 0..n {
+        let s0 = k as f64 / n as f64;
+        let s1 = (k + 1) as f64 / n as f64;
+        let p = |s: f64| -> P3 { std::array::from_fn(|m| a[m] + (b[m] - a[m]) * s) };
+        let piece = cut_stretch_rows(search, grid, bottom, rows, cutter, p(s0), p(s1));
+        out.add(piece, s0, s1);
+    }
+    out
+}
+
+fn cut_stretch_rows<R: NodeRows>(
+    search: Search,
+    grid: Grid,
+    bottom: f64,
+    rows: &mut R,
+    cutter: &Cutter,
+    a: P3,
+    b: P3,
+) -> Removal {
+    let r = cutter.radius;
+    let g = grid;
+    let mut out = Removal::default();
+    let Some((i0, i1)) = g.span(0, a[0].min(b[0]) - r, a[0].max(b[0]) + r) else {
+        return out;
+    };
+    let Some((j0, j1)) = g.span(1, a[1].min(b[1]) - r, a[1].max(b[1]) + r) else {
+        return out;
+    };
+    let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let stretch = Stretch {
+        a,
+        u,
+        uu: u[0] * u[0] + u[1] * u[1],
+    };
+    let lowest_tip = a[2].min(b[2]);
+    let rr = r * r;
+    let area = g.cell_area();
+    for j in j0..=j1 {
+        if !rows.owns(j) {
+            continue;
+        }
+        let row = rows.row(j);
+        let qy = g.y(j) - a[1];
+        for i in i0..=i1 {
+            let old = row[i];
+            // Nothing there, or nothing the tip's height can reach.
+            if old <= bottom || old <= lowest_tip {
+                continue;
+            }
+            let qx = g.x(i) - a[0];
+            let qq = qx * qx + qy * qy;
+            // Where along the stretch the node is under the tool.
+            let (t0, t1) = if stretch.uu <= 1e-18 {
+                if qq > rr * (1.0 + 1e-12) {
+                    continue;
+                }
+                (0.0, 1.0)
+            } else {
+                let qu = qx * u[0] + qy * u[1];
+                let disc = qu * qu - stretch.uu * (qq - rr * (1.0 + 1e-12));
+                if disc < 0.0 {
+                    continue;
+                }
+                let s = disc.sqrt();
+                let lo = ((qu - s) / stretch.uu).max(0.0);
+                let hi = ((qu + s) / stretch.uu).min(1.0);
+                if lo > hi {
+                    continue;
+                }
+                (lo, hi)
+            };
+            // The lowest the end can reach over the node is never below
+            // the stretch's lower end plus the end's height at the
+            // nearest it passes (the profile rises outwards): when even
+            // that leaves the node as it is, the search would not lower
+            // it either, and is skipped (simulation S4d; the margin is
+            // far above rounding, so the stock is the same bit for bit).
+            let near_t = if stretch.uu <= 1e-18 {
+                t0
+            } else {
+                ((qx * u[0] + qy * u[1]) / stretch.uu).clamp(t0, t1)
+            };
+            let (nx, ny) = (qx - near_t * u[0], qy - near_t * u[1]);
+            // Not `hypot` (slow): a bound needs no last bit.
+            let near = (nx * nx + ny * ny).sqrt();
+            let reach = (a[2] + t0 * u[2]).min(a[2] + t1 * u[2]) + cutter.height(near);
+            if reach.max(bottom) - REACH_MARGIN >= old {
+                continue;
+            }
+            let (low, t) = stretch.lowest_by(search, cutter, [qx, qy], t0, t1);
+            let new = low.max(bottom);
+            if new >= old {
+                continue;
+            }
+            row[i] = new;
+            let drop = old - new;
+            out.volume += drop * area;
+            if drop > out.depth {
+                out.depth = drop;
+                out.at = Some([g.x(i), g.y(j), new]);
+                out.order = Some((0.0, j, i));
+            }
+            // Where the tool first takes something off the node: as it
+            // comes over it, or, going down, where the tip passes the
+            // node's old height.
+            let mut first = t0;
+            if u[2] < 0.0 {
+                first = first.max(((old - a[2]) / u[2]).clamp(t0, t1)).min(t);
+            }
+            out.first = Some(out.first.map_or(first, |f| f.min(first)));
+            out.nodes = Some(match out.nodes {
+                None => [i, i, j, j],
+                Some(m) => [m[0].min(i), m[1].max(i), m[2].min(j), m[3].max(j)],
+            });
+        }
+    }
+    out
+}
+
+/// [`HeightMap::cut_move`] on some of the map's rows.
+pub fn cut_move_rows<R: NodeRows>(
+    search: Search,
+    grid: Grid,
+    bottom: f64,
+    rows: &mut R,
+    cutter: &Cutter,
+    from: P3,
+    m: &Move,
+) -> Vec<Removal> {
+    match *m {
+        Move::Rapid { to } => rapid_legs(from, to)
+            .into_iter()
+            .map(|(a, b)| cut_line_rows(search, grid, bottom, rows, cutter, a, b))
+            .collect(),
+        Move::Line { to, .. } => vec![cut_line_rows(search, grid, bottom, rows, cutter, from, to)],
+        Move::Arc { .. } => {
+            let tolerance = (grid.step[0].min(grid.step[1]) / 4.0).clamp(1e-4, 0.05);
+            let points = move_points(from, m, tolerance);
+            let n = points.len().max(1) as f64;
+            let mut out = Removal::default();
+            let mut at = from;
+            for (k, p) in points.into_iter().enumerate() {
+                let piece = cut_line_rows(search, grid, bottom, rows, cutter, at, p);
+                out.add(piece, k as f64 / n, (k + 1) as f64 / n);
+                at = p;
+            }
+            vec![out]
+        }
+    }
+}
+
 fn microns(z: f64) -> i64 {
     (z * MICRONS).round() as i64
 }
@@ -688,7 +910,27 @@ pub fn value_runs(values: &[f64]) -> Vec<i64> {
 /// (µm) and `count`, or `0` and `-count` for values unchanged.
 pub fn value_runs_since(values: &[f64], before: &[f64]) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
-    for (k, &z) in values.iter().enumerate() {
+    let mut k = 0;
+    while k < values.len() {
+        // The same bits round the same: a stretch of them counted in one
+        // go, without rounding (simulation S4d).
+        let same_bits = values[k..]
+            .iter()
+            .zip(before.get(k..).unwrap_or(&[]))
+            .take_while(|(z, b)| z.to_bits() == b.to_bits())
+            .count();
+        if same_bits > 0 {
+            let n = out.len();
+            if n >= 2 && out[n - 1] < 0 {
+                out[n - 1] -= same_bits as i64;
+            } else {
+                out.push(0);
+                out.push(-(same_bits as i64));
+            }
+            k += same_bits;
+            continue;
+        }
+        let z = values[k];
         let v = microns(z);
         let same = before.get(k).is_some_and(|&b| microns(b) == v);
         let n = out.len();
@@ -705,6 +947,7 @@ pub fn value_runs_since(values: &[f64], before: &[f64]) -> Vec<i64> {
             out.push(v);
             out.push(1);
         }
+        k += 1;
     }
     out
 }

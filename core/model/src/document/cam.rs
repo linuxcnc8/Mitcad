@@ -271,6 +271,45 @@ impl CamFailures {
     }
 }
 
+/// The toolpaths computed at the document's revision (S4d): Simulate,
+/// the timeline, the toolpaths drawn and Post all compute the setup, and a
+/// big toolpath takes seconds each time. Kept by the revision (the same
+/// number means the same definition, undo and redo included), the setup,
+/// the operation and its fingerprint; only toolpaths that computed (a
+/// failure is computed again); those of another revision are dropped. A
+/// side cache of the document: never saved or undone.
+#[derive(Default)]
+struct CamComputed(std::sync::Mutex<CamComputedAt>);
+
+#[derive(Default)]
+struct CamComputedAt {
+    revision: u64,
+    toolpaths: std::collections::HashMap<(u32, u32, u128), MilledOperation>,
+}
+
+impl CamComputed {
+    fn lock(&self) -> std::sync::MutexGuard<'_, CamComputedAt> {
+        match self.0.lock() {
+            Ok(kept) => kept,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn get(&self, revision: u64, key: (u32, u32, u128)) -> Option<MilledOperation> {
+        let kept = self.lock();
+        (kept.revision == revision).then(|| kept.toolpaths.get(&key).cloned())?
+    }
+
+    fn keep(&self, revision: u64, key: (u32, u32, u128), milled: &MilledOperation) {
+        let mut kept = self.lock();
+        if kept.revision != revision {
+            kept.revision = revision;
+            kept.toolpaths.clear();
+        }
+        kept.toolpaths.insert(key, milled.clone());
+    }
+}
+
 /// An engine operation read from its JSON with the extra options, and
 /// computed.
 fn run<T: DeserializeOwned>(
@@ -2342,16 +2381,29 @@ impl<K: Kernel> Document<K> {
         // In order: a rest machining from earlier operations takes their
         // toolpaths as computed here (mitcad#2821).
         let mut operations: Vec<Computed> = Vec::new();
+        // Toolpaths already computed at this revision ([`CamComputed`]).
+        let kept = self.side_cache::<CamComputed>();
+        let revision = self.revision();
         for op in setup
             .operations
             .iter()
             .filter(|op| only.is_none_or(|ids| ids.contains(&op.id)))
         {
             let fingerprint = self.cam_fingerprint(setup, &frame, machine, op);
+            let key = (setup.id, op.id, fingerprint);
             let result = (!op.suppressed).then(|| match (&frame, machine) {
                 (Err(e), _) => Err(e.clone()),
                 (Ok(_), None) => Err(NO_MACHINE.to_owned()),
-                (Ok(sf), Some(m)) => self.cam_compute_operation(setup, sf, m, op, &operations),
+                (Ok(sf), Some(m)) => match kept.get(revision, key) {
+                    Some(milled) => Ok(milled),
+                    None => {
+                        let result = self.cam_compute_operation(setup, sf, m, op, &operations);
+                        if let Ok(milled) = &result {
+                            kept.keep(revision, key, milled);
+                        }
+                        result
+                    }
+                },
             });
             operations.push(Computed {
                 id: op.id,

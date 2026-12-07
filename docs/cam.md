@@ -1731,13 +1731,13 @@ engine is the same for every kind of stock (`Cuts`: how a move cuts it,
 where the tip is, a keyframe of it); a milling setup's is the height
 map, a lathe setup's the turned section (below), a mill-turn's to come.
 - **Keyframes.** The program is cut once to its end; the stock is kept
-  every 32 moves, without loss (runs of equal heights), within 256 MB.
-  When that is full they are kept twice as far apart and every other one
-  dropped. A place is reached from the nearest keyframe at or before it,
-  or from where the last one was when that is nearer, cutting the moves
-  in between: the stock is bit for bit what a straight run to that place
-  gives (the same start of each operation, the same cuts as
-  `stock::simulate`). The move in flight is cut to its share (`fraction`)
+  every 32 moves, without loss, within 256 MB. When that is full they are
+  kept twice as far apart and every other one dropped. A place is reached
+  from the nearest keyframe at or before it, or from where the last one
+  was when that is nearer, cutting the moves in between: the stock is
+  bit for bit what a straight run of the player's cut to that place gives
+  (the same start of each operation as `stock::simulate`; the cut as
+  below, S4d). The move in flight is cut to its share (`fraction`)
   on a copy: a line or an arc to the point that far along it, a rapid
   along its legs as the posts write them.
 - **Session.** The model keeps one per document (a side cache) for the
@@ -1796,6 +1796,41 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   along the diagonal nearer in height. It is drawn in tiles of 64 x 64
   cells, built on the processor's cores side by side; a frame draws again
   only the tiles its cut touched (and those whose normals it turned).
+- **Speed** (S4d; `cargo run --release -p mitcad-cam --example
+  sim_bench` measures it: a first picture, the whole build within 5 s, a
+  frame within 10 ms). The player's playback is built on the processor's
+  cores: the grid's bands of four rows are shared out among threads (at
+  most 16; `MITCAD_SIM_WORKERS` sets them, for measuring), each cutting
+  its own rows of every move from start to end without waiting for the
+  others, so the stock is the same whatever the threads. A keyframe is
+  kept in tiles of 4 x 256 nodes; a tile no move lowered since the
+  keyframe before is shared with it, not copied, so keyframes stay 32
+  moves apart for most programs. A node the tool cannot lower (the move's
+  lower end plus the end's height where it passes nearest is above the
+  node) is not searched; that skips nothing that would change. The
+  player finds the lowest the end reaches over a node directly for a
+  ball or a cone (V-bit, chamfer) end: where the node's vertical meets
+  the swept ball, or where the cone's side turns; within 1e-9 mm of the
+  search, which Simulate's report, rest machining, the collision check
+  and Post Process keep (`Search::Exact`), so no toolpath or program
+  changes. A frame's changes are found by comparing the heights' bits
+  first. On a 150 x 100 mm stock at 0.13 mm (a million nodes): a 3D
+  finish of 527,000 moves with a 6 mm ball builds in about 3.5 s (it
+  took 10 minutes) and plays at about 6 ms a frame; 2.5D programs build
+  in a fraction of a second. The view draws the toolpath lines again only
+  when they change; a frame moves the tool alone. The toolpaths computed
+  are kept while the design stays at the same revision (the setup, the
+  operation and its fingerprint too; failures are computed again), so
+  Simulate's timeline and playback, the toolpaths drawn and Post Process
+  compute an operation once between two changes, not once each.
+  The stock's surface draws flat areas (cells of one height, level, of
+  one shade) as large rectangles, each a fan through the nodes on its
+  edges where the triangles beside it meet it, so the surface stays
+  closed; an uncut 150 x 100 mm stock is about 70,000 triangles instead
+  of 2 million and draws in about 17 ms. A wall's normals come from the
+  heights 3 nodes round it, weighted by distance, and its triangles face
+  the way their normals do, so a curved wall on the grid's steps is lit
+  evenly instead of streaked.
 - **Lathe setups** (`core/cam/src/turning/playback.rs`, `turning: true`,
   two axes for now as the timeline): the turned section, cut as
   `cam_simulate` cuts it (nodes 0.05 mm apart along Z by default, the

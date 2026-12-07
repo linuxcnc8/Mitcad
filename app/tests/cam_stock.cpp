@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include <QJsonArray>
@@ -70,16 +71,18 @@ void meshTests() {
   const StockGrid grid = StockGrid::of(gridJson());
   const std::vector<float> flat(6, 0.0f);
   const mitcad::cam::StockMesh mesh = mitcad::cam::stockMesh(grid, flat, modelFrame());
-  // Two cells of two triangles; six sides of two triangles (two along X
-  // on each long edge, one along Y on each short edge).
-  CHECK(mesh.triangleCount() == 4 + 2 * 6);
-  CHECK(mesh.vertices() == 6 + 4 * 6);
+  // The two flat cells as one rectangle (S4d): a fan round its middle
+  // through the six nodes of its outline (all on the edge, where the
+  // sides meet it); six sides of two triangles (two along X on each long
+  // edge, one along Y on each short edge).
+  CHECK(mesh.triangleCount() == 6 + 2 * 6);
+  CHECK(mesh.vertices() == 6 + 1 + 4 * 6);
   CHECK(!mesh.remaining);
   CHECK(mesh.points.size() == mesh.normals.size());
   CHECK(static_cast<int>(mesh.shades.size()) == mesh.vertices());
   // A flat top faces up.
   CHECK(std::abs(mesh.normals[2] - 1.0f) < 1e-6f);
-  CHECK(mesh.log() == QStringLiteral("CAM stock overlay: 30 vertices, 16 triangles, plain"));
+  CHECK(mesh.log() == QStringLiteral("CAM stock overlay: 31 vertices, 18 triangles, plain"));
   // A stock cut through everywhere has nothing to draw.
   const std::vector<float> through(6, -10.0f);
   CHECK(mitcad::cam::stockMesh(grid, through, modelFrame()).empty());
@@ -133,16 +136,25 @@ void wallTests() {
     }
   }
   const mitcad::cam::StockMesh mesh = mitcad::cam::stockMesh(grid, boss, modelFrame());
-  const auto normalZ = [&mesh](int v) { return mesh.normals[static_cast<std::size_t>(v) * 3 + 2]; };
+  // A vertex at (x, y, z) whose normal's Z is `nz`.
+  const auto has = [&mesh](float x, float y, float z, float nz) {
+    for (int v = 0; v < mesh.vertices(); ++v) {
+      const auto k = static_cast<std::size_t>(v) * 3;
+      if (std::abs(mesh.points[k] - x) < 1e-6f && std::abs(mesh.points[k + 1] - y) < 1e-6f &&
+          std::abs(mesh.points[k + 2] - z) < 1e-6f && std::abs(mesh.normals[k + 2] - nz) < 1e-6f) {
+        return true;
+      }
+    }
+    return false;
+  };
   // The top at the wall's edge and the floor at its foot stay level: their
-  // normals do not lean into the wall (the first vertices are the nodes').
-  CHECK(std::abs(normalZ(10 * n + 5) - 1.0f) < 1e-6f);
-  CHECK(std::abs(normalZ(10 * n + 4) - 1.0f) < 1e-6f);
+  // normals do not lean into the wall.
+  CHECK(has(2.5f, 5.0f, 0.0f, 1.0f));
+  CHECK(has(2.0f, 5.0f, -5.0f, 1.0f));
   // The wall has vertices of its own, level, facing out: on the side at
   // X = 2.5 (i = 5) along -X.
-  CHECK(mesh.vertices() > static_cast<int>(grid.nodes()) + 4 * 4 * (n - 1));
   bool facesOut = false;
-  for (int v = static_cast<int>(grid.nodes()); v < mesh.vertices(); ++v) {
+  for (int v = 0; v < mesh.vertices(); ++v) {
     const auto k = static_cast<std::size_t>(v) * 3;
     if (std::abs(mesh.points[k] - 2.5f) < 1e-6f && std::abs(mesh.points[k + 1] - 5.0f) < 1e-6f &&
         std::abs(mesh.normals[k] + 1.0f) < 1e-6f && std::abs(mesh.normals[k + 2]) < 1e-6f) {
@@ -161,6 +173,99 @@ void wallTests() {
   CHECK(slope.vertices() == static_cast<int>(grid.nodes()) + 4 * 4 * (n - 1));
 }
 
+// The area the top's triangles cover seen from above (sides stand up:
+// none), and whether every triangle faces the way its normals do.
+std::pair<double, bool> topArea(const mitcad::cam::StockMesh& mesh) {
+  double area = 0.0;
+  bool up = true;
+  for (std::size_t t = 0; t + 2 < mesh.triangles.size(); t += 3) {
+    const auto p = [&](int k) {
+      const auto v = static_cast<std::size_t>(mesh.triangles[t + static_cast<std::size_t>(k)]) * 3;
+      return std::pair<double, double>{mesh.points[v], mesh.points[v + 1]};
+    };
+    const auto [ax, ay] = p(0);
+    const auto [bx, by] = p(1);
+    const auto [cx, cy] = p(2);
+    const double signedArea = 0.5 * ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay));
+    // A triangle faces the way its normals do (walls included, S4d).
+    const auto at = [&](int k, int axis) {
+      return static_cast<double>(
+          mesh.points[static_cast<std::size_t>(mesh.triangles[t + static_cast<std::size_t>(k)]) * 3 + static_cast<std::size_t>(axis)]);
+    };
+    const auto normal = [&](int k, int axis) {
+      return static_cast<double>(
+          mesh.normals[static_cast<std::size_t>(mesh.triangles[t + static_cast<std::size_t>(k)]) * 3 + static_cast<std::size_t>(axis)]);
+    };
+    double facing = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+      const int a1 = (axis + 1) % 3;
+      const int a2 = (axis + 2) % 3;
+      facing += ((at(1, a1) - at(0, a1)) * (at(2, a2) - at(0, a2)) - (at(1, a2) - at(0, a2)) * (at(2, a1) - at(0, a1))) *
+                (normal(0, axis) + normal(1, axis) + normal(2, axis));
+    }
+    up = up && facing > -1e-12;
+    area += std::abs(signedArea);
+  }
+  return {area, up};
+}
+
+// Flat areas (S4d): drawn as large rectangles, the top still covering the
+// whole stock once, without gaps or overlaps.
+void flatTests() {
+  const int n = 20;
+  const StockGrid grid = squareGrid(n, n, 0.5);
+  const double whole = (n - 1) * 0.5 * (n - 1) * 0.5;
+  // Uncut: one rectangle, a fan through the nodes round its edge; the
+  // sides as before.
+  const mitcad::cam::StockMesh uncut = mitcad::cam::stockMesh(grid, std::vector<float>(grid.nodes(), 0.0f), modelFrame());
+  CHECK(uncut.triangleCount() == 4 * (n - 1) + 2 * 4 * (n - 1));
+  CHECK(uncut.vertices() == 4 * (n - 1) + 1 + 4 * 4 * (n - 1));
+  CHECK(std::abs(topArea(uncut).first - whole) < 1e-6);
+  // A pocket 5 mm deep: fewer triangles than two a cell, the same area.
+  std::vector<float> pocket(grid.nodes(), 0.0f);
+  for (int j = 5; j <= 14; ++j) {
+    for (int i = 5; i <= 14; ++i) {
+      pocket[static_cast<std::size_t>(j * n + i)] = -5.0f;
+    }
+  }
+  const mitcad::cam::StockMesh cut = mitcad::cam::stockMesh(grid, pocket, modelFrame());
+  const auto [area, up] = topArea(cut);
+  CHECK(std::abs(area - whole) < 1e-6);
+  CHECK(up);
+  CHECK(cut.triangleCount() - 2 * 4 * (n - 1) < 2 * (n - 1) * (n - 1));
+  // A round boss 5 mm high: its wall on the grid's steps, every triangle
+  // facing out the way its normals do (no dark streaks), the area whole.
+  std::vector<float> round(grid.nodes(), -5.0f);
+  for (int j = 0; j < n; ++j) {
+    for (int i = 0; i < n; ++i) {
+      if ((i - 9.5) * (i - 9.5) + (j - 9.5) * (j - 9.5) < 6.2 * 6.2) {
+        round[static_cast<std::size_t>(j * n + i)] = 0.0f;
+      }
+    }
+  }
+  const auto [roundArea, roundFacing] = topArea(mitcad::cam::stockMesh(grid, round, modelFrame()));
+  CHECK(std::abs(roundArea - whole) < 1e-6);
+  CHECK(roundFacing);
+  // A rough surface (every other node lower) has no flat cell: two
+  // triangles a cell, every node's vertex.
+  std::vector<float> rough(grid.nodes(), 0.0f);
+  for (std::size_t k = 0; k < rough.size(); k += 2) {
+    rough[k] = -0.1f;
+  }
+  const mitcad::cam::StockMesh bumpy = mitcad::cam::stockMesh(grid, rough, modelFrame());
+  CHECK(bumpy.triangleCount() == 2 * (n - 1) * (n - 1) + 2 * 4 * (n - 1));
+  CHECK(std::abs(topArea(bumpy).first - whole) < 1e-6);
+  // Shaded alike, merged; a shade of its own stays apart.
+  std::vector<float> part(grid.nodes(), -1.0f);
+  const std::vector<float> flat(grid.nodes(), -1.0f);
+  const mitcad::cam::StockMesh plainShade = mitcad::cam::stockMesh(grid, flat, modelFrame(), &part, 0.01, 1.0);
+  CHECK(plainShade.triangleCount() == uncut.triangleCount());
+  part[static_cast<std::size_t>(10 * n + 10)] = -1.5f;
+  const mitcad::cam::StockMesh oneLeft = mitcad::cam::stockMesh(grid, flat, modelFrame(), &part, 0.01, 1.0);
+  CHECK(oneLeft.triangleCount() > plainShade.triangleCount());
+  CHECK(std::abs(topArea(oneLeft).first - whole) < 1e-6);
+}
+
 // Tiles (S4c): their surfaces add up to the whole one; a change draws again
 // only the tiles it touches and those whose normals it turns.
 void tileTests() {
@@ -175,14 +280,16 @@ void tileTests() {
     heights[k] = -3.0f;
   }
   int vertices = 0;
-  int triangles = 0;
+  double area = 0.0;
   for (int t = 0; t < tiling.count(); ++t) {
     const mitcad::cam::StockMesh tile = mitcad::cam::stockTileMesh(grid, heights, modelFrame(), tiling, t);
-    triangles += tile.triangleCount();
+    area += topArea(tile).first;
     vertices += tile.vertices();
   }
   const mitcad::cam::StockMesh whole = mitcad::cam::stockMesh(grid, heights, modelFrame());
-  CHECK(triangles == whole.triangleCount());
+  // (Flat areas merge within a tile, so the triangles differ: the area
+  // they cover is the same.)
+  CHECK(std::abs(area - topArea(whole).first) < 1e-6);
   CHECK(vertices > whole.vertices()); // the tiles' edges' nodes are in both
   // Built side by side, the same tiles in the order asked; none asked: all.
   const std::vector<mitcad::cam::StockMesh> some =
@@ -222,6 +329,7 @@ int camStockTests() {
   runsTests();
   meshTests();
   wallTests();
+  flatTests();
   tileTests();
   frameTests();
   logTests();

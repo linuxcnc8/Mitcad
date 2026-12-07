@@ -201,6 +201,44 @@ fn a_change_to_the_design_makes_a_new_session() {
     assert_ne!(d["session"], c["session"]);
 }
 
+/// The toolpaths kept at a revision (S4d) are those computed afresh: the
+/// same program again, a new one after an edit (equal to a new document's
+/// with the edit), the old one back by undo, also after Generate.
+#[test]
+fn kept_toolpaths_follow_every_change() {
+    let post = |doc: &Document<MockKernel>| {
+        query(doc, json!({"query": "cam_post", "setup": 1}))["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let deeper = |doc: &mut Document<MockKernel>| {
+        command(
+            doc,
+            json!({"cmd": "cam_operation_edit", "operation": 3, "changes": {"depths": {"bottom": -3}}}),
+        );
+    };
+    let mut doc = part();
+    let first = post(&doc);
+    // Computed once for the timeline, kept for the post.
+    query(&doc, json!({"query": "cam_timeline", "setup": 1}));
+    assert_eq!(post(&doc), first);
+    assert_eq!(post(&part()), first, "kept = computed afresh");
+    deeper(&mut doc);
+    let edited = post(&doc);
+    assert_ne!(edited, first, "an edit is computed again");
+    let mut fresh = part();
+    deeper(&mut fresh);
+    assert_eq!(edited, post(&fresh));
+    command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    assert_eq!(post(&doc), edited, "Generate's revision computes the same");
+    command(&mut doc, json!({"cmd": "undo"}));
+    command(&mut doc, json!({"cmd": "undo"}));
+    assert_eq!(post(&doc), first, "undo brings the first program back");
+    command(&mut doc, json!({"cmd": "redo"}));
+    assert_eq!(post(&doc), edited);
+}
+
 /// The region of a sketch's first rectangle.
 const R: &str = "r{c1[c4,c2],c2[c1,c3],c3[c2,c4],c4[c3,c1]}";
 

@@ -3359,8 +3359,11 @@ private:
   // An explode view's trail lines (setExplodeTrails, mitcad#2113).
   occ::handle<AIS_InteractiveObject> m_explodeTrails;
   QString m_loggedExplodeTrails = QStringLiteral("Explode trails: none");
-  // CAM toolpaths and Simulate's tool (setCamToolpaths, mitcad#1013).
+  // CAM toolpaths and Simulate's tool (setCamToolpaths, mitcad#1013):
+  // the lines, drawn again only when they change, and what moves with the
+  // tool (its lines, its point, a lathe's parts), every frame (S4d).
   occ::handle<AIS_InteractiveObject> m_camToolpaths;
+  occ::handle<AIS_InteractiveObject> m_camToolpathTool;
   QString m_loggedCamToolpaths = QStringLiteral("CAM toolpath overlay: none");
   // Simulate's stock (setCamStock, mitcad#1013).
   // One object per tile (setCamStockTiles); null for an empty tile.

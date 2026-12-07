@@ -290,3 +290,146 @@ fn a_selection_from_the_stock_the_earlier_operations_leave_ends_as_the_whole_pro
     let mut map = stock();
     assert!(cut_program(&whole, &mut map, |done, _| done < 3).is_err());
 }
+
+/// A ball's and a V-bit's ramps over a stock big enough to cut on threads
+/// (simulation S4d): the threads' stock is a straight run's of the
+/// player's cut, to the bit, at every place, with keyframes thinned out
+/// and their shared tiles dropped; and Simulate's to well within a
+/// micrometre, with the same volume and rapid cuts.
+#[test]
+fn threads_tiles_and_closed_cut_give_the_straight_stock() {
+    use crate::tool::ToolShape;
+    let shaped = |number: u32, d: f64, shape: ToolShape| ProgramOp {
+        tool: Tool {
+            shape,
+            ..Tool::flat_end_mill(number, d)
+        },
+        ..op(number, d, Vec::new())
+    };
+    let mut p = Program::new("Part", 10.0);
+    // Zigzag ramps down and up with a 6 mm ball, rows 0.7 mm apart.
+    let mut ball = shaped(1, 6.0, ToolShape::BallEndMill);
+    let mut moves = vec![Move::Rapid {
+        to: [0.0, 0.0, 2.0],
+    }];
+    for row in 0..40 {
+        let y = row as f64 * 0.7;
+        for k in 0..=40 {
+            let x = if row % 2 == 0 {
+                k as f64
+            } else {
+                40.0 - k as f64
+            };
+            let z = -1.0 - 1.5 * ((x / 6.0).sin() * (y / 5.0).cos()).abs();
+            moves.push(Move::Line {
+                to: [x, y, z],
+                feed: 800.0,
+            });
+        }
+    }
+    moves.push(Move::Rapid {
+        to: [40.0, 27.3, 2.0],
+    });
+    // A rapid sinking into the stock.
+    moves.push(Move::Rapid {
+        to: [20.0, 10.0, -3.0],
+    });
+    moves.push(Move::Rapid {
+        to: [20.0, 10.0, 2.0],
+    });
+    ball.toolpath.moves = moves;
+    p.operations.push(ball);
+    // V-bit letters: zigzag down to -0.8 and back up.
+    let mut vbit = shaped(
+        2,
+        4.0,
+        ToolShape::VBit {
+            angle: 90.0,
+            tip_diameter: 0.0,
+        },
+    );
+    let mut moves = vec![Move::Rapid {
+        to: [3.0, 3.0, 2.0],
+    }];
+    for k in 0..60 {
+        let x = 3.0 + k as f64 * 0.55;
+        let y = if k % 2 == 0 { 3.0 } else { 24.0 };
+        let z = if k % 3 == 0 { -0.2 } else { -3.8 };
+        moves.push(Move::Line {
+            to: [x, y, z],
+            feed: 400.0,
+        });
+    }
+    vbit.toolpath.moves = moves;
+    p.operations.push(vbit);
+
+    let big = || {
+        HeightMap::of_box(
+            &Bounds {
+                min: [-4.0, -4.0, -10.0],
+                max: [44.0, 32.0, 0.0],
+            },
+            0.1,
+            1_000_000,
+        )
+    };
+    assert!(big().grid.nodes() >= PARALLEL_NODES);
+    let full = Playback::build(&p, big(), DEFAULT_BUDGET, |_, _| true).unwrap();
+    let total = full.moves();
+    // A straight run of the player's cut, one thread.
+    let cuts = MillCuts::of(&p);
+    let straight_closed = |done: usize| {
+        let mut map = big();
+        for index in 0..done {
+            cuts.cut(&mut map, index);
+        }
+        map
+    };
+    let end = straight_closed(total);
+    assert!(
+        full.end.z == end.z,
+        "the threads' end differs from one thread's"
+    );
+
+    // Room for a few keyframes: thinned out, tiles shared and dropped.
+    let one = full.keyframe_bytes() / full.keyframes().0.max(1);
+    let mut small = Playback::build(&p, big(), one * 6, |_, _| true).unwrap();
+    assert!(
+        small.keyframes().1 > FIRST_INTERVAL,
+        "{:?}",
+        small.keyframes()
+    );
+    assert!(small.keyframe_bytes() <= one * 6);
+    for done in [total, 3, 900, 1700, 450, 451, 64, 1000, total - 1, 0] {
+        let done = done.min(total);
+        assert!(
+            small.seek(done).z == straight_closed(done).z,
+            "after {done} moves"
+        );
+    }
+
+    // Simulate's search: the same to well within a micrometre.
+    let whole = simulate(&p, big(), None, |_, _| {});
+    let worst = full
+        .end
+        .z
+        .iter()
+        .zip(&whole.stock.z)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        worst < 1e-9,
+        "the player's cut differs from Simulate's by {worst} mm"
+    );
+    assert!(full.end.z != whole.stock.z || worst == 0.0);
+    assert!((full.removed - whole.removed).abs() < 1e-6 * whole.removed.max(1.0));
+    assert_eq!(full.rapid_cuts.len(), whole.rapid_cuts.len());
+    assert!(
+        !full.rapid_cuts.is_empty(),
+        "the sinking rapid cuts the stock"
+    );
+    assert_eq!(
+        full.rapid_cuts[0].move_index,
+        whole.rapid_cuts[0].move_index
+    );
+}

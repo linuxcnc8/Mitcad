@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -140,6 +141,24 @@ public:
 
   bool AcceptDisplayMode(const int mode) const override { return mode == 0; }
 
+  // Whether it draws these groups in this background (S4d: the lines
+  // stay while only the tool moves).
+  bool draws(const std::vector<cam::ToolpathScene::Group>& groups, bool dark) const {
+    if (dark != m_dark || groups.size() != m_scene.groups.size()) {
+      return false;
+    }
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+      const cam::ToolpathScene::Group& a = groups[g];
+      const cam::ToolpathScene::Group& b = m_scene.groups[g];
+      if (a.look != b.look || a.segments.size() != b.segments.size() ||
+          (!a.segments.empty() &&
+           std::memcmp(a.segments.data(), b.segments.data(), a.segments.size() * sizeof(float)) != 0)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
 protected:
   void Compute(const occ::handle<PrsMgr_PresentationManager>&, const occ::handle<Prs3d_Presentation>& presentation,
                const int mode) override {
@@ -190,17 +209,31 @@ private:
 } // namespace
 
 void OcctViewer::setCamToolpaths(const cam::ToolpathScene& scene) {
-  if (!m_camToolpaths.IsNull()) {
-    m_context->Remove(m_camToolpaths, false);
-    m_camToolpaths.Nullify();
+  // Over the bodies, as the filament change rings are: a toolpath runs on
+  // the faces it cuts and would hide in them.
+  const auto show = [this](occ::handle<AIS_InteractiveObject>& object, cam::ToolpathScene part) {
+    if (!object.IsNull()) {
+      m_context->Remove(object, false);
+      object.Nullify();
+    }
+    if (!part.empty()) {
+      object = new CamToolpaths(std::move(part), m_backgroundDark);
+      m_context->Display(object, 0, -1, false);
+      m_context->SetZLayer(object, Graphic3d_ZLayerId_Topmost);
+    }
+  };
+  // The lines again only when they changed: a frame of Simulate's player
+  // moves the tool alone (S4d).
+  const occ::handle<CamToolpaths> drawn = occ::handle<CamToolpaths>::DownCast(m_camToolpaths);
+  if (drawn.IsNull() || !drawn->draws(scene.groups, m_backgroundDark)) {
+    cam::ToolpathScene lines;
+    lines.groups = scene.groups;
+    show(m_camToolpaths, std::move(lines));
   }
-  if (!scene.empty()) {
-    // Over the bodies, as the filament change rings are: a toolpath runs
-    // on the faces it cuts and would hide in them.
-    m_camToolpaths = new CamToolpaths(scene, m_backgroundDark);
-    m_context->Display(m_camToolpaths, 0, -1, false);
-    m_context->SetZLayer(m_camToolpaths, Graphic3d_ZLayerId_Topmost);
-  }
+  cam::ToolpathScene moving;
+  moving.tool = scene.tool;
+  moving.machine = scene.machine;
+  show(m_camToolpathTool, std::move(moving));
   const QString logged = scene.log();
   if (logged != m_loggedCamToolpaths) {
     m_loggedCamToolpaths = logged;

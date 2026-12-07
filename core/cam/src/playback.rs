@@ -18,7 +18,14 @@
 //! that place gives, to the bit.
 
 use crate::program::Program;
-use crate::stock::{Cutter, HeightMap, RAPID_TOLERANCE, RapidCut, rapid_cut_message, rapid_legs};
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Weak, mpsc};
+
+use crate::stock::{
+    Cutter, Grid, HeightMap, NodeRows, RAPID_TOLERANCE, RapidCut, Removal, Search, cut_move_rows,
+    rapid_cut_message, rapid_legs,
+};
 use crate::toolpath::{Move, arc_sweep};
 
 pub type P3 = [f64; 3];
@@ -40,7 +47,25 @@ pub trait Cuts {
     fn tip(&self, index: usize, fraction: f64) -> P3;
     fn freeze(&self, stock: &Self::Stock) -> Self::Frame;
     fn thaw(&self, frame: &Self::Frame, stock: &mut Self::Stock);
-    fn frame_bytes(frame: &Self::Frame) -> usize;
+    /// The bytes `frames` take (what they share counted once).
+    fn frames_bytes(&self, frames: &[(usize, Self::Frame)]) -> usize;
+}
+
+/// The player finds the tool's lowest over a node directly (simulation
+/// S4d): what Simulate cuts to about 1e-12 mm, many times faster.
+pub const PLAYER_SEARCH: Search = Search::Closed;
+
+/// Maps with fewer nodes are cut on one thread (simulation S4d).
+pub const PARALLEL_NODES: usize = 100_000;
+
+/// The threads a playback cuts on: the processor's cores, at most 16
+/// (`MITCAD_SIM_WORKERS` sets them, for measuring).
+pub fn workers() -> usize {
+    std::env::var("MITCAD_SIM_WORKERS")
+        .ok()
+        .and_then(|w| w.parse::<usize>().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+        .clamp(1, 16)
 }
 
 /// The first keyframes' spacing (moves) and the memory they may take.
@@ -50,6 +75,24 @@ pub const DEFAULT_BUDGET: usize = 256 * 1024 * 1024;
 /// Why a playback was not built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stopped;
+
+/// Keeps the keyframe `frame` after `done` moves; while `frames` take
+/// more than `budget` bytes, twice as far apart (every other one dropped).
+fn keep_frame<F>(
+    frames: &mut Vec<(usize, F)>,
+    interval: &mut usize,
+    budget: usize,
+    done: usize,
+    frame: F,
+    bytes: impl Fn(&[(usize, F)]) -> usize,
+) {
+    frames.push((done, frame));
+    while bytes(frames) > budget && *interval < usize::MAX / 2 {
+        *interval *= 2;
+        let every = *interval;
+        frames.retain(|(d, _)| d % every == 0);
+    }
+}
 
 /// The stock of a program at any place: the engine (the module's
 /// documentation).
@@ -109,11 +152,35 @@ impl<C: Cuts> Keyframes<C> {
     }
 
     fn keep(&mut self, done: usize, frame: C::Frame) {
-        self.frames.push((done, frame));
-        while self.keyframe_bytes() > self.budget && self.interval < usize::MAX / 2 {
-            self.interval *= 2;
-            let interval = self.interval;
-            self.frames.retain(|(d, _)| d % interval == 0);
+        let cuts = &self.cuts;
+        keep_frame(
+            &mut self.frames,
+            &mut self.interval,
+            self.budget,
+            done,
+            frame,
+            |f| cuts.frames_bytes(f),
+        );
+    }
+
+    /// Keyframes built elsewhere (the milling build's threads).
+    fn assembled(
+        cuts: C,
+        initial: C::Stock,
+        frames: Vec<(usize, C::Frame)>,
+        interval: usize,
+        budget: usize,
+        end: C::Stock,
+    ) -> Self {
+        Keyframes {
+            cuts,
+            cursor: initial.clone(),
+            initial,
+            frames,
+            interval,
+            budget,
+            cursor_done: 0,
+            end,
         }
     }
 
@@ -128,7 +195,7 @@ impl<C: Cuts> Keyframes<C> {
 
     /// The bytes the keyframes take.
     pub fn keyframe_bytes(&self) -> usize {
-        self.frames.iter().map(|(_, f)| C::frame_bytes(f)).sum()
+        self.cuts.frames_bytes(&self.frames)
     }
 
     pub fn initial(&self) -> &C::Stock {
@@ -197,16 +264,254 @@ struct Step {
 }
 
 /// A milling program's moves on the height map.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct MillCuts {
     steps: Vec<Step>,
     cutters: Vec<Cutter>,
+    /// The bytes the keyframes' tiles take (each tile once).
+    tile_bytes: Arc<AtomicUsize>,
 }
 
-/// The heights of a keyframe, without loss: runs of equal values.
+impl Clone for MillCuts {
+    fn clone(&self) -> Self {
+        MillCuts {
+            steps: self.steps.clone(),
+            cutters: self.cutters.clone(),
+            tile_bytes: Arc::default(),
+        }
+    }
+}
+
+/// The rows and columns of a keyframe's tile (simulation S4d). A band of
+/// [`FRAME_ROWS`] rows is one thread's in the build, so each thread keeps
+/// its own tiles.
+pub const FRAME_ROWS: usize = 4;
+pub const FRAME_COLS: usize = 256;
+
+/// A keyframe: the heights in tiles, band by band, across each band; a
+/// tile no move lowered since the keyframe before is that keyframe's
+/// tile, shared, not copied (simulation S4d).
 #[derive(Clone, Debug)]
 pub struct MillFrame {
-    runs: Vec<(f64, u32)>,
+    tiles: Vec<Arc<Tile>>,
+}
+
+/// A tile's heights without loss, row by row: runs of equal values, or
+/// the values when runs would take more.
+#[derive(Debug)]
+pub struct Tile {
+    heights: TileHeights,
+    bytes: usize,
+    /// The count of the bytes all tiles take, which this one leaves when
+    /// it goes.
+    count: Arc<AtomicUsize>,
+}
+
+#[derive(Debug)]
+enum TileHeights {
+    Runs(Vec<(f64, u32)>),
+    Values(Vec<f64>),
+}
+
+impl Drop for Tile {
+    fn drop(&mut self) {
+        self.count.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
+}
+
+impl Tile {
+    /// A tile of `rows`, counted in `count`.
+    fn of<'a>(rows: impl Iterator<Item = &'a [f64]> + Clone, count: &Arc<AtomicUsize>) -> Tile {
+        let mut runs: Vec<(f64, u32)> = Vec::new();
+        let mut nodes = 0;
+        for row in rows.clone() {
+            nodes += row.len();
+            for &z in row {
+                match runs.last_mut() {
+                    Some((v, n)) if v.to_bits() == z.to_bits() => *n += 1,
+                    _ => runs.push((z, 1)),
+                }
+            }
+        }
+        let run_bytes = runs.len() * std::mem::size_of::<(f64, u32)>();
+        let value_bytes = nodes * std::mem::size_of::<f64>();
+        let (heights, bytes) = if run_bytes < value_bytes {
+            (TileHeights::Runs(runs), run_bytes)
+        } else {
+            (
+                TileHeights::Values(rows.flatten().copied().collect()),
+                value_bytes,
+            )
+        };
+        let bytes = bytes + std::mem::size_of::<Tile>();
+        count.fetch_add(bytes, Ordering::Relaxed);
+        Tile {
+            heights,
+            bytes,
+            count: count.clone(),
+        }
+    }
+
+    /// Writes the tile into `rows` (as many as it has, each as wide).
+    fn put<'a>(&self, rows: impl Iterator<Item = &'a mut [f64]>) {
+        match &self.heights {
+            TileHeights::Values(values) => {
+                let mut k = 0;
+                for row in rows {
+                    let w = row.len();
+                    row.copy_from_slice(&values[k..k + w]);
+                    k += w;
+                }
+            }
+            TileHeights::Runs(runs) => {
+                let mut runs = runs.iter().copied();
+                let mut current: Option<(f64, usize)> = None;
+                for row in rows {
+                    let mut c = 0;
+                    while c < row.len() {
+                        let (v, n) = match current.take() {
+                            Some(r) => r,
+                            None => match runs.next() {
+                                Some((v, n)) => (v, n as usize),
+                                None => return,
+                            },
+                        };
+                        let take = n.min(row.len() - c);
+                        row[c..c + take].fill(v);
+                        c += take;
+                        if take < n {
+                            current = Some((v, n - take));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The tiles across a band, and the bands, of a grid.
+fn frame_tiles(grid: &Grid) -> (usize, usize) {
+    (grid.nx.div_ceil(FRAME_COLS), grid.ny.div_ceil(FRAME_ROWS))
+}
+
+/// The columns of the tile `c` across a band.
+fn tile_cols(grid: &Grid, c: usize) -> Range<usize> {
+    c * FRAME_COLS..((c + 1) * FRAME_COLS).min(grid.nx)
+}
+
+/// A build thread's bands of rows: the band `b` is the thread
+/// `b % every`'s (simulation S4d). It cuts its rows of each move, notes
+/// its tiles lowered, and keeps its tiles of each keyframe.
+struct Bands {
+    grid: Grid,
+    bottom: f64,
+    first: usize,
+    every: usize,
+    /// Its bands' heights, row by row.
+    bands: Vec<Vec<f64>>,
+    /// Its tiles lowered since its last keyframe, band by band.
+    lowered: Vec<bool>,
+    /// Its tiles of the last keyframe (weakly: a tile of a keyframe since
+    /// dropped is copied again).
+    last: Vec<Weak<Tile>>,
+}
+
+impl NodeRows for Bands {
+    fn owns(&self, j: usize) -> bool {
+        (j / FRAME_ROWS) % self.every == self.first
+    }
+
+    fn row(&mut self, j: usize) -> &mut [f64] {
+        let nx = self.grid.nx;
+        let k = (j / FRAME_ROWS - self.first) / self.every;
+        let r = j % FRAME_ROWS;
+        &mut self.bands[k][r * nx..(r + 1) * nx]
+    }
+}
+
+impl Bands {
+    /// The map's bands shared out among `workers`.
+    fn split(map: &HeightMap, workers: usize) -> Vec<Bands> {
+        let nx = map.grid.nx.max(1);
+        let (across, _) = frame_tiles(&map.grid);
+        let mut out: Vec<Bands> = (0..workers)
+            .map(|first| Bands {
+                grid: map.grid,
+                bottom: map.bottom,
+                first,
+                every: workers,
+                bands: Vec::new(),
+                lowered: Vec::new(),
+                last: Vec::new(),
+            })
+            .collect();
+        for (b, band) in map.z.chunks(FRAME_ROWS * nx).enumerate() {
+            let w = &mut out[b % workers];
+            w.bands.push(band.to_vec());
+            w.lowered.extend(std::iter::repeat_n(true, across));
+            w.last.extend(std::iter::repeat_n(Weak::new(), across));
+        }
+        out
+    }
+
+    /// Cuts its rows of the moves `range`: each move's removals there.
+    fn cut(&mut self, cuts: &MillCuts, range: Range<usize>) -> Vec<Vec<Removal>> {
+        let (grid, bottom) = (self.grid, self.bottom);
+        let (across, _) = frame_tiles(&grid);
+        range
+            .map(|index| {
+                let step = &cuts.steps[index];
+                let removals = cut_move_rows(
+                    PLAYER_SEARCH,
+                    grid,
+                    bottom,
+                    self,
+                    &cuts.cutters[step.cutter],
+                    step.from,
+                    &step.m,
+                );
+                for r in &removals {
+                    if let Some([i0, i1, j0, j1]) = r.nodes {
+                        for b in j0 / FRAME_ROWS..=j1 / FRAME_ROWS {
+                            if b % self.every != self.first {
+                                continue;
+                            }
+                            let k = (b - self.first) / self.every;
+                            for c in i0 / FRAME_COLS..=i1 / FRAME_COLS {
+                                self.lowered[k * across + c] = true;
+                            }
+                        }
+                    }
+                }
+                removals
+            })
+            .collect()
+    }
+
+    /// Its tiles of a keyframe now, by their place in the frame.
+    fn freeze(&mut self, count: &Arc<AtomicUsize>) -> Vec<(usize, Arc<Tile>)> {
+        let nx = self.grid.nx;
+        let (across, _) = frame_tiles(&self.grid);
+        let mut out = Vec::with_capacity(self.lowered.len());
+        for (k, band) in self.bands.iter().enumerate() {
+            let b = self.first + k * self.every;
+            for c in 0..across {
+                let t = k * across + c;
+                let kept = (!self.lowered[t]).then(|| self.last[t].upgrade()).flatten();
+                let tile = kept.unwrap_or_else(|| {
+                    let cols = tile_cols(&self.grid, c);
+                    Arc::new(Tile::of(
+                        band.chunks(nx).map(|row| &row[cols.clone()]),
+                        count,
+                    ))
+                });
+                self.last[t] = Arc::downgrade(&tile);
+                self.lowered[t] = false;
+                out.push((b * across + c, tile));
+            }
+        }
+        out
+    }
 }
 
 impl Cuts for MillCuts {
@@ -219,13 +524,18 @@ impl Cuts for MillCuts {
 
     fn cut(&self, stock: &mut HeightMap, index: usize) {
         let step = &self.steps[index];
-        stock.cut_move(&self.cutters[step.cutter], step.from, &step.m);
+        stock.cut_move_by(
+            PLAYER_SEARCH,
+            &self.cutters[step.cutter],
+            step.from,
+            &step.m,
+        );
     }
 
     fn cut_part(&self, stock: &mut HeightMap, index: usize, fraction: f64) {
         let step = &self.steps[index];
         if let Some(part) = partial_move(step.from, &step.m, fraction) {
-            stock.cut_move(&self.cutters[step.cutter], step.from, &part);
+            stock.cut_move_by(PLAYER_SEARCH, &self.cutters[step.cutter], step.from, &part);
         }
     }
 
@@ -235,27 +545,41 @@ impl Cuts for MillCuts {
     }
 
     fn freeze(&self, map: &HeightMap) -> MillFrame {
-        let mut runs: Vec<(f64, u32)> = Vec::new();
-        for &z in &map.z {
-            match runs.last_mut() {
-                Some((v, n)) if v.to_bits() == z.to_bits() && *n < u32::MAX => *n += 1,
-                _ => runs.push((z, 1)),
+        // Every tile copied (the build's threads share what they can).
+        let nx = map.grid.nx.max(1);
+        let (across, _) = frame_tiles(&map.grid);
+        let mut tiles = Vec::new();
+        for band in map.z.chunks(FRAME_ROWS * nx) {
+            for c in 0..across {
+                let cols = tile_cols(&map.grid, c);
+                tiles.push(Arc::new(Tile::of(
+                    band.chunks(nx).map(|row| &row[cols.clone()]),
+                    &self.tile_bytes,
+                )));
             }
         }
-        MillFrame { runs }
+        MillFrame { tiles }
     }
 
     fn thaw(&self, frame: &MillFrame, map: &mut HeightMap) {
-        let mut k = 0;
-        for &(v, n) in &frame.runs {
-            let n = n as usize;
-            map.z[k..k + n].fill(v);
-            k += n;
+        let nx = map.grid.nx.max(1);
+        let grid = map.grid;
+        let (across, _) = frame_tiles(&grid);
+        for (b, band) in map.z.chunks_mut(FRAME_ROWS * nx).enumerate() {
+            for c in 0..across {
+                let Some(tile) = frame.tiles.get(b * across + c) else {
+                    return;
+                };
+                let cols = tile_cols(&grid, c);
+                tile.put(band.chunks_mut(nx).map(|row| &mut row[cols.clone()]));
+            }
         }
     }
 
-    fn frame_bytes(frame: &MillFrame) -> usize {
-        frame.runs.len() * std::mem::size_of::<(f64, u32)>()
+    fn frames_bytes(&self, _frames: &[(usize, MillFrame)]) -> usize {
+        // The tiles still held are the kept keyframes' (nothing else holds
+        // them).
+        self.tile_bytes.load(Ordering::Relaxed)
     }
 }
 
@@ -292,19 +616,26 @@ impl MillCuts {
             }
             previous = Some((op.tool.number, at));
         }
-        MillCuts { steps, cutters }
+        MillCuts {
+            steps,
+            cutters,
+            tile_bytes: Arc::default(),
+        }
     }
 }
 
 /// The program cut out of `stock` to its end, without keyframes (the
 /// stock some operations leave, Simulate's selection from `earlier`);
-/// `progress(done, total)` after each move says whether to go on.
+/// `progress(done, total)` after each stretch of moves says whether to go
+/// on.
 pub fn cut_program(
     program: &Program,
     stock: &mut HeightMap,
     progress: impl FnMut(usize, usize) -> bool,
 ) -> Result<(), Stopped> {
-    cut_all(&MillCuts::of(program), stock, progress)
+    // On threads, as the playback is built (simulation S4d).
+    *stock = cut_on_threads(&MillCuts::of(program), stock, None, progress, |_, _| {})?.0;
+    Ok(())
 }
 
 /// Every move of `cuts` cut out of `stock`, in order.
@@ -323,6 +654,172 @@ pub fn cut_all<C: Cuts>(
     Ok(())
 }
 
+/// Cuts `cuts` out of `stock` to its end on threads, the map's bands of
+/// rows side by side, each thread its own from start to end without
+/// waiting for the others (simulation S4d): each node is cut as one thread
+/// cuts it, so the stock is the same whatever the threads; each move's
+/// removals, the threads' added up in order (the volume to rounding), go
+/// to `count_move(index, removals)`. With a `budget`, keyframes within it
+/// (and how far apart); `progress(done, total)` after each stretch of
+/// moves says whether to go on.
+fn cut_on_threads(
+    cuts: &MillCuts,
+    stock: &HeightMap,
+    budget: Option<usize>,
+    mut progress: impl FnMut(usize, usize) -> bool,
+    mut count_move: impl FnMut(usize, &[Removal]),
+) -> Result<(HeightMap, Vec<(usize, MillFrame)>, usize), Stopped> {
+    let total = cuts.moves();
+    let workers = if stock.grid.nodes() < PARALLEL_NODES {
+        1
+    } else {
+        workers()
+    };
+    let (across, down) = frame_tiles(&stock.grid);
+    let mut frames: Vec<(usize, MillFrame)> = Vec::new();
+    let mut interval = FIRST_INTERVAL;
+    let shares = Bands::split(&stock, workers);
+    // The keyframes' spacing as the build last set it: a thread that
+    // read it before it doubled keeps a few tiles too many, dropped.
+    let spacing = AtomicUsize::new(if budget.is_some() {
+        interval
+    } else {
+        usize::MAX
+    });
+    let (cuts_ref, spacing_ref) = (cuts, &spacing);
+    let end = std::thread::scope(|scope| -> Result<HeightMap, Stopped> {
+        let mut links = Vec::new();
+        for mut share in shares {
+            let (tx, rx) = mpsc::sync_channel::<Chunk>(CHUNKS_AHEAD);
+            let thread = scope.spawn(move || {
+                let mut index = 0;
+                while index < total {
+                    let done = (index + FIRST_INTERVAL).min(total);
+                    let found = share.cut(cuts_ref, index..done);
+                    let every = spacing_ref.load(Ordering::Relaxed);
+                    let tiles = (done % every == 0 && done < total)
+                        .then(|| share.freeze(&cuts_ref.tile_bytes));
+                    if tx.send(Chunk { found, tiles }).is_err() {
+                        break;
+                    }
+                    index = done;
+                }
+                share
+            });
+            links.push((rx, thread));
+        }
+        let mut index = 0;
+        while index < total {
+            let done = (index + FIRST_INTERVAL).min(total);
+            let chunks: Vec<Chunk> = links
+                .iter()
+                .map(|(rx, _)| rx.recv().expect("a cutting thread stopped"))
+                .collect();
+            for k in 0..done - index {
+                let legs = chunks[0].found[k].len();
+                let removals: Vec<Removal> = (0..legs)
+                    .map(|leg| {
+                        let mut sum = Removal::default();
+                        for chunk in &chunks {
+                            sum.add(chunk.found[k][leg], 0.0, 1.0);
+                        }
+                        sum
+                    })
+                    .collect();
+                count_move(index + k, &removals);
+            }
+            if let Some(budget) = budget
+                && done % interval == 0
+                && done < total
+                && chunks.iter().all(|c| c.tiles.is_some())
+            {
+                let mut tiles: Vec<Option<Arc<Tile>>> = vec![None; across * down];
+                for chunk in chunks {
+                    for (at, tile) in chunk.tiles.into_iter().flatten() {
+                        tiles[at] = Some(tile);
+                    }
+                }
+                let frame = MillFrame {
+                    tiles: tiles.into_iter().flatten().collect(),
+                };
+                keep_frame(&mut frames, &mut interval, budget, done, frame, |_| {
+                    cuts.tile_bytes.load(Ordering::Relaxed)
+                });
+                spacing.store(interval, Ordering::Relaxed);
+            }
+            if !progress(done, total) {
+                return Err(Stopped);
+            }
+            index = done;
+        }
+        // The threads' bands back into one map.
+        let mut end = stock.clone();
+        let nx = end.grid.nx.max(1);
+        let mut bands: Vec<Option<Vec<f64>>> = vec![None; down];
+        for (rx, thread) in links {
+            drop(rx);
+            let share = thread
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            for (k, band) in share.bands.into_iter().enumerate() {
+                bands[share.first + k * share.every] = Some(band);
+            }
+        }
+        for (out, band) in end.z.chunks_mut(FRAME_ROWS * nx).zip(bands) {
+            if let Some(band) = band {
+                out.copy_from_slice(&band);
+            }
+        }
+        Ok(end)
+    })?;
+    Ok((end, frames, interval))
+}
+
+/// A build thread's cut of [`FIRST_INTERVAL`] moves on its bands: each
+/// move's removals there, and its tiles when a keyframe falls after them.
+struct Chunk {
+    found: Vec<Vec<Removal>>,
+    tiles: Option<Vec<(usize, Arc<Tile>)>>,
+}
+
+/// How many chunks a build thread may cut ahead of the build.
+const CHUNKS_AHEAD: usize = 256;
+
+/// Adds what the move `index` took off (`removals`, one per line it is
+/// written as) to `removed`, and a rapid's cut into the stock to
+/// `rapid_cuts`.
+fn count(
+    cuts: &MillCuts,
+    index: usize,
+    removals: &[Removal],
+    removed: &mut f64,
+    rapid_cuts: &mut Vec<RapidCut>,
+) {
+    let step = &cuts.steps[index];
+    let rapid = matches!(step.m, Move::Rapid { .. });
+    let to = step.m.to();
+    let legs = if rapid {
+        rapid_legs(step.from, to)
+    } else {
+        vec![(step.from, to)]
+    };
+    for (leg, removal) in removals.iter().enumerate() {
+        *removed += removal.volume;
+        if rapid && removal.cut(RAPID_TOLERANCE) {
+            let (a, b) = legs.get(leg).copied().unwrap_or((step.from, to));
+            let s = removal.first.unwrap_or(0.0);
+            rapid_cuts.push(RapidCut {
+                message: String::new(),
+                operation: step.operation,
+                move_index: step.move_index,
+                leg,
+                depth: removal.depth,
+                at: std::array::from_fn(|k| a[k] + (b[k] - a[k]) * s),
+            });
+        }
+    }
+}
+
 /// A milling program's stock at any place.
 #[derive(Clone, Debug)]
 pub struct Playback {
@@ -336,8 +833,9 @@ pub struct Playback {
 
 impl Playback {
     /// Cuts the program out of `stock` to its end, keeping keyframes
-    /// within `budget` bytes; `progress(done, total)` after each move says
-    /// whether to go on (false: stopped, nothing kept).
+    /// within `budget` bytes, on threads ([`cut_on_threads`]);
+    /// `progress(done, total)` after each stretch of moves says whether to
+    /// go on (false: stopped, nothing kept).
     pub fn build(
         program: &Program,
         stock: HeightMap,
@@ -347,39 +845,11 @@ impl Playback {
         let cuts = MillCuts::of(program);
         let mut rapid_cuts = Vec::new();
         let mut removed = 0.0;
-        let keys = Keyframes::build(
-            cuts,
-            stock,
-            budget,
-            |cuts, map, index| {
-                let step = &cuts.steps[index];
-                let removals = map.cut_move(&cuts.cutters[step.cutter], step.from, &step.m);
-                let rapid = matches!(step.m, Move::Rapid { .. });
-                let to = step.m.to();
-                let legs = if rapid {
-                    rapid_legs(step.from, to)
-                } else {
-                    vec![(step.from, to)]
-                };
-                for (leg, removal) in removals.iter().enumerate() {
-                    removed += removal.volume;
-                    if rapid && removal.cut(RAPID_TOLERANCE) {
-                        let (a, b) = legs.get(leg).copied().unwrap_or((step.from, to));
-                        let s = removal.first.unwrap_or(0.0);
-                        rapid_cuts.push(RapidCut {
-                            message: String::new(),
-                            operation: step.operation,
-                            move_index: step.move_index,
-                            leg,
-                            depth: removal.depth,
-                            at: std::array::from_fn(|k| a[k] + (b[k] - a[k]) * s),
-                        });
-                    }
-                }
-            },
-            progress,
-        )?;
-        let end = keys.end.clone();
+        let (end, frames, interval) =
+            cut_on_threads(&cuts, &stock, Some(budget), progress, |index, removals| {
+                count(&cuts, index, removals, &mut removed, &mut rapid_cuts)
+            })?;
+        let keys = Keyframes::assembled(cuts, stock, frames, interval, budget, end.clone());
         Ok(Playback {
             keys,
             rapid_cuts,

@@ -446,3 +446,155 @@ fn the_pyramid_follows_the_cuts() {
     let [i0, i1, j0, j1] = pyramid.block(1, 10, 6);
     assert_eq!((i0, i1, j0, j1), (20, 20, 12, 12));
 }
+
+/// The player's closed-form lowest (simulation S4d) matches the search to
+/// well within a micrometre, for ball and cone ends over steep and
+/// shallow, rising and sinking stretches, and is never above it by more
+/// than rounding (the search finds a height the end does reach).
+#[test]
+fn closed_lowest_matches_the_search() {
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let cutters = [
+        Cutter {
+            radius: 3.0,
+            profile: Profile::Ball,
+        },
+        Cutter {
+            radius: 0.5,
+            profile: Profile::Ball,
+        },
+        Cutter {
+            radius: 3.0,
+            profile: Profile::Cone {
+                tip: 0.0,
+                slope: 1.0,
+            },
+        },
+        Cutter {
+            radius: 2.0,
+            profile: Profile::Cone {
+                tip: 0.3,
+                slope: 0.577,
+            },
+        },
+        Cutter {
+            radius: 4.0,
+            profile: Profile::Cone {
+                tip: 0.1,
+                slope: 3.7,
+            },
+        },
+    ];
+    let mut worst: f64 = 0.0;
+    let mut checked = 0;
+    for cutter in &cutters {
+        let r = cutter.radius;
+        for _ in 0..20000 {
+            let a = [0.0, 0.0, 10.0 * next() - 5.0];
+            let len = 4.0 * r * next() + 1e-3;
+            let ang = std::f64::consts::TAU * next();
+            // From nearly level to nearly straight down or up.
+            let slope =
+                (next() - 0.5) * 2.0 * [0.01, 0.3, 1.0, 5.0, 50.0][(next() * 5.0) as usize % 5];
+            let u = [len * ang.cos(), len * ang.sin(), len * slope];
+            let stretch = Stretch {
+                a,
+                u,
+                uu: u[0] * u[0] + u[1] * u[1],
+            };
+            let q = [
+                (next() * 2.0 - 0.5) * u[0] + (next() - 0.5) * 2.0 * r,
+                (next() * 2.0 - 0.5) * u[1] + (next() - 0.5) * 2.0 * r,
+            ];
+            let (qx, qy) = (q[0], q[1]);
+            let qq = qx * qx + qy * qy;
+            let qu = qx * u[0] + qy * u[1];
+            let disc = qu * qu - stretch.uu * (qq - r * r * (1.0 + 1e-12));
+            if disc < 0.0 {
+                continue;
+            }
+            let t0 = ((qu - disc.sqrt()) / stretch.uu).max(0.0);
+            let t1 = ((qu + disc.sqrt()) / stretch.uu).min(1.0);
+            if t0 > t1 {
+                continue;
+            }
+            let (exact, _) = stretch.lowest_by(Search::Exact, cutter, q, t0, t1);
+            let (closed, t) = stretch.lowest_by(Search::Closed, cutter, q, t0, t1);
+            assert!((t0..=t1).contains(&t));
+            assert!(closed <= exact + 1e-12, "{cutter:?} {exact} {closed}");
+            worst = worst.max(exact - closed);
+            checked += 1;
+        }
+    }
+    assert!(checked > 30000, "{checked}");
+    assert!(worst < 1e-9, "the closed form differs by {worst} mm");
+}
+
+/// The changes since a stock given before are the same runs as the
+/// rounding of every node gives (simulation S4d counts equal bits in one
+/// go): stretches the same to the bit, nodes the same to the micrometre,
+/// nodes changed, a value run that goes on, a shorter stock before.
+#[test]
+fn runs_since_are_the_same_as_rounding_every_node() {
+    fn reference(values: &[f64], before: &[f64]) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec::new();
+        for (k, &z) in values.iter().enumerate() {
+            let v = (z * 1000.0).round() as i64;
+            let same = before
+                .get(k)
+                .is_some_and(|&b| (b * 1000.0).round() as i64 == v);
+            let n = out.len();
+            if same {
+                if n >= 2 && out[n - 1] < 0 {
+                    out[n - 1] -= 1;
+                } else {
+                    out.push(0);
+                    out.push(-1);
+                }
+            } else if n >= 2 && out[n - 2] == v && out[n - 1] > 0 {
+                out[n - 1] += 1;
+            } else {
+                out.push(v);
+                out.push(1);
+            }
+        }
+        out
+    }
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for case in 0..200 {
+        let len = (next() % 3000) as usize;
+        let before: Vec<f64> = (0..len).map(|k| -((k / 7) as f64) * 0.013).collect();
+        let mut values = before.clone();
+        for z in values.iter_mut() {
+            match next() % 10 {
+                // Lowered: some runs of one new value.
+                0 | 1 => *z = -5.0 - (next() % 3) as f64 * 0.001,
+                // Off by less than the rounding: the same to the micrometre.
+                2 => *z += 1e-7,
+                _ => {}
+            }
+        }
+        let before = if case % 17 == 0 {
+            &before[..len / 2]
+        } else {
+            &before[..]
+        };
+        assert_eq!(
+            value_runs_since(&values, before),
+            reference(&values, before),
+            "case {case}"
+        );
+    }
+}
