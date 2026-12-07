@@ -27,11 +27,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Value, json};
 
 use super::super::{Document, ModelError, invalid};
+use super::post_selection::PostSelection;
 use super::simulate::mesh_deviation;
-use crate::cam::engine::playback::{DEFAULT_BUDGET, Playback};
+use crate::cam::CamSetup;
+use crate::cam::engine::playback::{self, DEFAULT_BUDGET, Playback};
 use crate::cam::engine::stock::{self as sim, HeightMap, MAX_NODES, finest_step};
 use crate::cam::engine::turning::{self as turn, playback::TurnPlayback, stock::TurnStock};
-use crate::cam::simulate::{PlaybackAt, PlaybackQuery, REMAINING_TOLERANCE};
+use crate::cam::simulate::{PlaybackAt, PlaybackQuery, PlaybackStart, REMAINING_TOLERANCE};
 use crate::kernel::Kernel;
 
 /// What a session stands for.
@@ -42,6 +44,62 @@ struct SessionKey {
     resolution: Option<u64>,
     max_nodes: usize,
     tolerance: Option<u64>,
+    /// The selection's operations (none: the whole setup) and its start.
+    operations: Option<Vec<u32>>,
+    start: PlaybackStart,
+}
+
+/// Some of a setup's operations to play and the operations cut quietly
+/// before them (`start: earlier`).
+struct Chosen {
+    ids: Vec<u32>,
+    /// The setup's operations left out before the last one chosen (not
+    /// suppressed): what Post takes as cut.
+    earlier: Vec<u32>,
+    start: PlaybackStart,
+}
+
+impl Chosen {
+    fn of(
+        setup: &CamSetup,
+        selection: Option<&PostSelection>,
+        start: PlaybackStart,
+    ) -> Option<Chosen> {
+        let selection = selection?;
+        let last = setup
+            .operations
+            .iter()
+            .rposition(|o| selection.ids.contains(&o.id))
+            .unwrap_or(0);
+        let earlier = setup.operations[..last]
+            .iter()
+            .filter(|o| !o.suppressed && !selection.ids.contains(&o.id))
+            .map(|o| o.id)
+            .collect();
+        Some(Chosen {
+            ids: selection.ids.clone(),
+            earlier,
+            start,
+        })
+    }
+
+    /// The operations to cut quietly first: none from the raw stock.
+    fn cut_first(&self) -> &[u32] {
+        match self.start {
+            PlaybackStart::Earlier => &self.earlier,
+            PlaybackStart::Raw => &[],
+        }
+    }
+
+    /// What the answer says of the start.
+    fn json(&self) -> Value {
+        json!({
+            "operations": self.ids,
+            "start": match self.start { PlaybackStart::Earlier => "earlier", PlaybackStart::Raw => "raw" },
+            "earlier": self.earlier,
+            "earlier_cut": self.cut_first().len(),
+        })
+    }
 }
 
 /// A session's program and the stock it last gave: a milling setup's or
@@ -122,6 +180,11 @@ struct CamPlaybacks(Mutex<Option<Session>>);
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
+/// The ids of the computed operations (in the program's order).
+fn computed_ids(operations: impl Iterator<Item = (u32, bool)>) -> Vec<u32> {
+    operations.filter(|(_, ok)| *ok).map(|(id, _)| id).collect()
+}
+
 impl<K: Kernel> Document<K> {
     /// The `cam_playback` query (the module's documentation).
     pub fn cam_playback_json(&self, query: &PlaybackQuery) -> Result<Value, ModelError> {
@@ -129,12 +192,33 @@ impl<K: Kernel> Document<K> {
         let setup = &self.state.cam.setups[index];
         let lathe = self.cam_on_lathe(setup);
         let max_nodes = query.max_nodes.unwrap_or(MAX_NODES).max(4);
+        // Refused in Simulate's words first; then as Post takes it.
+        if let Some(asked) = query.operations.as_deref() {
+            let chosen: Vec<_> = setup
+                .operations
+                .iter()
+                .filter(|o| asked.contains(&o.id))
+                .collect();
+            if asked.is_empty() || chosen.len() < asked.len() {
+                return Err(invalid(
+                    "Choose operations of the setup to simulate: simulate the operations of each setup from that setup.",
+                ));
+            }
+            if chosen.iter().all(|o| o.suppressed) {
+                return Err(invalid(
+                    "The chosen operations are suppressed: unsuppress one to simulate it, or simulate the setup.",
+                ));
+            }
+        }
+        let selection = PostSelection::of(setup, query.operations.as_deref())?;
         let key = SessionKey {
             revision: self.revision(),
             setup: setup.id,
             resolution: query.resolution.map(f64::to_bits),
             max_nodes,
             tolerance: query.tolerance.map(f64::to_bits),
+            operations: selection.as_ref().map(|s| s.ids.clone()),
+            start: query.start,
         };
         let cache = self.side_cache::<CamPlaybacks>();
         let mut slot = match cache.0.lock() {
@@ -143,10 +227,11 @@ impl<K: Kernel> Document<K> {
         };
         if slot.as_ref().is_none_or(|s| s.key != key) {
             *slot = None;
+            let chosen = Chosen::of(setup, selection.as_ref(), query.start);
             *slot = Some(if lathe {
-                self.cam_turn_playback_session(index, query, key)?
+                self.cam_turn_playback_session(index, query, key, chosen)?
             } else {
-                self.cam_playback_session(index, query, key, max_nodes)?
+                self.cam_playback_session(index, query, key, max_nodes, chosen)?
             });
         }
         let session = slot.as_mut().expect("a session was just made");
@@ -177,22 +262,50 @@ impl<K: Kernel> Document<K> {
         query: &PlaybackQuery,
         key: SessionKey,
         max_nodes: usize,
+        chosen: Option<Chosen>,
     ) -> Result<Session, ModelError> {
         let setup = &self.state.cam.setups[index];
-        let run = self.compute_cam_setup(index, None);
+        let only = chosen.as_ref().map(|c| c.ids.as_slice());
+        let run = self.compute_cam_setup(index, only);
         let program = Self::cam_program(setup, &run).map_err(invalid)?;
         let sf = run.frame.as_ref().map_err(|e| invalid(e.clone()))?;
-        let ids: Vec<u32> = run
-            .operations
-            .iter()
-            .filter(|c| matches!(c.result, Some(Ok(_))))
-            .map(|c| c.id)
-            .collect();
+        let ids = computed_ids(
+            run.operations
+                .iter()
+                .map(|c| (c.id, matches!(c.result, Some(Ok(_))))),
+        );
+        // The operations cut quietly first (a selection from `earlier`),
+        // computed in the whole setup as Post computes them.
+        let first = chosen.as_ref().map_or(&[][..], Chosen::cut_first);
+        let before = if first.is_empty() {
+            None
+        } else {
+            let whole = self.compute_cam_setup(index, None);
+            let mut all = Self::cam_program(setup, &whole).map_err(invalid)?;
+            let whole_ids = computed_ids(
+                whole
+                    .operations
+                    .iter()
+                    .map(|c| (c.id, matches!(c.result, Some(Ok(_))))),
+            );
+            let grid_of = finest_step(&all);
+            let mut k = 0;
+            all.operations.retain(|_| {
+                k += 1;
+                first.contains(&whole_ids[k - 1])
+            });
+            Some((all, grid_of))
+        };
+        // The grid fine enough for every tool that cuts.
         let finest = query
             .resolution
             .filter(|r| r.is_finite() && *r > 0.0)
-            .unwrap_or_else(|| finest_step(&program));
-        let initial = self
+            .unwrap_or_else(|| {
+                before
+                    .as_ref()
+                    .map_or(finest_step(&program), |(_, f)| f.min(finest_step(&program)))
+            });
+        let mut initial = self
             .cam_stock_map(setup, sf, finest, max_nodes)
             .map_err(invalid)?;
         let grid = initial.grid;
@@ -200,16 +313,17 @@ impl<K: Kernel> Document<K> {
         if let Some(m) = &monitor {
             m.evaluating(&format!("Simulating {}", setup.name));
         }
-        let mut playback =
-            Playback::build(&program, initial.clone(), DEFAULT_BUDGET, |done, total| {
-                if done % 256 == 0
-                    && let Some(m) = &monitor
-                    && m.enter(done, total).is_err()
-                {
-                    return false;
-                }
-                true
-            })
+        let going_on = |done: usize, total: usize| {
+            !(done.is_multiple_of(256)
+                && monitor
+                    .as_ref()
+                    .is_some_and(|m| m.enter(done, total).is_err()))
+        };
+        if let Some((earlier, _)) = &before {
+            playback::cut_program(earlier, &mut initial, going_on)
+                .map_err(|_| ModelError::Cancelled)?;
+        }
+        let mut playback = Playback::build(&program, initial.clone(), DEFAULT_BUDGET, going_on)
             .map_err(|_| ModelError::Cancelled)?;
         let names: Vec<String> = program.operations.iter().map(|o| o.name.clone()).collect();
         playback.name_rapid_cuts(&names);
@@ -257,6 +371,9 @@ impl<K: Kernel> Document<K> {
             "removed": playback.removed,
             "keyframes": {"count": keyframes, "interval": interval, "bytes": playback.keyframe_bytes()},
         });
+        if let Some(chosen) = &chosen {
+            header["selection"] = chosen.json();
+        }
         let bodies = self.cam_setup_bodies(setup).map_err(invalid)?;
         if !bodies.is_empty() {
             let mesh = self
@@ -297,11 +414,35 @@ impl<K: Kernel> Document<K> {
         index: usize,
         query: &PlaybackQuery,
         key: SessionKey,
+        chosen: Option<Chosen>,
     ) -> Result<Session, ModelError> {
         let setup = &self.state.cam.setups[index];
-        let run = self.compute_turning(index, None)?;
+        let only = chosen.as_ref().map(|c| c.ids.as_slice());
+        let run = self.compute_turning(index, only)?;
         let program = Self::turn_program(setup, &run).map_err(invalid)?;
         turn::playback::two_axis(&program).map_err(invalid)?;
+        // The operations cut quietly first (a selection from `earlier`),
+        // computed in the whole setup as Post computes them.
+        let first = chosen.as_ref().map_or(&[][..], Chosen::cut_first);
+        let before = if first.is_empty() {
+            None
+        } else {
+            let whole = self.compute_turning(index, None)?;
+            let mut all = Self::turn_program(setup, &whole).map_err(invalid)?;
+            turn::playback::two_axis(&all).map_err(invalid)?;
+            let whole_ids = computed_ids(
+                whole
+                    .operations
+                    .iter()
+                    .map(|c| (c.id, matches!(c.result, Some(Ok(_))))),
+            );
+            let mut k = 0;
+            all.operations.retain(|_| {
+                k += 1;
+                first.contains(&whole_ids[k - 1])
+            });
+            Some(all)
+        };
         let tf = run.frame.as_ref().map_err(|e| invalid(e.clone()))?;
         // What the turned stock is cut from and compared with
         // (mitcad#2766), as `cam_simulate`.
@@ -315,33 +456,29 @@ impl<K: Kernel> Document<K> {
             .filter(|t| t.is_finite() && *t >= 0.0)
             .unwrap_or(REMAINING_TOLERANCE);
         let z_min = tf.stock_back.min(part.back_z()) - 10.0;
-        let ids: Vec<u32> = run
-            .operations
-            .iter()
-            .filter(|c| matches!(c.result, Some(Ok(_))))
-            .map(|c| c.id)
-            .collect();
+        let ids = computed_ids(
+            run.operations
+                .iter()
+                .map(|c| (c.id, matches!(c.result, Some(Ok(_))))),
+        );
         let monitor = self.monitor().cloned();
         if let Some(m) = &monitor {
             m.evaluating(&format!("Simulating {}", setup.name));
         }
-        let playback = TurnPlayback::build(
-            &part,
-            &program,
-            z_min,
-            step,
-            DEFAULT_BUDGET,
-            |done, total| {
-                if done % 256 == 0
-                    && let Some(m) = &monitor
-                    && m.enter(done, total).is_err()
-                {
-                    return false;
-                }
-                true
-            },
-        )
-        .map_err(|_| ModelError::Cancelled)?;
+        let going_on = |done: usize, total: usize| {
+            !(done.is_multiple_of(256)
+                && monitor
+                    .as_ref()
+                    .is_some_and(|m| m.enter(done, total).is_err()))
+        };
+        let step = step.max(0.005);
+        let mut stock = TurnStock::new(&part, z_min, step);
+        if let Some(earlier) = &before {
+            turn::playback::cut_program(earlier, &mut stock, step, going_on)
+                .map_err(|_| ModelError::Cancelled)?;
+        }
+        let playback = TurnPlayback::build_from(stock, &program, step, DEFAULT_BUDGET, going_on)
+            .map_err(|_| ModelError::Cancelled)?;
         let (left, left_at, gouges) = turn::stock::compare_turned(&part, playback.end(), tolerance);
         let mut operations = Vec::new();
         let mut first = 0usize;
@@ -375,6 +512,10 @@ impl<K: Kernel> Document<K> {
             "turret": turret,
             "keyframes": {"count": keyframes, "interval": interval, "bytes": playback.keyframe_bytes()},
         });
+        let mut header = header;
+        if let Some(chosen) = &chosen {
+            header["selection"] = chosen.json();
+        }
         Ok(Session {
             key,
             id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),

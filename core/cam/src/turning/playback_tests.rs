@@ -128,3 +128,38 @@ fn a_stopped_build_keeps_nothing() {
         .is_err()
     );
 }
+
+#[test]
+fn a_selection_from_the_stock_the_earlier_operations_leave_ends_as_the_whole_program() {
+    // The finishes chosen (every other operation from the second, up to
+    // the last): the ones left out before the last of them cut quietly
+    // first, then the selection played; the end is the whole program's,
+    // as Post takes a selection (the left-out operations have cut).
+    let part = shaft();
+    let program = shaft_program(&part);
+    let n = program.operations.len();
+    let chosen: Vec<usize> = (1..n).step_by(2).chain(std::iter::once(n - 1)).collect();
+    let pick = |keep: &dyn Fn(usize) -> bool| {
+        let mut p = program.clone();
+        p.operations = program
+            .operations
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| keep(*i))
+            .map(|(_, o)| o.clone())
+            .collect();
+        p
+    };
+    let selection = pick(&|i| chosen.contains(&i));
+    let earlier = pick(&|i| !chosen.contains(&i));
+    let mut stock = TurnStock::new(&part, -60.0, 0.05);
+    cut_program(&earlier, &mut stock, 0.05, |_, _| true).unwrap();
+    let played =
+        TurnPlayback::build_from(stock, &selection, 0.05, DEFAULT_BUDGET, |_, _| true).unwrap();
+    let whole = simulate_turning(&part, &program, -60.0, 0.05, 0.01);
+    assert!(*played.end() == whole.stock, "the whole program's end");
+    // From the bar: the left-out roughing is not there.
+    let raw =
+        TurnPlayback::build(&part, &selection, -60.0, 0.05, DEFAULT_BUDGET, |_, _| true).unwrap();
+    assert!(*raw.end() != whole.stock);
+}

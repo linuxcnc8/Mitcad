@@ -19,6 +19,8 @@
 #      tool drawn, the stock as cut drawn
 #      and at the end shaded by the material left over the block (its
 #      summary logged), cleared when Simulate closes;
+#   5b. Simulate of Pocket 1 alone from its Browser row: from the stock the
+#      earlier operations leave, then from the raw stock;
 #   6. Post Process… to grbl in millimeters (the wrappers read the file's
 #      first lines);
 #   7. Machines and Tools…: the router with its two tools, a third added;
@@ -182,6 +184,26 @@ wait-log '^CAM simulate closed$'
 wait-log '^CAM stock overlay: none$'
 wait-log '^CAM uncut stock: 1 setup\(s\): box; 24 vertices, 12 triangles, 12 edge\(s\)$'
 wait-log '^CAM toolpath overlay: [0-9]+ groups, [0-9]+ segments \([^;]*\)$'
+
+# 5b. Simulate of Pocket 1 alone (its Browser row): from the stock Facing 1
+#     and Contour 1 leave, then from the raw stock; the player titled with
+#     it, its timeline the pocket's only.
+mark
+context-menu-logged '^Browser Root/CAM/Setup 1/Pocket 1 at ' 'Simulate'
+wait-log '^CAM player: Setup 1, 1 operations, [1-9][0-9]* moves, [0-9.]+ s, 1 tool change\(s\)$' 30
+wait-log '^CAM player selection: Setup 1: Pocket 1; from earlier, 2 earlier operation\(s\) cut first$'
+wait-log '^CAM player at 0.0 s of [0-9.]+: Pocket 1, '
+focus-widget camPlayerSlider
+key End
+wait-log '^CAM player at ([0-9.]+) s of \1: end$'
+key Escape
+wait-log '^CAM simulate closed$'
+mark
+context-menu-logged '^Browser Root/CAM/Setup 1/Pocket 1 at ' 'Simulate from Raw Stock'
+wait-log '^CAM player selection: Setup 1: Pocket 1; from raw stock, 0 earlier operation\(s\) cut first$' 30
+focus-widget camPlayerSlider
+key Escape
+wait-log '^CAM simulate closed$'
 
 # 6. Post Process… to grbl in millimeters.
 mark

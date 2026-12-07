@@ -4457,6 +4457,7 @@ private:
   void editCamPointsProfile(int setup, int profile) override;
   void runCamAction(const QString& action, int setup) override;
   void postCamOperations(int setup, const QList<int>& operations) override;
+  void simulateCamOperations(int setup, const QList<int>& operations, bool raw) override;
   void setCurrentCamOperation(int operation) override;
   // Generate: cam_generate of a setup (0: every one), its result per
   // operation logged ("CAM generate Setup 1: Contour 1 up_to_date, 40
@@ -4480,7 +4481,9 @@ private:
   void drawCamScene();
   // Simulate: a setup's toolpaths played back in CamSimulateDialog, the
   // tool drawn at the place its slider gives.
-  void simulateCam(int setup);
+  // Simulate of a setup, or of some of its operations (`operations`, from
+  // the stock the earlier ones leave or from the raw stock, `raw`).
+  void simulateCam(int setup, const QList<int>& operations = {}, bool raw = false);
   void camSimulateAt(int index);
   // Simulate of a milling setup (docs/cam.md "Simulation playback";
   // cam/MainWindowCamPlayer.cpp): the player dock under the 3D view
@@ -4489,12 +4492,17 @@ private:
   // in a job with Cancel, then only the nodes changed), the tool where the
   // time has it and the readouts ("CAM player: …", "CAM player at …").
   // A lathe setup keeps CamSimulateDialog.
-  void playCam(int setup, const QJsonObject& setupJson, const QJsonObject& toolpaths, const cam::WorkFrame& frame);
+  void playCam(int setup, const QJsonObject& setupJson, const QJsonObject& toolpaths, const cam::WorkFrame& frame,
+               const QList<int>& operations = {}, bool raw = false);
   void camPlayerAt(double seconds);
   void clearCamPlayer();
   struct CamPlayerStock {
     int setup = 0;
     QString name;
+    // Some of the setup's operations (none: the whole setup), from the raw
+    // stock or from what the earlier ones leave: asked with every request.
+    QJsonArray operations;
+    bool raw = false;
     cam::StockGrid grid;
     cam::WorkFrame frame;
     quint64 session = 0;

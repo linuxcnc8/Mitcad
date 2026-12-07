@@ -255,3 +255,38 @@ fn a_stopped_build_keeps_nothing() {
     let stopped = Playback::build(&p, stock(), DEFAULT_BUDGET, |done, _| done < 10);
     assert!(stopped.is_err());
 }
+
+#[test]
+fn a_selection_from_the_stock_the_earlier_operations_leave_ends_as_the_whole_program() {
+    // Simulate of Pocket 2 alone from `earlier`: Pocket 1 cut quietly
+    // first, then the selection played; the end is the whole program's.
+    let whole = program();
+    let mut earlier = whole.clone();
+    earlier.operations.truncate(1);
+    let mut selection = whole.clone();
+    selection.operations.remove(0);
+    let mut map = stock();
+    cut_program(&earlier, &mut map, |_, _| true).unwrap();
+    assert_eq!(
+        map.z,
+        straight(&earlier, usize::MAX).z,
+        "cut without keyframes = a straight run"
+    );
+    let played = Playback::build(&selection, map, DEFAULT_BUDGET, |_, _| true).unwrap();
+    let all = Playback::build(&whole, stock(), DEFAULT_BUDGET, |_, _| true).unwrap();
+    assert_eq!(played.moves(), selection.operations[0].toolpath.moves.len());
+    assert!(
+        played
+            .end
+            .z
+            .iter()
+            .zip(&all.end.z)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
+    // From the raw stock instead: Pocket 1's rows are not there.
+    let raw = Playback::build(&selection, stock(), DEFAULT_BUDGET, |_, _| true).unwrap();
+    assert!(raw.end.z.iter().zip(&all.end.z).any(|(a, b)| a != b));
+    // Stopped: nothing is kept.
+    let mut map = stock();
+    assert!(cut_program(&whole, &mut map, |done, _| done < 3).is_err());
+}

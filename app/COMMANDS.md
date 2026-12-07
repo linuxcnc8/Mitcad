@@ -12603,6 +12603,16 @@ every program starts with the same notice as comments.
   readouts, as below. Each time is logged ("CAM player at 12.3 s of
   45.6: Pocket 1, move 12 of 40"); closing it takes the tool and the stock
   away ("CAM simulate closed").
+- **Simulate of some operations** (an operation's Browser row, with the
+  other operations of its setup selected, beside Post Process…):
+  **Simulate** plays them from the stock the operations left out before
+  the last of them leave (as Post Process takes it: cut quietly first,
+  the hint says how many), **Simulate from Raw Stock** from the raw stock
+  (the hint says how many are left out). The dock is titled with them
+  ("Simulate: Setup 1: Pocket 1"); the timeline is theirs as Post writes
+  them ("CAM player selection: Setup 1: Pocket 1; from earlier, 2
+  earlier operation(s) cut first"). A lathe setup with live tools or the
+  sub-spindle is simulated whole in Simulate's window for now.
 - **A lathe setup in the player** (two axes for now): the same dock and
   transport over the turned section, drawn revolved about the spindle
   axis as each time has cut it ("CAM stock: Setup 1, turned section of

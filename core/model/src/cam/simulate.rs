@@ -60,7 +60,8 @@ pub const REMAINING_TOLERANCE: f64 = 0.01;
 pub const MAX_FRAMES: usize = 1000;
 
 /// The `cam_playback` query (docs/cam.md "Simulation playback"): the
-/// stock at a place of a milling setup's program, from a session the
+/// stock at a place of a setup's program (or of some of its operations),
+/// from a session the
 /// model keeps (`session`: the one the caller has, whose stock it last
 /// gave; a new one when left out or no longer the model's).
 #[derive(Clone, Debug, Deserialize)]
@@ -83,6 +84,27 @@ pub struct PlaybackQuery {
     /// out.
     #[serde(default)]
     pub at: Option<PlaybackAt>,
+    /// Some of the setup's operations (ids), as Post Process writes them;
+    /// the whole setup when left out.
+    #[serde(default)]
+    pub operations: Option<Vec<u32>>,
+    /// The stock a selection starts from: as the setup's operations it
+    /// leaves out before its last one leave it (the default), or the raw
+    /// stock.
+    #[serde(default)]
+    pub start: PlaybackStart,
+}
+
+/// The stock a selection's playback starts from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackStart {
+    /// As the operations left out before the last one chosen leave it
+    /// (what Post takes as cut).
+    #[default]
+    Earlier,
+    /// The raw stock.
+    Raw,
 }
 
 /// A place of the playback: `done` moves of the program cut, the next

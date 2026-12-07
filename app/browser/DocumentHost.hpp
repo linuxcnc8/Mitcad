@@ -385,6 +385,10 @@ public:
   // Post Process… of some of a setup's operations (their Browser rows,
   // mitcad#2806).
   virtual void postCamOperations(int /*setup*/, const QList<int>& /*operations*/) {}
+  // Simulate of some of a setup's operations (their Browser rows): from the
+  // stock the operations left out before the last of them leave, or from
+  // the raw stock (`raw`).
+  virtual void simulateCamOperations(int /*setup*/, const QList<int>& /*operations*/, bool /*raw*/) {}
   virtual void setCurrentCamOperation(int /*operation*/) {}
 
   // Forms (mitcad#1757, MainWindowForm.cpp): whether a body carries a

@@ -14,7 +14,7 @@ use super::stock::{TurnStock, move_samples};
 use super::tool::TurningTool;
 use super::{PXZ, TurnMove, TurnPart, TurningProgram};
 use crate::machine::Finding;
-use crate::playback::{Cuts, Keyframes, P3, Stopped};
+use crate::playback::{Cuts, Keyframes, P3, Stopped, cut_all};
 
 /// Why the player does not take a turning program yet: its first live
 /// tool operation or the hand-over (none: it takes it).
@@ -57,6 +57,43 @@ pub struct TurnCuts {
 }
 
 impl TurnCuts {
+    /// The program's moves on nodes `step` apart: it starts at the change
+    /// position, goes back there when the tool is another, and each
+    /// operation's first move goes from where the tool is.
+    pub fn of(program: &TurningProgram, step: f64) -> TurnCuts {
+        let mut steps = Vec::new();
+        let mut tools: Vec<TurningTool> = Vec::new();
+        // The program starts at the change position; each operation's
+        // first move goes from where the tool is.
+        let mut at = program.change_position;
+        for (oi, op) in program.operations.iter().enumerate() {
+            if op.path.moves.is_empty() {
+                continue;
+            }
+            tools.push(op.tool.clone());
+            let tool = tools.len() - 1;
+            if tools.len() > 1 && tools[tool - 1] != op.tool {
+                at = program.change_position;
+            }
+            for (mi, m) in op.path.moves.iter().enumerate() {
+                steps.push(Step {
+                    operation: oi,
+                    move_index: mi,
+                    tool,
+                    from: at,
+                    m: *m,
+                    cuts: mi > 0,
+                });
+                at = m.to();
+            }
+        }
+        TurnCuts {
+            steps,
+            tools,
+            step: step.max(0.005),
+        }
+    }
+
     fn samples(&self, index: usize) -> Vec<PXZ> {
         let s = &self.steps[index];
         move_samples(s.from, &s.m, self.step)
@@ -100,6 +137,17 @@ impl TurnCuts {
         }
         (out, prev)
     }
+}
+
+/// The program cut out of `stock` (on nodes `step` apart) to its end,
+/// without keyframes: the stock some operations leave.
+pub fn cut_program(
+    program: &TurningProgram,
+    stock: &mut TurnStock,
+    step: f64,
+    progress: impl FnMut(usize, usize) -> bool,
+) -> Result<(), Stopped> {
+    cut_all(&TurnCuts::of(program, step), stock, progress)
 }
 
 /// The section in the work's X-Z plane as the 3D work coordinates:
@@ -181,36 +229,29 @@ impl TurnPlayback {
         progress: impl FnMut(usize, usize) -> bool,
     ) -> Result<TurnPlayback, Stopped> {
         let step = step.max(0.005);
-        let stock = TurnStock::new(part, z_min, step);
-        let mut steps = Vec::new();
-        let mut tools: Vec<TurningTool> = Vec::new();
-        // The program starts at the change position; each operation's
-        // first move goes from where the tool is.
-        let mut at = program.change_position;
-        for (oi, op) in program.operations.iter().enumerate() {
-            if op.path.moves.is_empty() {
-                continue;
-            }
-            tools.push(op.tool.clone());
-            let tool = tools.len() - 1;
-            if tools.len() > 1 && tools[tool - 1] != op.tool {
-                at = program.change_position;
-            }
-            for (mi, m) in op.path.moves.iter().enumerate() {
-                steps.push(Step {
-                    operation: oi,
-                    move_index: mi,
-                    tool,
-                    from: at,
-                    m: *m,
-                    cuts: mi > 0,
-                });
-                at = m.to();
-            }
-        }
+        Self::build_from(
+            TurnStock::new(part, z_min, step),
+            program,
+            step,
+            budget,
+            progress,
+        )
+    }
+
+    /// The program cut out of `stock` (on nodes `step` apart, as
+    /// [`TurnStock::new`] made it): the stock some operations left
+    /// (Simulate's selection from `earlier`, [`cut_program`]).
+    pub fn build_from(
+        stock: TurnStock,
+        program: &TurningProgram,
+        step: f64,
+        budget: usize,
+        progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<TurnPlayback, Stopped> {
+        let cuts = TurnCuts::of(program, step);
         let mut rapid_cuts: Vec<Finding> = Vec::new();
         let keys = Keyframes::build(
-            TurnCuts { steps, tools, step },
+            cuts,
             stock,
             budget,
             |cuts, stock, index| {

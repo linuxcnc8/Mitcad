@@ -4524,6 +4524,10 @@ void MainWindow::readCribChanges(bool force) {
 
 void MainWindow::postCamOperations(int setup, const QList<int>& operations) { postProcessCam(setup, operations); }
 
+void MainWindow::simulateCamOperations(int setup, const QList<int>& operations, bool raw) {
+  simulateCam(setup, operations, raw);
+}
+
 void MainWindow::setCurrentCamOperation(int operation) {
   if (operation == m_camCurrentOperation) {
     return;
@@ -4939,7 +4943,7 @@ QString runTimeText(const cam::RunTime& time) {
 
 } // namespace
 
-void MainWindow::simulateCam(int setup) {
+void MainWindow::simulateCam(int setup, const QList<int>& operations, bool raw) {
   const int id = setup > 0 ? setup : camDefaultSetup();
   const QJsonObject json = m_snapshot.camSetup(id);
   if (json.isEmpty()) {
@@ -4964,8 +4968,12 @@ void MainWindow::simulateCam(int setup) {
     millTurn = millTurn || op.contains(QStringLiteral("live")) || op.value(QStringLiteral("sub_spindle")).toBool();
   }
   if (!millTurn) {
-    playCam(id, json, answer, frame);
+    playCam(id, json, answer, frame, operations, raw);
     return;
+  }
+  if (!operations.isEmpty()) {
+    showHint(tr("Some operations alone play in the player; a lathe setup with live tools or the sub-spindle "
+                "is simulated whole for now."));
   }
   if (m_camPlayer != nullptr && m_camPlayer->isVisible()) {
     m_camPlayer->close();

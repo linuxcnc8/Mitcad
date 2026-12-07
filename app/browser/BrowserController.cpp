@@ -5079,9 +5079,8 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("cnc-generate"), tr("Generate"), [this, node] {
       m_host.runCamAction(QStringLiteral("generate"), node.camSetup.toInt());
     });
-    // A program of its own (mitcad#2806): the operations of its setup
-    // selected with it, else it alone.
-    menu.add(QStringLiteral("cnc-post"), tr("Post Process…"), [this, node] {
+    // The operations of its setup selected with it, else it alone.
+    const auto chosen = [this, node] {
       QList<int> operations;
       bool withIt = false;
       for (const BrowserNode& selected : m_browser->selectedNodes()) {
@@ -5090,11 +5089,19 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
           withIt = withIt || selected.uid == node.uid;
         }
       }
-      if (!withIt) {
-        operations = {node.uid.toInt()};
-      }
-      m_host.postCamOperations(node.camSetup.toInt(), operations);
+      return withIt ? operations : QList<int>{node.uid.toInt()};
+    };
+    // Simulate of them in the player: from the stock the operations left
+    // out before them leave (as Post takes it), or from the raw stock.
+    menu.add(QStringLiteral("cnc-simulate"), tr("Simulate"), [this, node, chosen] {
+      m_host.simulateCamOperations(node.camSetup.toInt(), chosen(), false);
     });
+    menu.add(QStringLiteral("cnc-simulate"), tr("Simulate from Raw Stock"), [this, node, chosen] {
+      m_host.simulateCamOperations(node.camSetup.toInt(), chosen(), true);
+    });
+    // A program of its own (mitcad#2806).
+    menu.add(QStringLiteral("cnc-post"), tr("Post Process…"),
+             [this, node, chosen] { m_host.postCamOperations(node.camSetup.toInt(), chosen()); });
     menu.add(QStringLiteral("suppress"), suppressed ? tr("Unsuppress") : tr("Suppress"), [this, node, suppressed] {
       if (canChange() &&
           m_host.runModelCommand(cmd("cam_operation_edit",

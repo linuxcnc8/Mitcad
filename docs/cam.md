@@ -1727,6 +1727,19 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   and `fraction` of the next; the answer's `tip` is the tool's tip there
   (work coordinates). The app turns a time into a place with
   `cam_timeline`, whose moves are the same ones in the same order.
+- **Some operations** (`operations`, ids, as `cam_post` and
+  `cam_timeline` take them; a session of their own): the moves are the
+  selection's, as Post writes it, and its start (`start`) is `earlier`
+  (the default): the stock as the setup's operations left out before the
+  last one chosen leave it (not suppressed, computed in the whole setup:
+  what Post takes as cut, those between the chosen ones too), cut
+  quietly first; or `raw`, the raw stock. The stock only loses material,
+  so cutting the left-out operations first and the chosen ones after
+  leaves what the whole setup leaves when nothing comes after the last
+  one chosen. The first answer's `selection` says so (`operations`,
+  `start`, `earlier` ids, `earlier_cut`). In the app: an operation's
+  Browser row, **Simulate** or **Simulate from Raw Stock**, with the
+  other operations of its setup selected.
 - **Lathe setups** (`core/cam/src/turning/playback.rs`, `turning: true`,
   two axes for now as the timeline): the turned section, cut as
   `cam_simulate` cuts it (nodes 0.05 mm apart along Z by default, the

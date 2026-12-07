@@ -259,27 +259,11 @@ impl Cuts for MillCuts {
     }
 }
 
-/// A milling program's stock at any place.
-#[derive(Clone, Debug)]
-pub struct Playback {
-    keys: Keyframes<MillCuts>,
-    /// The program's rapids into the stock and the volume it takes off.
-    pub rapid_cuts: Vec<RapidCut>,
-    pub removed: f64,
-    /// The stock at the end.
-    pub end: HeightMap,
-}
-
-impl Playback {
-    /// Cuts the program out of `stock` to its end, keeping keyframes
-    /// within `budget` bytes; `progress(done, total)` after each move says
-    /// whether to go on (false: stopped, nothing kept).
-    pub fn build(
-        program: &Program,
-        stock: HeightMap,
-        budget: usize,
-        progress: impl FnMut(usize, usize) -> bool,
-    ) -> Result<Playback, Stopped> {
+impl MillCuts {
+    /// The program's moves, each from where the tool is: as
+    /// `stock::simulate`, an operation starts above its first point at the
+    /// safe height after a tool change, else where the last one ended.
+    pub fn of(program: &Program) -> MillCuts {
         let mut steps = Vec::new();
         let mut cutters = Vec::new();
         let mut previous: Option<(u32, P3)> = None;
@@ -308,10 +292,63 @@ impl Playback {
             }
             previous = Some((op.tool.number, at));
         }
+        MillCuts { steps, cutters }
+    }
+}
+
+/// The program cut out of `stock` to its end, without keyframes (the
+/// stock some operations leave, Simulate's selection from `earlier`);
+/// `progress(done, total)` after each move says whether to go on.
+pub fn cut_program(
+    program: &Program,
+    stock: &mut HeightMap,
+    progress: impl FnMut(usize, usize) -> bool,
+) -> Result<(), Stopped> {
+    cut_all(&MillCuts::of(program), stock, progress)
+}
+
+/// Every move of `cuts` cut out of `stock`, in order.
+pub fn cut_all<C: Cuts>(
+    cuts: &C,
+    stock: &mut C::Stock,
+    mut progress: impl FnMut(usize, usize) -> bool,
+) -> Result<(), Stopped> {
+    let total = cuts.moves();
+    for index in 0..total {
+        cuts.cut(stock, index);
+        if !progress(index + 1, total) {
+            return Err(Stopped);
+        }
+    }
+    Ok(())
+}
+
+/// A milling program's stock at any place.
+#[derive(Clone, Debug)]
+pub struct Playback {
+    keys: Keyframes<MillCuts>,
+    /// The program's rapids into the stock and the volume it takes off.
+    pub rapid_cuts: Vec<RapidCut>,
+    pub removed: f64,
+    /// The stock at the end.
+    pub end: HeightMap,
+}
+
+impl Playback {
+    /// Cuts the program out of `stock` to its end, keeping keyframes
+    /// within `budget` bytes; `progress(done, total)` after each move says
+    /// whether to go on (false: stopped, nothing kept).
+    pub fn build(
+        program: &Program,
+        stock: HeightMap,
+        budget: usize,
+        progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Playback, Stopped> {
+        let cuts = MillCuts::of(program);
         let mut rapid_cuts = Vec::new();
         let mut removed = 0.0;
         let keys = Keyframes::build(
-            MillCuts { steps, cutters },
+            cuts,
             stock,
             budget,
             |cuts, map, index| {

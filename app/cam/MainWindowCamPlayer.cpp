@@ -39,10 +39,17 @@ namespace {
 // The most nodes of the stock's grid, as Simulate's window takes.
 constexpr int kPlayerNodes = 150000;
 
-QJsonObject playbackRequest(int setup) {
-  return {{QStringLiteral("query"), QStringLiteral("cam_playback")},
-          {QStringLiteral("setup"), setup},
-          {QStringLiteral("max_nodes"), kPlayerNodes}};
+// The playback query of the setup, or of some of its operations (from the
+// raw stock or from what the earlier ones leave).
+QJsonObject playbackRequest(int setup, const QJsonArray& operations, bool raw) {
+  QJsonObject request{{QStringLiteral("query"), QStringLiteral("cam_playback")},
+                      {QStringLiteral("setup"), setup},
+                      {QStringLiteral("max_nodes"), kPlayerNodes}};
+  if (!operations.isEmpty()) {
+    request.insert(QStringLiteral("operations"), operations);
+    request.insert(QStringLiteral("start"), raw ? QStringLiteral("raw") : QStringLiteral("earlier"));
+  }
+  return request;
 }
 
 // Runs of nothing changed: `0, -n` over the whole grid.
@@ -73,8 +80,12 @@ QJsonObject sectionJson(const QJsonArray& z, const std::vector<float>& inner, co
 } // namespace
 
 void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObject& toolpaths,
-                         const cam::WorkFrame& frame) {
+                         const cam::WorkFrame& frame, const QList<int>& operations, bool raw) {
   const QString name = str(setupJson, "name");
+  QJsonArray chosen;
+  for (const int op : operations) {
+    chosen.append(op);
+  }
   if (m_camSimulate != nullptr && m_camSimulate->isVisible()) {
     m_camSimulate->close();
   }
@@ -84,6 +95,10 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   QHash<int, double> diameters;
   for (const QJsonValue& entry : toolpaths.value(QStringLiteral("operations")).toArray()) {
     const QJsonObject op = entry.toObject();
+    // Only the operations chosen.
+    if (!operations.isEmpty() && !operations.contains(idOf(op))) {
+      continue;
+    }
     const QString error = str(op, "error");
     if (!error.isEmpty() && firstFailure.isEmpty()) {
       firstFailure = QStringLiteral("%1: %2").arg(str(op, "name"), modelMessage(userText(error)));
@@ -112,9 +127,12 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   cam::PlayerTimeline timeline;
   QJsonObject first;
   try {
-    timeline = cam::PlayerTimeline::of(
-        query({{QStringLiteral("query"), QStringLiteral("cam_timeline")}, {QStringLiteral("setup"), setup}}).toObject());
-    QJsonObject request = playbackRequest(setup);
+    QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_timeline")}, {QStringLiteral("setup"), setup}};
+    if (!chosen.isEmpty()) {
+      asked.insert(QStringLiteral("operations"), chosen);
+    }
+    timeline = cam::PlayerTimeline::of(query(asked).toObject());
+    QJsonObject request = playbackRequest(setup, chosen, raw);
     request.insert(QStringLiteral("at"), QJsonObject{{QStringLiteral("done"), 0}});
     first = jobQuery(request, tr("Simulating %1").arg(name));
   } catch (const ComputationCancelled&) {
@@ -129,6 +147,8 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   CamPlayerStock stock;
   stock.setup = setup;
   stock.name = name;
+  stock.operations = chosen;
+  stock.raw = raw;
   stock.grid = cam::StockGrid::of(first.value(QStringLiteral("grid")).toObject());
   stock.frame = frame;
   stock.session = static_cast<quint64>(first.value(QStringLiteral("session")).toInteger());
@@ -172,6 +192,27 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
                            .arg(moves)
                            .arg(QString::number(timeline.total, 'f', 1))
                            .arg(timeline.toolChanges);
+  // Some operations alone: which, and what they start from.
+  const QJsonObject selection = first.value(QStringLiteral("selection")).toObject();
+  QString title = name;
+  if (!selection.isEmpty()) {
+    QStringList names;
+    for (const cam::TimedOperation& op : timeline.operations) {
+      names.append(op.name);
+    }
+    title = names.size() <= 3 ? QStringLiteral("%1: %2").arg(name, names.join(QStringLiteral(", ")))
+                              : tr("%1: %n operation(s)", nullptr, static_cast<int>(names.size())).arg(name);
+    const int earlier = static_cast<int>(selection.value(QStringLiteral("earlier")).toArray().size());
+    qInfo().noquote() << QStringLiteral("CAM player selection: %1: %2; from %3, %4 earlier operation(s) cut first")
+                             .arg(name, names.join(QStringLiteral(", ")), raw ? QStringLiteral("raw stock") : QStringLiteral("earlier"))
+                             .arg(selection.value(QStringLiteral("earlier_cut")).toInt());
+    if (earlier > 0) {
+      showHint(raw ? tr("%n earlier operation(s) of %1 left out: they are not cut here.", nullptr, earlier).arg(name)
+                   : tr("The stock as the %n earlier operation(s) of %1 left out leave it, as Post Process takes it.",
+                        nullptr, earlier)
+                         .arg(name));
+    }
+  }
   if (stock.turning) {
     qInfo().noquote() << QStringLiteral("CAM stock: %1, turned section of %2 nodes, %3 keyframes %4 moves apart")
                              .arg(name)
@@ -239,7 +280,7 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   }
   m_camPlayer->show();
   m_camPlayer->raise();
-  m_camPlayer->setTimeline(timeline, name);
+  m_camPlayer->setTimeline(timeline, title);
   if (QWidget* body = m_camPlayer->widget()) {
     body->setFocus(Qt::OtherFocusReason);
   }
@@ -252,7 +293,7 @@ void MainWindow::camPlayerAt(double seconds) {
   CamPlayerStock& stock = *m_camPlayerStock;
   const cam::PlayerTimeline& timeline = m_camPlayer->timeline();
   const cam::PlayerPlace place = timeline.at(seconds);
-  QJsonObject request = playbackRequest(stock.setup);
+  QJsonObject request = playbackRequest(stock.setup, stock.operations, stock.raw);
   request.insert(QStringLiteral("session"), static_cast<qint64>(stock.session));
   request.insert(QStringLiteral("at"),
                  QJsonObject{{QStringLiteral("done"), place.done}, {QStringLiteral("fraction"), place.fraction}});

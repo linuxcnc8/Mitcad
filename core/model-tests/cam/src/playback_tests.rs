@@ -382,3 +382,109 @@ fn a_lathe_session_gives_the_turned_section_anywhere_as_changes() {
         simulated["turret"].as_array().map(Vec::len)
     );
 }
+
+/// The whole answer's stock (`heights`), expanded: a milling setup's
+/// heights or a lathe setup's outer radii then inner.
+fn whole(answer: &Value) -> Vec<i64> {
+    let h = &answer["heights"];
+    if h.is_object() {
+        let mut v = expand(&runs(&h["outer"]));
+        v.extend(expand(&runs(&h["inner"])));
+        v
+    } else {
+        expand(&runs(h))
+    }
+}
+
+fn ids(answer: &Value) -> Vec<u64> {
+    answer["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["id"].as_u64().unwrap())
+        .collect()
+}
+
+/// Simulate of some operations: from the stock the operations left out
+/// before the last one chosen leave (as Post takes them as cut), the end
+/// is the whole setup's; from the raw stock it starts from the raw stock;
+/// the moves are the selection's timeline's.
+fn selections_end_as_the_whole_setup(doc: &Document<MockKernel>, chosen: &[usize], earlier: usize) {
+    let all = query(doc, json!({"query": "cam_playback", "setup": 1}));
+    let id = ids(&all);
+    let picked: Vec<u64> = chosen.iter().map(|&k| id[k]).collect();
+    let from_earlier = query(
+        doc,
+        json!({"query": "cam_playback", "setup": 1, "operations": picked}),
+    );
+    assert_eq!(
+        from_earlier["full"],
+        json!(true),
+        "a selection is its own session"
+    );
+    assert_eq!(ids(&from_earlier), picked);
+    assert_eq!(from_earlier["selection"]["start"], json!("earlier"));
+    assert_eq!(from_earlier["selection"]["earlier_cut"], json!(earlier));
+    assert_eq!(whole(&from_earlier), whole(&all), "the whole setup's end");
+    let timeline = query(
+        doc,
+        json!({"query": "cam_timeline", "setup": 1, "operations": picked}),
+    );
+    let timed: usize = timeline["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["moves"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(from_earlier["moves"].as_u64(), Some(timed as u64));
+    let raw = query(
+        doc,
+        json!({"query": "cam_playback", "setup": 1, "operations": picked, "start": "raw"}),
+    );
+    assert_eq!(raw["selection"]["earlier_cut"], json!(0));
+    // At the start: the stock as the left-out operations leave it, or the
+    // raw stock (the selection may end the same from either).
+    let start = query(
+        doc,
+        json!({"query": "cam_playback", "setup": 1, "operations": picked, "at": {"done": 0}}),
+    );
+    let raw_start = query(
+        doc,
+        json!({"query": "cam_playback", "setup": 1, "operations": picked, "start": "raw", "at": {"done": 0}}),
+    );
+    assert_ne!(whole(&start), whole(&raw_start));
+}
+
+#[test]
+fn a_selection_plays_from_the_stock_the_left_out_operations_leave() {
+    // The 6 mm facing alone, after the 10 mm facing.
+    selections_end_as_the_whole_setup(&part(), &[1], 1);
+    // The lathe's finish alone (facing and roughing cut first), and the
+    // facing with the finish (the roughing between them cut first).
+    let lathe = turned();
+    selections_end_as_the_whole_setup(&lathe, &[2], 2);
+    selections_end_as_the_whole_setup(&lathe, &[0, 2], 1);
+}
+
+#[test]
+fn a_selection_is_refused_in_simulates_words() {
+    let mut doc = part();
+    let all = query(&doc, json!({"query": "cam_playback", "setup": 1}));
+    let id = ids(&all);
+    let refused =
+        |doc: &Document<MockKernel>, q: Value| doc.query(&q.to_string()).unwrap_err().to_string();
+    let e = refused(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "operations": [999]}),
+    );
+    assert!(e.contains("to simulate"), "{e}");
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id[1], "changes": {"suppressed": true}}),
+    );
+    let e = refused(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "operations": [id[1]]}),
+    );
+    assert!(e.contains("unsuppress one to simulate it"), "{e}");
+}
