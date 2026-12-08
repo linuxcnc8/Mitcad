@@ -176,6 +176,8 @@ struct ToolpathScene {
     CurrentRapid, // its rapids
     Profile,      // a lathe setup's points profile shown (mitcad#2767): faint, dash-dot, geometry not a cut
     Ramp,         // solid, the ramps' colour: cuts going down along the way (mitcad#3017)
+    CurrentEntry, // the current operation's plunges: the entries' colour, over its cuts (S4b)
+    CurrentRamp,  // the current operation's ramps: the ramps' colour, over its cuts (S4b)
   };
   struct Group {
     Look look = Look::Feed;

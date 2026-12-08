@@ -1046,6 +1046,8 @@ bool BrowserController::visibilityInEveryMode(const BrowserNode& node) {
   case BrowserNode::Type::CamSetup:
   // mitcad#2767: a lathe setup's points profile, as its setup.
   case BrowserNode::Type::CamPointsProfile:
+  // S4b: an operation's toolpath, as its setup's.
+  case BrowserNode::Type::CamOperation:
   // mitcad#1802: a folder of a Bodies folder, its bodies' light bulbs.
   case BrowserNode::Type::BodyFolder:
   // mitcad#2103: a folder of a component's occurrences, theirs.
@@ -1104,6 +1106,13 @@ void BrowserController::toggleVisibility(const BrowserNode& node) {
     // one undo step (Hide Setup 1) as a body's.
     commands.append(cmd("cam_setup_edit", {{QStringLiteral("setup"), node.uid.toInt()},
                                            {QStringLiteral("changes"), QJsonObject{{QStringLiteral("visible"), show}}}}));
+    break;
+  case BrowserNode::Type::CamOperation:
+    // Its toolpath in the view (S4b): the eye kept in the design, one undo
+    // step (Hide Adaptive 1); it still posts and simulates.
+    commands.append(cmd("cam_operation_edit",
+                        {{QStringLiteral("operation"), node.uid.toInt()},
+                         {QStringLiteral("changes"), QJsonObject{{QStringLiteral("visible"), show}}}}));
     break;
   case BrowserNode::Type::CamPointsProfile: {
     // Its faint contour in the view (mitcad#2767): the profile's `visible`
@@ -5127,6 +5136,9 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("view-arrow-down"), tr("Move Down"),
              [this, node, index] { moveCamOperation(node, node.camSetup.toInt(), index + 1); },
              index + 1 < count ? QString() : tr("It is the setup's last operation"));
+    menu.separator();
+    // Its eye's Show or Hide (S4b).
+    visibility();
     // A copy right below it, to change and use again (mitcad#3019).
     menu.add(QStringLiteral("copy"), tr("Duplicate"), [this, node] {
       if (canChange() &&

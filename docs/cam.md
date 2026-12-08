@@ -204,7 +204,10 @@ design
   height, the machine and the post settings. A part machined from two
   sides is two setups. Its eye in the Browser (its toolpaths and its
   uncut stock drawn) is kept with it (`visible`).
-- **Operation:** its kind and inputs (faces, edges, sketch profiles,
+- **Operation:** each has its own eye in the Browser too (its toolpath
+  drawn, `visible`, display state: no toolpath goes out of date and a
+  hidden operation still posts and simulates; Suppress leaves one out).
+  Its kind and inputs (faces, edges, sketch profiles,
   points; by topological names and sketch references, each with the
   occurrence it was picked in: the outline is placed where that
   occurrence places its component, so a component placed twice gives an

@@ -2676,6 +2676,12 @@ pub struct CamOperation {
     pub flipped_outlines: Vec<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
+    /// Its toolpath drawn in the view: the Browser's eye (S4b), kept in
+    /// the design (written only when off). Display state: it changes no
+    /// fingerprint, and a hidden operation still posts and simulates
+    /// (Suppress leaves one out).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub visible: bool,
     /// The fingerprint of the inputs its toolpath was last generated from
     /// (32 hex digits); none before the first generate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3890,6 +3896,9 @@ pub struct CamOperationInput {
     pub flipped_outlines: Option<Vec<u32>>,
     #[serde(default)]
     pub suppressed: Option<bool>,
+    /// Its toolpath shown (the Browser's eye, S4b).
+    #[serde(default)]
+    pub visible: Option<bool>,
     /// A turning operation's values (mitcad#1869); null clears them.
     #[serde(default, deserialize_with = "double")]
     pub turning: Option<Option<TurningInput>>,
@@ -3906,6 +3915,16 @@ pub struct CamOperationInput {
 }
 
 impl CamOperationInput {
+    /// The eye alone (S4b): `visible` given and nothing else.
+    pub fn only_visibility(&self) -> Option<bool> {
+        let visible = self.visible?;
+        let rest = CamOperationInput {
+            visible: None,
+            ..self.clone()
+        };
+        (rest == CamOperationInput::default()).then_some(visible)
+    }
+
     /// Sets what is given on an operation.
     pub fn apply(self, op: &mut CamOperation) {
         if let Some(name) = self.name {
@@ -4006,6 +4025,9 @@ impl CamOperationInput {
         }
         if let Some(suppressed) = self.suppressed {
             op.suppressed = suppressed;
+        }
+        if let Some(visible) = self.visible {
+            op.visible = visible;
         }
         if let Some(turning) = self.turning {
             op.turning = turning;

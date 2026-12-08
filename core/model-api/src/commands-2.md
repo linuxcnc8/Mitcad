@@ -22285,7 +22285,7 @@ step that recomputes nothing (none when nothing changes).
 | `cam_setup_delete` | `setup` | `{}`; with its operations; undo `Delete CAM Setup` |
 | `cam_setup_move` | `setup`, `index` | `{}`; undo `Move CAM Setup` |
 | `cam_operation_add` | `setup`, `operation` (`kind` and `tool` needed; the fields above), `index` (last when left out) | `{"operation": id}`; named `Pocket 2` and the like unless `name`; undo `Add CAM Operation`. Refused: a tool the setup's machine lacks, an input whose body or sketch is not at the marker, tabs on another than a contour, a ramp or helix on facing or drilling |
-| `cam_operation_edit` | `operation`, `changes` (its fields; the optional values null to clear) | `{}`; undo `Edit CAM Operation` |
+| `cam_operation_edit` | `operation`, `changes` (its fields; the optional values null to clear) | `{}`; undo `Edit CAM Operation`. `{"visible"}` alone is the operation's eye (S4b; default true, the file writes it only when false): its toolpath drawn in the view, one undo step named as a body's eye (`Hide Adaptive 1`, `Show Adaptive 1`), nothing checked and no toolpath out of date; a hidden operation still posts and simulates; `cam_setups` reports it when false |
 | `cam_operation_delete` | `operation` | `{}`; undo `Delete CAM Operation` |
 | `cam_operation_move` | `operation`, `index`, `setup` (another setup to move it into) | `{}`; undo `Move CAM Operation` |
 | `cam_operation_duplicate` | `operation` | `{"operation": id}`: a copy right after it, named with the next free number, not generated yet; undo `Duplicate CAM Operation` ([its section](commands.md#cam-duplicate-an-operation-mitcad3019)) |

@@ -65,7 +65,9 @@ LineLook lookOf(Look look) {
   case Look::Stale:
     return {ColorRole::HiddenEdge, Aspect_TOL_DOT, 1.0};
   case Look::Current:
-    return {ColorRole::SelectLine, Aspect_TOL_SOLID, 2.5};
+    // The selected operation's cuts: the selection's colour at the cuts'
+    // width (S4b; 2.5 made a dense toolpath one blob).
+    return {ColorRole::SelectLine, Aspect_TOL_SOLID, 1.5};
   case Look::CurrentRapid:
     return {ColorRole::SelectLine, Aspect_TOL_DASH, 1.5};
   case Look::Profile:
@@ -77,6 +79,12 @@ LineLook lookOf(Look look) {
     // mitcad#3017) as the fourth input's violet, apart from the cuts'
     // teal and the plunges' orange; no status hue.
     return {ColorRole::Input4, Aspect_TOL_SOLID, 1.5};
+  case Look::CurrentEntry:
+    // The selected operation's plunges and ramps keep their colours, a
+    // little wider, drawn after its cuts (S4b).
+    return {ColorRole::Input2, Aspect_TOL_SOLID, 2.0};
+  case Look::CurrentRamp:
+    return {ColorRole::Input4, Aspect_TOL_SOLID, 2.0};
   }
   return {ColorRole::PreviewTarget, Aspect_TOL_SOLID, 1.5};
 }

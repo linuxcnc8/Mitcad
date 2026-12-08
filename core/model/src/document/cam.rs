@@ -2114,6 +2114,8 @@ impl<K: Kernel> Document<K> {
         let mut op_def = op.clone();
         op_def.generated = None;
         op_def.suppressed = false;
+        // The eye is display state (S4b).
+        op_def.visible = true;
         op_def.name.clear();
         let mut setup_def = setup.clone();
         setup_def.operations.clear();
@@ -3252,6 +3254,7 @@ impl<K: Kernel> Document<K> {
             stock_offset: None,
             flipped_outlines: Vec::new(),
             suppressed: false,
+            visible: true,
             generated: None,
             turning: None,
             live: None,
@@ -3274,6 +3277,9 @@ impl<K: Kernel> Document<K> {
         operation: u32,
         input: CamOperationInput,
     ) -> Result<(), ModelError> {
+        if let Some(visible) = input.only_visibility() {
+            return self.set_cam_operation_visible(operation, visible);
+        }
         let (s, o) = self.cam_operation_index(operation)?;
         let mut cam = self.state.cam.clone();
         let mut edited = cam.setups[s].operations[o].clone();
@@ -3291,6 +3297,23 @@ impl<K: Kernel> Document<K> {
         self.cam_check_flips(&cam.setups[s], &edited)?;
         cam.setups[s].operations[o] = edited;
         self.commit_cam(cam, "Edit CAM Operation", ())
+    }
+
+    /// Shows or hides an operation's toolpath (its eye in the Browser, S4b,
+    /// kept in the design): one undo step, `Show Adaptive 1` or `Hide
+    /// Adaptive 1`, as a setup's eye is. Not checked otherwise, and no
+    /// toolpath goes out of date.
+    pub fn set_cam_operation_visible(
+        &mut self,
+        operation: u32,
+        visible: bool,
+    ) -> Result<(), ModelError> {
+        let (s, o) = self.cam_operation_index(operation)?;
+        let mut cam = self.state.cam.clone();
+        let op = &mut cam.setups[s].operations[o];
+        let label = format!("{} {}", if visible { "Show" } else { "Hide" }, op.name);
+        op.visible = visible;
+        self.commit_cam(cam, &label, ())
     }
 
     /// Deletes an operation (`cam_operation_delete`).

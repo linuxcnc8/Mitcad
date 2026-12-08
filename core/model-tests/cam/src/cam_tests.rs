@@ -1725,3 +1725,58 @@ fn a_parameter_that_a_cam_value_uses_is_not_deleted() {
     );
     assert_eq!(operations(&doc)[1]["depths"]["bottom"], json!(-3.0));
 }
+
+/// An operation's eye (S4b): kept in the design (written only when off),
+/// one undo step named as a body's eye, no toolpath out of date, and the
+/// program unchanged: a hidden operation still posts.
+#[test]
+fn an_operation_s_eye_is_kept_in_the_design_and_changes_no_program() {
+    let mut doc = machined();
+    command(&mut doc, json!({"cmd": "cam_generate"}));
+    let op = query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0].clone();
+    let id = op["id"].as_u64().unwrap();
+    let name = op["name"].as_str().unwrap().to_owned();
+    assert!(op.get("visible").is_none_or(|v| v == &json!(true)), "{op}");
+    let posted = query(&doc, json!({"query": "cam_post", "setup": 1}))["text"].clone();
+    assert!(posted.is_string());
+
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id, "changes": {"visible": false}}),
+    );
+    assert_eq!(undo_label(&doc), json!(format!("Hide {name}")));
+    assert!(states(&doc).iter().all(|s| s == "up_to_date"));
+    let shown = &query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0];
+    assert_eq!(shown["visible"], json!(false));
+    assert_eq!(
+        query(&doc, json!({"query": "cam_post", "setup": 1}))["text"],
+        posted
+    );
+
+    // Saved and opened again: still hidden, still up to date.
+    let saved = doc.to_json();
+    let file: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(
+        file["cam"]["setups"][0]["operations"][0]["visible"],
+        json!(false)
+    );
+    let mut reopened = Document::from_json(&saved, MockKernel::default()).unwrap();
+    reopened.recompute();
+    assert!(states(&reopened).iter().all(|s| s == "up_to_date"));
+
+    // Shown again: the file no longer says so; undone, hidden again.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id, "changes": {"visible": true}}),
+    );
+    assert_eq!(undo_label(&doc), json!(format!("Show {name}")));
+    let file: Value = serde_json::from_str(&doc.to_json()).unwrap();
+    assert!(
+        file["cam"]["setups"][0]["operations"][0]
+            .get("visible")
+            .is_none()
+    );
+    command(&mut doc, json!({"cmd": "undo"}));
+    let shown = &query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0];
+    assert_eq!(shown["visible"], json!(false));
+}

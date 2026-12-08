@@ -4814,6 +4814,10 @@ void MainWindow::updateCamToolpaths() {
     QList<int> stale;
     for (const QJsonValue& entry : setup.value(QStringLiteral("operations")).toArray()) {
       const QString state = str(entry.toObject(), "state");
+      // Its eye off (S4b): not drawn; it still posts and simulates.
+      if (!entry.toObject().value(QStringLiteral("visible")).toBool(true)) {
+        continue;
+      }
       if (state == QStringLiteral("up_to_date") || state == QStringLiteral("out_of_date")) {
         ids.append(idOf(entry.toObject()));
         if (state == QStringLiteral("out_of_date")) {
@@ -4917,7 +4921,7 @@ void MainWindow::drawCamScene() {
   cam::ToolpathScene scene;
   // One group per look, in the enum's order (group() indexes by it).
   for (const Look look : {Look::Rapid, Look::Feed, Look::Entry, Look::Stale, Look::Current, Look::CurrentRapid,
-                          Look::Profile, Look::Ramp}) {
+                          Look::Profile, Look::Ramp, Look::CurrentEntry, Look::CurrentRamp}) {
     scene.groups.push_back({look, {}});
   }
   const auto group = [&scene](Look look) -> std::vector<float>& {
@@ -4931,9 +4935,12 @@ void MainWindow::drawCamScene() {
                          (entry.operation == m_camCurrentOperation || entry.operation == m_camEditedOperation);
     if (current) {
       append(group(Look::CurrentRapid), entry.lines.rapids);
+      // Its cuts in the selection's colour; its plunges and ramps keep
+      // their colours, drawn over the cuts (S4b: a dense toolpath is no
+      // longer one blue blob).
       append(group(Look::Current), entry.lines.feeds);
-      append(group(Look::Current), entry.lines.entries);
-      append(group(Look::Current), entry.lines.ramps);
+      append(group(Look::CurrentEntry), entry.lines.entries);
+      append(group(Look::CurrentRamp), entry.lines.ramps);
     } else if (entry.stale) {
       append(group(Look::Stale), entry.lines.rapids);
       append(group(Look::Stale), entry.lines.feeds);

@@ -5760,6 +5760,9 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
         op.name = operation.value(QStringLiteral("name")).toString();
         op.camSetup = row.uid;
         op.camState = operation.value(QStringLiteral("state")).toString();
+        // Its eye (S4b): its toolpath drawn or not, as its setup's.
+        op.hasEye = true;
+        op.visible = operation.value(QStringLiteral("visible")).toBool(true);
         const bool suppressed = op.camState == QStringLiteral("suppressed");
         // An operation the last Generate could not compute, while its
         // inputs are as they were then (mitcad#2841): red, the model's
@@ -5797,11 +5800,15 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
           logError(opItem);
         } else if (toolChanged) {
           setNameRole(opItem, ColorRole::WarningText);
+        } else if (!op.visible || !row.visible) {
+          // Hidden, or its setup hidden: greyed as a hidden body.
+          setNameRole(opItem, ColorRole::TextHidden);
         }
         const QString reason = !problem.isEmpty() ? operation.value(QStringLiteral("problem")).toString()
                                                   : operation.value(QStringLiteral("error")).toString();
-        states << (reason.isEmpty() ? QStringLiteral("%1 %2").arg(op.name, op.camState)
-                                    : QStringLiteral("%1 %2 (%3)").arg(op.name, op.camState, reason));
+        const QString shownState = op.visible ? op.camState : op.camState + QStringLiteral(" hidden");
+        states << (reason.isEmpty() ? QStringLiteral("%1 %2").arg(op.name, shownState)
+                                    : QStringLiteral("%1 %2 (%3)").arg(op.name, shownState, reason));
         addManual(at + 1);
       }
       logged << QStringLiteral("%1 [%2]").arg(row.name, states.join(QStringLiteral(", ")));

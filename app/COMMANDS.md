@@ -12532,7 +12532,11 @@ every program starts with the same notice as comments.
   setup's `visible`, kept in the design and saved; the eye runs `cam_setup_edit` with `{"visible"}`
   through `runVisibilityCommands`, one undo step `Hide Setup 1` / `Show
   Setup 1` as a body's eye, also while a command runs), its operations
-  under it in order, each with its state's
+  under it in order, each with its eye (S4b: its toolpath in the view,
+  the operation's `visible`, `cam_operation_edit` with `{"visible"}`,
+  one undo step `Hide Adaptive 1` / `Show Adaptive 1`; Show/Hide in its
+  menu; greyed while it or its setup is hidden; a hidden operation still
+  posts and simulates, Suppress leaves one out) and its state's
   icon (`cnc-op-current`, `cnc-op-outdated`, `cnc-op-pending`,
   `cnc-op-suppressed`) and its state in words in the tooltip; a
   suppressed one dimmed, a setup whose work frame the model cannot find
@@ -12566,8 +12570,11 @@ every program starts with the same notice as comments.
   toolpaths and the points profiles draw them as entries, as before; the
   log lines count them with the entries),
   an operation out of date dotted in `HiddenEdge`, the current operation
-  (its row selected, its panel open, or Simulate's) thicker in
-  `SelectLine`. Arcs are drawn in steps of at most 5 degrees.
+  (its row selected, its panel open, or Simulate's) with its cuts in
+  `SelectLine` at the cuts' width and its plunges and ramps still in
+  their colours, a little wider, drawn over its cuts (S4b: a dense
+  toolpath is no longer one blue blob). An operation whose eye is off is
+  not drawn (S4b). Arcs are drawn in steps of at most 5 degrees.
 - **The uncut stock** (mitcad#2552, `OcctViewer::setCamUncutStock`,
   `cam::uncutStockOfSetups` in `cam/CamStock.*`,
   `view/CamStockOverlay.cpp`): with the toolpaths, each shown setup's
