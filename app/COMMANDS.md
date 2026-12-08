@@ -12628,7 +12628,13 @@ every program starts with the same notice as comments.
   before, **◀◀** the operation's start or the one before, **◀|** the
   move's start or the one before, **▶** play or stop, **|▶** the next
   move, **▶▶** the next operation, **▶T** the next tool change, **▶|**
-  the end), **Reverse**, the time slider, the time ("1:05.3 / 12:40.0 + 3
+  the end), **◀!** and **!▶** (`camPlayerPreviousProblem`,
+  `camPlayerNextProblem`: the problem before, the next), **Reverse**,
+  **Stop at Problems** (`camPlayerStopAtProblems`, on at first, kept per
+  user under `camPlayer/stopAtProblems`: play stops where a problem
+  begins, logged "CAM player stopped at a problem: …"), the time slider
+  with a red mark where each problem begins (simulation S5, `cam_playback`'s
+  `problems`; hovering a mark gives its words), the time ("1:05.3 / 12:40.0 + 3
   tool change(s)": the machine's time at its feeds and rapid rate, tool
   changes counted, not timed) and the speed (0.1x to 200x, and Max: the
   whole program in about ten seconds when that is faster; 10x at first;
@@ -12644,7 +12650,14 @@ every program starts with the same notice as comments.
   alone), **See-Through Tool** (`camPlayerSeeThrough`), **Programmed
   Point** (`camPlayerProgrammedPoint`: a cross at the tip in the gouge
   color); logged "CAM player display: tool on, holder on, see-through
-  off, point on". The tool is drawn as solids (S4a, `cam_tool_bodies`,
+  off, point on". **Problems (n)** (`camPlayerProblems`, after Display;
+  **No Problems**, greyed, without any): a menu of the problems with their
+  times, a click goes there. While a problem's moves are on, a red line
+  under the readouts says it in words (`camPlayerProblem`). Simulate logs
+  "CAM problems: 2" and each "CAM problem: gouge at move 41 (12.3 s):
+  Facing 2: the tool cuts into the part, 1.50 mm deep, moves 3 to 40.";
+  the warning bar names the first ("The simulation found 2 problems,
+  marked red on Simulate's time slider. The first: …"). The tool is drawn as solids (S4a, `cam_tool_bodies`,
   `cam/CamToolSolid.*`, `view/CamToolSolidOverlay.cpp`): flutes, shank,
   holder of the holder library or the spindle nose, a lathe tool's insert
   and holder, built once per operation ("CAM tool solid: Pocket 1: mill,

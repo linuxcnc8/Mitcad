@@ -1132,14 +1132,7 @@ pub fn remaining(stock: &HeightMap, part: &HeightMap, tolerance: f64, spacing: f
             out.max = out.max.max(thickness);
             // Against the part's lowest neighbour: a node on a wall the
             // tool runs along is cut to the wall's foot, which is no gouge.
-            let (i, j) = (k % g.nx, k / g.nx);
-            let mut low = p;
-            for jj in j.saturating_sub(1)..=(j + 1).min(g.ny - 1) {
-                for ii in i.saturating_sub(1)..=(i + 1).min(g.nx - 1) {
-                    low = low.min(part.z[g.index(ii, jj)]);
-                }
-            }
-            let gouge = low - s;
+            let gouge = lowest_around(part, k) - s;
             if gouge > tolerance {
                 out.gouge = out.gouge.max(gouge);
                 cut_in.push((gouge, k));
@@ -1174,6 +1167,36 @@ pub fn remaining(stock: &HeightMap, part: &HeightMap, tolerance: f64, spacing: f
     out.thickest = places(left);
     out.gouges = places(cut_in);
     out
+}
+
+/// The part's lowest height at the node `k` and its eight neighbours: what
+/// a gouge there is measured from ([`remaining`]).
+fn lowest_around(part: &HeightMap, k: usize) -> f64 {
+    let g = part.grid;
+    let (i, j) = (k % g.nx, k / g.nx);
+    let mut low = part.z[k];
+    for jj in j.saturating_sub(1)..=(j + 1).min(g.ny - 1) {
+        for ii in i.saturating_sub(1)..=(i + 1).min(g.nx - 1) {
+            low = low.min(part.z[g.index(ii, jj)]);
+        }
+    }
+    low
+}
+
+/// For each node, the height a cut below which by more than the
+/// tolerance is a gouge, as [`remaining`] finds them: the part's lowest
+/// height round a node over the part, minus infinity beside it (simulation
+/// S5: the move that gouges, found while the moves are cut).
+pub fn gouge_heights(part: &HeightMap) -> Vec<f64> {
+    (0..part.z.len())
+        .map(|k| {
+            if part.z[k] > part.bottom + 1e-9 {
+                lowest_around(part, k)
+            } else {
+                f64::NEG_INFINITY
+            }
+        })
+        .collect()
 }
 
 /// The highest node over each block of a height map, level by level (a

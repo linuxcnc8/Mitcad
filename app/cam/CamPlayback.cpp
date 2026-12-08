@@ -347,4 +347,26 @@ QString playerLog(const PlayerTimeline& timeline, const PlayerPlace& place) {
       .arg(QString::number(place.time, 'f', 1), QString::number(timeline.total, 'f', 1), what);
 }
 
+std::vector<PlayerProblem> problemsOf(const QJsonArray& problems, const PlayerTimeline& timeline) {
+  std::vector<PlayerProblem> out;
+  const int count = static_cast<int>(timeline.moves.size());
+  for (const QJsonValue& value : problems) {
+    const QJsonObject p = value.toObject();
+    PlayerProblem problem;
+    problem.kind = p.value(QStringLiteral("kind")).toString();
+    problem.message = p.value(QStringLiteral("message")).toString();
+    problem.index = p.value(QStringLiteral("index")).toInt(-1);
+    problem.last = std::max(problem.index, p.value(QStringLiteral("last")).toInt(problem.index));
+    if (problem.index < 0 || problem.last >= count) {
+      continue;
+    }
+    const TimedMove& first = timeline.moves.at(static_cast<std::size_t>(problem.index));
+    const TimedMove& last = timeline.moves.at(static_cast<std::size_t>(problem.last));
+    problem.time = first.start;
+    problem.end = last.start + last.duration;
+    out.push_back(problem);
+  }
+  return out;
+}
+
 } // namespace mitcad::cam

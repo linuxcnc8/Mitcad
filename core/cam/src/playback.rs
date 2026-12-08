@@ -414,6 +414,10 @@ struct Bands {
     /// Its tiles of the last keyframe (weakly: a tile of a keyframe since
     /// dropped is copied again).
     last: Vec<Weak<Tile>>,
+    /// The gouge check (simulation S5), when the build has one.
+    check: Option<Arc<GougeCheck>>,
+    /// Its nodes already found gouged, band by band as `bands`.
+    gouged: Vec<Vec<bool>>,
 }
 
 impl NodeRows for Bands {
@@ -431,7 +435,7 @@ impl NodeRows for Bands {
 
 impl Bands {
     /// The map's bands shared out among `workers`.
-    fn split(map: &HeightMap, workers: usize) -> Vec<Bands> {
+    fn split(map: &HeightMap, workers: usize, check: Option<&Arc<GougeCheck>>) -> Vec<Bands> {
         let nx = map.grid.nx.max(1);
         let (across, _) = frame_tiles(&map.grid);
         let mut out: Vec<Bands> = (0..workers)
@@ -443,10 +447,15 @@ impl Bands {
                 bands: Vec::new(),
                 lowered: Vec::new(),
                 last: Vec::new(),
+                check: check.cloned(),
+                gouged: Vec::new(),
             })
             .collect();
         for (b, band) in map.z.chunks(FRAME_ROWS * nx).enumerate() {
             let w = &mut out[b % workers];
+            if w.check.is_some() {
+                w.gouged.push(vec![false; band.len()]);
+            }
             w.bands.push(band.to_vec());
             w.lowered.extend(std::iter::repeat_n(true, across));
             w.last.extend(std::iter::repeat_n(Weak::new(), across));
@@ -454,11 +463,17 @@ impl Bands {
         out
     }
 
-    /// Cuts its rows of the moves `range`: each move's removals there.
-    fn cut(&mut self, cuts: &MillCuts, range: Range<usize>) -> Vec<Vec<Removal>> {
+    /// Cuts its rows of the moves `range`: each move's removals there, and
+    /// the deepest node it gouged first there (with the gouge check).
+    fn cut(
+        &mut self,
+        cuts: &MillCuts,
+        range: Range<usize>,
+    ) -> (Vec<Vec<Removal>>, Vec<Option<Gouged>>) {
         let (grid, bottom) = (self.grid, self.bottom);
         let (across, _) = frame_tiles(&grid);
-        range
+        let mut gouges = Vec::with_capacity(range.len());
+        let found = range
             .map(|index| {
                 let step = &cuts.steps[index];
                 let removals = cut_move_rows(
@@ -483,9 +498,44 @@ impl Bands {
                         }
                     }
                 }
+                gouges.push(self.gouged_by(&removals));
                 removals
             })
-            .collect()
+            .collect();
+        (found, gouges)
+    }
+
+    /// The deepest of its nodes the move just cut (its `removals`) took
+    /// below the part beyond the tolerance for the first time; each node
+    /// is found once, at the first move that gouges it.
+    fn gouged_by(&mut self, removals: &[Removal]) -> Option<Gouged> {
+        let check = self.check.clone()?;
+        let nx = self.grid.nx;
+        let mut best: Option<Gouged> = None;
+        for r in removals {
+            let Some([i0, i1, j0, j1]) = r.nodes else {
+                continue;
+            };
+            for j in j0..=j1.min(self.grid.ny.saturating_sub(1)) {
+                if !self.owns(j) {
+                    continue;
+                }
+                let k = (j / FRAME_ROWS - self.first) / self.every;
+                let row = (j % FRAME_ROWS) * nx;
+                for i in i0..=i1.min(nx.saturating_sub(1)) {
+                    let z = self.bands[k][row + i];
+                    let depth = check.heights[self.grid.index(i, j)] - z;
+                    if depth > check.tolerance && !self.gouged[k][row + i] {
+                        self.gouged[k][row + i] = true;
+                        let found = Gouged { depth, i, j, z };
+                        if best.is_none_or(|b| found.deeper_than(&b)) {
+                            best = Some(found);
+                        }
+                    }
+                }
+            }
+        }
+        best
     }
 
     /// Its tiles of a keyframe now, by their place in the frame.
@@ -634,7 +684,15 @@ pub fn cut_program(
     progress: impl FnMut(usize, usize) -> bool,
 ) -> Result<(), Stopped> {
     // On threads, as the playback is built (simulation S4d).
-    *stock = cut_on_threads(&MillCuts::of(program), stock, None, progress, |_, _| {})?.0;
+    *stock = cut_on_threads(
+        &MillCuts::of(program),
+        stock,
+        None,
+        None,
+        progress,
+        |_, _, _| {},
+    )?
+    .0;
     Ok(())
 }
 
@@ -666,8 +724,9 @@ fn cut_on_threads(
     cuts: &MillCuts,
     stock: &HeightMap,
     budget: Option<usize>,
+    check: Option<&Arc<GougeCheck>>,
     mut progress: impl FnMut(usize, usize) -> bool,
-    mut count_move: impl FnMut(usize, &[Removal]),
+    mut count_move: impl FnMut(usize, &[Removal], Option<Gouged>),
 ) -> Result<(HeightMap, Vec<(usize, MillFrame)>, usize), Stopped> {
     let total = cuts.moves();
     let workers = if stock.grid.nodes() < PARALLEL_NODES {
@@ -678,7 +737,7 @@ fn cut_on_threads(
     let (across, down) = frame_tiles(&stock.grid);
     let mut frames: Vec<(usize, MillFrame)> = Vec::new();
     let mut interval = FIRST_INTERVAL;
-    let shares = Bands::split(&stock, workers);
+    let shares = Bands::split(stock, workers, check);
     // The keyframes' spacing as the build last set it: a thread that
     // read it before it doubled keeps a few tiles too many, dropped.
     let spacing = AtomicUsize::new(if budget.is_some() {
@@ -695,11 +754,18 @@ fn cut_on_threads(
                 let mut index = 0;
                 while index < total {
                     let done = (index + FIRST_INTERVAL).min(total);
-                    let found = share.cut(cuts_ref, index..done);
+                    let (found, gouges) = share.cut(cuts_ref, index..done);
                     let every = spacing_ref.load(Ordering::Relaxed);
                     let tiles = (done % every == 0 && done < total)
                         .then(|| share.freeze(&cuts_ref.tile_bytes));
-                    if tx.send(Chunk { found, tiles }).is_err() {
+                    if tx
+                        .send(Chunk {
+                            found,
+                            gouges,
+                            tiles,
+                        })
+                        .is_err()
+                    {
                         break;
                     }
                     index = done;
@@ -726,7 +792,15 @@ fn cut_on_threads(
                         sum
                     })
                     .collect();
-                count_move(index + k, &removals);
+                // Each node is one thread's: the deepest of the threads'.
+                let gouged = chunks
+                    .iter()
+                    .filter_map(|c| c.gouges.get(k).copied().flatten())
+                    .fold(None, |best: Option<Gouged>, g| match best {
+                        Some(b) if !g.deeper_than(&b) => Some(b),
+                        _ => Some(g),
+                    });
+                count_move(index + k, &removals, gouged);
             }
             if let Some(budget) = budget
                 && done % interval == 0
@@ -779,7 +853,50 @@ fn cut_on_threads(
 /// move's removals there, and its tiles when a keyframe falls after them.
 struct Chunk {
     found: Vec<Vec<Removal>>,
+    gouges: Vec<Option<Gouged>>,
     tiles: Option<Vec<(usize, Arc<Tile>)>>,
+}
+
+/// What the build checks the moves for beyond the rapids (simulation S5):
+/// for each node, the height a cut below which by more than `tolerance`
+/// gouges the part ([`crate::stock::gouge_heights`]).
+#[derive(Clone, Debug)]
+pub struct GougeCheck {
+    pub heights: Vec<f64>,
+    pub tolerance: f64,
+}
+
+/// A node a move gouged first: how deep below the part, its column and
+/// row, its height after the move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gouged {
+    depth: f64,
+    i: usize,
+    j: usize,
+    z: f64,
+}
+
+impl Gouged {
+    /// Deeper, or as deep and first by row then column: one order
+    /// whatever the threads.
+    fn deeper_than(&self, other: &Gouged) -> bool {
+        self.depth > other.depth
+            || (self.depth == other.depth && (self.j, self.i) < (other.j, other.i))
+    }
+}
+
+/// A move that cuts into the part (simulation S5): the first move to take
+/// a node below the part beyond the tolerance, with the deepest such node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GougeMove {
+    pub operation: usize,
+    pub move_index: usize,
+    /// The move's index in the program.
+    pub index: usize,
+    /// How deep below the part (mm).
+    pub depth: f64,
+    /// The node, at the stock's height after the move (work coordinates).
+    pub at: P3,
 }
 
 /// How many chunks a build thread may cut ahead of the build.
@@ -827,6 +944,8 @@ pub struct Playback {
     /// The program's rapids into the stock and the volume it takes off.
     pub rapid_cuts: Vec<RapidCut>,
     pub removed: f64,
+    /// The moves that cut into the part, in order (with a gouge check).
+    pub gouges: Vec<GougeMove>,
     /// The stock at the end.
     pub end: HeightMap,
 }
@@ -842,18 +961,54 @@ impl Playback {
         budget: usize,
         progress: impl FnMut(usize, usize) -> bool,
     ) -> Result<Playback, Stopped> {
+        Self::build_checked(program, stock, budget, None, progress)
+    }
+
+    /// [`Playback::build`], and with `check` the moves that cut into the
+    /// part found as they are cut (simulation S5): the same nodes and
+    /// depths as [`crate::stock::remaining`]'s gouges at the end, each at
+    /// the first move that took it below.
+    pub fn build_checked(
+        program: &Program,
+        stock: HeightMap,
+        budget: usize,
+        check: Option<GougeCheck>,
+        progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Playback, Stopped> {
         let cuts = MillCuts::of(program);
+        let check = check
+            .filter(|c| c.heights.len() == stock.z.len())
+            .map(Arc::new);
+        let grid = stock.grid;
         let mut rapid_cuts = Vec::new();
+        let mut gouges = Vec::new();
         let mut removed = 0.0;
-        let (end, frames, interval) =
-            cut_on_threads(&cuts, &stock, Some(budget), progress, |index, removals| {
-                count(&cuts, index, removals, &mut removed, &mut rapid_cuts)
-            })?;
+        let (end, frames, interval) = cut_on_threads(
+            &cuts,
+            &stock,
+            Some(budget),
+            check.as_ref(),
+            progress,
+            |index, removals, gouged| {
+                count(&cuts, index, removals, &mut removed, &mut rapid_cuts);
+                if let Some(g) = gouged {
+                    let step = &cuts.steps[index];
+                    gouges.push(GougeMove {
+                        operation: step.operation,
+                        move_index: step.move_index,
+                        index,
+                        depth: g.depth,
+                        at: [grid.x(g.i), grid.y(g.j), g.z],
+                    });
+                }
+            },
+        )?;
         let keys = Keyframes::assembled(cuts, stock, frames, interval, budget, end.clone());
         Ok(Playback {
             keys,
             rapid_cuts,
             removed,
+            gouges,
             end,
         })
     }

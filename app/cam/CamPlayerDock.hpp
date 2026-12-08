@@ -7,7 +7,11 @@
 // change, operation and move, play, end, reverse), the time slider, the
 // time and the speed; the readouts under it (work and machine
 // coordinates, feed, spindle, tool, operation, what the machine does);
-// the material left at the end with the legend of the stock's shades.
+// the material left at the end with the legend of the stock's shades;
+// the problems the simulation found (simulation S5) as red marks on the
+// slider (hover: what each is), Previous / Next Problem, Stop at Problems
+// (play stops at each), a Problems menu (click: go there) and a line in
+// words while a problem's moves are on.
 // 1x is the machine's time (cam::PlayerTimeline). The main window draws
 // the tool and the stock at the time it says (timeChanged).
 //
@@ -51,6 +55,11 @@ public:
   // shades (`colors`: the stock, thin, thick and cut into the part); an
   // empty text hides both.
   void setRemaining(const QString& text, const QList<QColor>& colors);
+  // The problems on the timeline (after setTimeline, which clears them).
+  void setProblems(const std::vector<cam::PlayerProblem>& problems);
+  const std::vector<cam::PlayerProblem>& problems() const { return m_problems; }
+  // Whether play stops at each problem, kept per user (on by default).
+  bool stopAtProblems() const;
   void stop();
   bool playing() const { return m_timer.isActive(); }
   // Times the machine's: 0.1 to 200; Max (0) plays the whole program in
@@ -97,11 +106,23 @@ private:
   void togglePlay();
   void step();
   void showTime();
+  // The problems' marks, menu and buttons; the problem line at the time.
+  void showProblems();
+  void showProblemLine();
+  // The first problem after the time (forwards) or the last before it.
+  const cam::PlayerProblem* nextProblem(double time) const;
+  const cam::PlayerProblem* previousProblem(double time) const;
   QToolButton* transport(const char* name, const QString& text, const QString& tip);
 
   cam::PlayerTimeline m_timeline;
+  std::vector<cam::PlayerProblem> m_problems;
   double m_time = 0.0;
   QSlider* m_slider = nullptr;
+  QToolButton* m_previousProblem = nullptr;
+  QToolButton* m_nextProblem = nullptr;
+  QToolButton* m_problemsButton = nullptr;
+  QCheckBox* m_stopAtProblems = nullptr;
+  QLabel* m_problem = nullptr;
   QToolButton* m_play = nullptr;
   QCheckBox* m_reverse = nullptr;
   QComboBox* m_speed = nullptr;

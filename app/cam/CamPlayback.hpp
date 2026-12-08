@@ -12,6 +12,7 @@
 #include <optional>
 #include <vector>
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 
@@ -119,5 +120,21 @@ Point3 tipAt(const PlayerTimeline& timeline, const PlayerPlace& place, const Poi
 // "CAM player at 12.3 s of 45.6: Pocket 1, move 12 of 40", for the UI
 // tests.
 QString playerLog(const PlayerTimeline& timeline, const PlayerPlace& place);
+
+// A problem the simulation found (simulation S5, `cam_playback`'s
+// problems), on the timeline: from the start of its first move to the end
+// of its last.
+struct PlayerProblem {
+  QString kind;    // rapid, gouge, spindle, feed, travel, zone
+  QString message; // in words: "Pocket 1: the tool cuts into the part, 0.50 mm deep."
+  int index = 0;   // its first move in the program
+  int last = 0;    // its last move
+  double time = 0.0;
+  double end = 0.0;
+};
+
+// The answer's problems on the timeline, in its order; those whose moves
+// the timeline has not are left out.
+std::vector<PlayerProblem> problemsOf(const QJsonArray& problems, const PlayerTimeline& timeline);
 
 } // namespace mitcad::cam

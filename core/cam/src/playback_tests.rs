@@ -433,3 +433,163 @@ fn threads_tiles_and_closed_cut_give_the_straight_stock() {
         whole.rapid_cuts[0].move_index
     );
 }
+
+/// A 40 x 30 box (top 0) over a part that is a block 20 x 20 standing to
+/// -2: a facing pass at -1 cuts nothing of it; a 6 mm tool's pass at -3
+/// across it gouges it 1 mm; a 3 mm tool's pass at -2.5 beside the first
+/// gouges new nodes 0.5 mm; one at -1.5 cuts nothing of it.
+fn gouging_program() -> Program {
+    let mut p = Program::new("Part", 10.0);
+    let line = |x: f64, y: f64, z: f64| Move::Line {
+        to: [x, y, z],
+        feed: 800.0,
+    };
+    p.operations.push(op(
+        1,
+        6.0,
+        vec![
+            Move::Rapid {
+                to: [-5.0, 2.0, 2.0],
+            },
+            line(-5.0, 2.0, -1.0),
+            line(45.0, 2.0, -1.0),
+            line(45.0, 15.0, -3.0),
+            line(-5.0, 15.0, -3.0),
+            Move::Rapid {
+                to: [-5.0, 15.0, 2.0],
+            },
+        ],
+    ));
+    p.operations.push(op(
+        2,
+        3.0,
+        vec![
+            Move::Rapid {
+                to: [-5.0, 9.0, 2.0],
+            },
+            line(-5.0, 9.0, -1.5),
+            line(45.0, 9.0, -1.5),
+            line(45.0, 9.0, -2.5),
+            line(-5.0, 9.0, -2.5),
+            Move::Rapid {
+                to: [-5.0, 9.0, 2.0],
+            },
+        ],
+    ));
+    p
+}
+
+/// The part's height map on the stock's grid: the block from (10, 5) to
+/// (30, 25) up to -2.
+fn block_part(stock: &HeightMap) -> HeightMap {
+    let mut part = stock.clone();
+    let g = part.grid;
+    for j in 0..g.ny {
+        for i in 0..g.nx {
+            let (x, y) = (g.x(i), g.y(j));
+            part.z[g.index(i, j)] = if (10.0..=30.0).contains(&x) && (5.0..=25.0).contains(&y) {
+                -2.0
+            } else {
+                part.bottom
+            };
+        }
+    }
+    part
+}
+
+/// The gouging moves one move at a time over the whole map: after each
+/// move, the nodes below the part beyond the tolerance not found before,
+/// the deepest (first by row, then column) of them.
+fn gouges_one_by_one(
+    p: &Program,
+    stock: HeightMap,
+    part: &HeightMap,
+    tolerance: f64,
+) -> Vec<GougeMove> {
+    let heights = crate::stock::gouge_heights(part);
+    let cuts = MillCuts::of(p);
+    let mut map = stock;
+    let mut seen = vec![false; map.z.len()];
+    let mut out = Vec::new();
+    for index in 0..cuts.moves() {
+        cuts.cut(&mut map, index);
+        let mut best: Option<(f64, usize)> = None;
+        for k in 0..map.z.len() {
+            let depth = heights[k] - map.z[k];
+            if depth > tolerance && !seen[k] {
+                seen[k] = true;
+                if best.is_none_or(|(d, _)| depth > d) {
+                    best = Some((depth, k));
+                }
+            }
+        }
+        if let Some((depth, k)) = best {
+            let g = map.grid;
+            let (operation, move_index) =
+                (cuts.steps[index].operation, cuts.steps[index].move_index);
+            out.push(GougeMove {
+                operation,
+                move_index,
+                index,
+                depth,
+                at: [g.x(k % g.nx), g.y(k / g.nx), map.z[k]],
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn the_moves_that_gouge_are_found_as_they_are_cut_on_any_threads() {
+    let p = gouging_program();
+    let tolerance = crate::stock::RAPID_TOLERANCE.max(0.01);
+    for step in [0.25, 0.1] {
+        let stock = HeightMap::of_box(
+            &Bounds {
+                min: [-2.0, -2.0, -10.0],
+                max: [42.0, 32.0, 0.0],
+            },
+            step,
+            1_000_000,
+        );
+        let part = block_part(&stock);
+        let check = GougeCheck {
+            heights: crate::stock::gouge_heights(&part),
+            tolerance,
+        };
+        let built =
+            Playback::build_checked(&p, stock.clone(), DEFAULT_BUDGET, Some(check), |_, _| true)
+                .unwrap();
+        let want = gouges_one_by_one(&p, stock.clone(), &part, tolerance);
+        assert_eq!(
+            built.gouges, want,
+            "grid {step}: threads and one by one differ"
+        );
+        // The pass across at -3 (Op 1, move 4: it goes down off the block)
+        // and the one at -2.5 (Op 2, move 4).
+        let places: Vec<(usize, usize)> = built
+            .gouges
+            .iter()
+            .map(|g| (g.operation, g.move_index))
+            .collect();
+        assert_eq!(places, vec![(0, 4), (1, 4)], "grid {step}");
+        assert!(
+            (built.gouges[0].depth - 1.0).abs() < 1e-9,
+            "{:?}",
+            built.gouges[0]
+        );
+        assert!(
+            (built.gouges[1].depth - 0.5).abs() < 1e-9,
+            "{:?}",
+            built.gouges[1]
+        );
+        assert_eq!(built.gouges[0].index, built.index_of(0, 4).unwrap());
+        // The deepest is the end's gouge, as the remaining material says.
+        let left = crate::stock::remaining(&built.end, &part, tolerance, 1.0);
+        assert!((left.gouge - 1.0).abs() < 1e-9, "{}", left.gouge);
+        // Without the check, nothing is looked for and the stock is the same.
+        let plain = Playback::build(&p, stock, DEFAULT_BUDGET, |_, _| true).unwrap();
+        assert!(plain.gouges.is_empty());
+        assert!(plain.end.z == built.end.z);
+    }
+}

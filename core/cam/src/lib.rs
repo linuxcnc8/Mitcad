@@ -24,7 +24,7 @@ pub mod collision;
 pub mod spindle;
 
 pub use geom::{Contour, Region, Vertex};
-pub use machine::{Machine, Placement, ToolChanger, check};
+pub use machine::{FindingKind, Machine, PlacedFinding, Placement, ToolChanger, check};
 pub use post::{PostProcessor, PostSettings, Units, dialect, dialects, post};
 pub use program::{Coolant, Program, ProgramOp, SpindleDirection};
 pub use tool::{Cutting, Tool, ToolLibrary, ToolShape};

@@ -30,7 +30,8 @@ use super::super::{Document, ModelError, invalid};
 use super::post_selection::PostSelection;
 use super::simulate::mesh_deviation;
 use crate::cam::CamSetup;
-use crate::cam::engine::playback::{self, DEFAULT_BUDGET, Playback};
+use crate::cam::engine::machine::{FindingKind, PlacedFinding};
+use crate::cam::engine::playback::{self, DEFAULT_BUDGET, GougeCheck, GougeMove, Playback};
 use crate::cam::engine::stock::{self as sim, HeightMap, MAX_NODES, finest_step};
 use crate::cam::engine::turning::{self as turn, playback::TurnPlayback, stock::TurnStock};
 use crate::cam::simulate::{PlaybackAt, PlaybackQuery, PlaybackStart, REMAINING_TOLERANCE};
@@ -323,8 +324,28 @@ impl<K: Kernel> Document<K> {
             playback::cut_program(earlier, &mut initial, going_on)
                 .map_err(|_| ModelError::Cancelled)?;
         }
-        let mut playback = Playback::build(&program, initial.clone(), DEFAULT_BUDGET, going_on)
-            .map_err(|_| ModelError::Cancelled)?;
+        // The part on the stock's grid, before the cut: the moves that cut
+        // into it are found as they are cut (simulation S5).
+        let tolerance = query
+            .tolerance
+            .filter(|t| t.is_finite() && *t >= 0.0)
+            .unwrap_or(REMAINING_TOLERANCE);
+        let bodies = self.cam_setup_bodies(setup).map_err(invalid)?;
+        let part = if bodies.is_empty() {
+            None
+        } else {
+            let mesh = self
+                .cam_work_mesh(&bodies, sf, mesh_deviation(&grid))
+                .map_err(invalid)?;
+            Some(HeightMap::top_of_mesh(grid, initial.bottom, &mesh))
+        };
+        let check = part.as_ref().map(|part| GougeCheck {
+            heights: sim::gouge_heights(part),
+            tolerance,
+        });
+        let mut playback =
+            Playback::build_checked(&program, initial.clone(), DEFAULT_BUDGET, check, going_on)
+                .map_err(|_| ModelError::Cancelled)?;
         let names: Vec<String> = program.operations.iter().map(|o| o.name.clone()).collect();
         playback.name_rapid_cuts(&names);
 
@@ -352,6 +373,17 @@ impl<K: Kernel> Document<K> {
                 })
             })
             .collect();
+        let findings = run.machine.map_or_else(Vec::new, |machine| {
+            let placement = setup
+                .placement
+                .map(|work_origin| crate::cam::engine::Placement { work_origin });
+            crate::cam::engine::machine::check_with_moves(
+                &machine.machine,
+                &program,
+                placement.as_ref(),
+            )
+        });
+        let problems = problems_json(&playback, &program, &ids, &findings);
         let (keyframes, interval) = playback.keyframes();
         let mut header = json!({
             "setup": setup.id,
@@ -368,30 +400,22 @@ impl<K: Kernel> Document<K> {
             "operations": operations,
             "initial": initial.runs(),
             "rapid_cuts": rapid_cuts,
+            "problems": problems,
             "removed": playback.removed,
             "keyframes": {"count": keyframes, "interval": interval, "bytes": playback.keyframe_bytes()},
         });
         if let Some(chosen) = &chosen {
             header["selection"] = chosen.json();
         }
-        let bodies = self.cam_setup_bodies(setup).map_err(invalid)?;
-        if !bodies.is_empty() {
-            let mesh = self
-                .cam_work_mesh(&bodies, sf, mesh_deviation(&grid))
-                .map_err(invalid)?;
-            let part = HeightMap::top_of_mesh(grid, initial.bottom, &mesh);
+        if let Some(part) = &part {
             header["part"] = json!(part.runs());
-            let tolerance = query
-                .tolerance
-                .filter(|t| t.is_finite() && *t >= 0.0)
-                .unwrap_or(REMAINING_TOLERANCE);
             let spacing = program
                 .operations
                 .iter()
                 .map(|op| op.tool.diameter)
                 .fold(f64::INFINITY, f64::min);
             let spacing = if spacing.is_finite() { spacing } else { 1.0 };
-            let left = sim::remaining(&playback.end, &part, tolerance, spacing);
+            let left = sim::remaining(&playback.end, part, tolerance, spacing);
             header["remaining"] = Self::cam_remaining_json(&left, sf);
         }
         Ok(Session {
@@ -526,4 +550,129 @@ impl<K: Kernel> Document<K> {
             header,
         })
     }
+}
+
+/// Gouging moves of an operation this many moves apart or nearer are one
+/// problem (the links between the passes that gouge).
+const GOUGE_GAP: usize = 10;
+
+/// A milling session's problems on the timeline (simulation S5), in the
+/// program's order: the rapids into the stock, the moves that cut into
+/// the part (runs of them in an operation as one, at the deepest), the
+/// machine check's findings at their moves (the spindle speed at the
+/// operation's first). Each: `kind` (rapid, gouge, spindle, feed, travel,
+/// zone), `message` in words, `operation` (id), `move` (in its
+/// operation), `index` and `last` (the program's moves it spans), `at`
+/// (work coordinates, when known) and `depth` (mm, rapids and gouges).
+fn problems_json(
+    playback: &Playback,
+    program: &crate::cam::engine::Program,
+    ids: &[u32],
+    findings: &[PlacedFinding],
+) -> Vec<Value> {
+    let name = |op: usize| program.operations.get(op).map_or("", |o| o.name.as_str());
+    let mut out: Vec<(usize, usize, Value)> = Vec::new();
+    let mut add = |order: usize,
+                   kind: &str,
+                   message: String,
+                   op: usize,
+                   move_index: usize,
+                   (index, last): (usize, usize),
+                   at: Option<[f64; 3]>,
+                   depth: Option<f64>| {
+        out.push((
+            index,
+            order,
+            json!({
+                "kind": kind,
+                "message": message,
+                "operation": ids.get(op),
+                "move": move_index,
+                "index": index,
+                "last": last,
+                "at": at,
+                "depth": depth,
+            }),
+        ));
+    };
+    for cut in &playback.rapid_cuts {
+        let index = playback
+            .index_of(cut.operation, cut.move_index)
+            .unwrap_or(0);
+        add(
+            0,
+            "rapid",
+            cut.message.clone(),
+            cut.operation,
+            cut.move_index,
+            (index, index),
+            Some(cut.at),
+            Some(cut.depth),
+        );
+    }
+    // Runs of gouging moves: the deepest stands for the run.
+    let mut runs: Vec<(GougeMove, GougeMove, usize)> = Vec::new();
+    for g in &playback.gouges {
+        match runs.last_mut() {
+            Some((first, deepest, last))
+                if first.operation == g.operation && g.index <= *last + GOUGE_GAP =>
+            {
+                *last = g.index;
+                if g.depth > deepest.depth {
+                    *deepest = *g;
+                }
+            }
+            _ => runs.push((*g, *g, g.index)),
+        }
+    }
+    for (first, deepest, last) in runs {
+        let moves = if last > first.index {
+            format!(
+                ", moves {} to {}",
+                first.move_index + 1,
+                first.move_index + 1 + last - first.index
+            )
+        } else {
+            String::new()
+        };
+        add(
+            1,
+            "gouge",
+            format!(
+                "{}: the tool cuts into the part, {:.2} mm deep{moves}.",
+                name(first.operation),
+                deepest.depth
+            ),
+            first.operation,
+            first.move_index,
+            (first.index, last),
+            Some(deepest.at),
+            Some(deepest.depth),
+        );
+    }
+    for f in findings {
+        let op = f.finding.operation;
+        let move_index = f.move_index.unwrap_or(0);
+        let Some(index) = playback.index_of(op, move_index) else {
+            continue;
+        };
+        let kind = match f.kind {
+            FindingKind::Spindle => "spindle",
+            FindingKind::Feed => "feed",
+            FindingKind::Travel => "travel",
+            FindingKind::Zone => "zone",
+        };
+        add(
+            2,
+            kind,
+            f.finding.message.clone(),
+            op,
+            move_index,
+            (index, index),
+            f.finding.at,
+            None,
+        );
+    }
+    out.sort_by_key(|(index, order, _)| (*index, *order));
+    out.into_iter().map(|(_, _, v)| v).collect()
 }

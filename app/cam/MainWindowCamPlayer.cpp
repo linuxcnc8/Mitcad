@@ -276,7 +276,23 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   for (const QJsonValue& cut : cuts) {
     qInfo().noquote() << QStringLiteral("CAM stock rapid cut: %1").arg(str(cut.toObject(), "message"));
   }
-  if (!cuts.isEmpty()) {
+  // The problems on the timeline (simulation S5; a milling setup's): the
+  // red marks on the player's slider.
+  const std::vector<cam::PlayerProblem> problems =
+      cam::problemsOf(first.value(QStringLiteral("problems")).toArray(), timeline);
+  qInfo().noquote() << QStringLiteral("CAM problems: %1").arg(problems.size());
+  for (const cam::PlayerProblem& p : problems) {
+    qInfo().noquote() << QStringLiteral("CAM problem: %1 at move %2 (%3 s): %4")
+                             .arg(p.kind)
+                             .arg(p.index + 1)
+                             .arg(p.time, 0, 'f', 1)
+                             .arg(p.message);
+  }
+  if (!problems.empty()) {
+    showWarning(tr("The simulation found %n problem(s), marked red on Simulate's time slider. The first: %1", "",
+                   static_cast<int>(problems.size()))
+                    .arg(modelMessage(userText(problems.front().message))));
+  } else if (!cuts.isEmpty()) {
     showWarning(tr("The simulation found a problem. %1")
                     .arg(modelMessage(userText(str(cuts.first().toObject(), "message")))));
   }
@@ -338,6 +354,7 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   m_camPlayer->show();
   m_camPlayer->raise();
   m_camPlayer->setTimeline(timeline, title);
+  m_camPlayer->setProblems(problems);
   if (QWidget* body = m_camPlayer->widget()) {
     body->setFocus(Qt::OtherFocusReason);
   }

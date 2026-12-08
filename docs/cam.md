@@ -1780,6 +1780,24 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   frames). Any change to the design makes a new session (a whole answer
   again). Building it reports its progress to the document's job and
   stops when the job is cancelled; nothing is kept then.
+- **Problems on the timeline** (simulation S5; milling setups). The first
+  answer's `problems`, in the program's order, each with `kind`,
+  `message` in words, `operation` (id), `move` (in its operation),
+  `index` and `last` (the program's moves it spans), `at` (work
+  coordinates, when known) and `depth` (mm, rapids and gouges):
+  `rapid` (each of `rapid_cuts`); `gouge`, the move that first takes a
+  node of the part more than the tolerance below the part's lowest height
+  round it (the rule of `remaining`'s gouge: the same nodes and depths),
+  found while the build's threads cut (`Playback::build_checked` with a
+  `GougeCheck` of `stock::gouge_heights`: after each move, the nodes it
+  lowered, each node once; the deepest of a move, first by row and column
+  on a tie, whatever the threads), runs of an operation's gouging moves
+  at most 10 moves apart as one problem at the deepest; and the machine
+  check's findings at their moves (`machine::check_with_moves`:
+  `spindle` at the operation's first move, `feed` at the first move too
+  fast, `travel` and `zone` at the move of the sample; the findings
+  themselves and `cam_generate`'s are unchanged). A lathe setup's answer
+  has none yet.
 - **Places** are `done` (moves of the program cut, in operation order)
   and `fraction` of the next; the answer's `tip` is the tool's tip there
   (work coordinates). The app turns a time into a place with

@@ -153,6 +153,8 @@ button '^Generate$'
 wait-log '^CAM Simulate of Setup 1 goes on after Generate$' 30
 wait-log '^CAM player: Setup 1, 4 operations, [1-9][0-9]* moves, [0-9.]+ s, [1-9][0-9]* tool change\(s\)$' 30
 wait-log '^CAM stock: Setup 1, [1-9][0-9]* x [1-9][0-9]* nodes, [0-9]+ keyframes [1-9][0-9]* moves apart$' 30
+# The problems on the timeline (S5).
+wait-log '^CAM problems: [0-9]+$'
 wait-log '^CAM stock overlay: [1-9][0-9]* vertices, [1-9][0-9]* triangles, plain$'
 # The stock as cut shown by itself: the uncut stock set aside.
 wait-log '^CAM uncut stock: 1 setup\(s\): box; 24 vertices, 12 triangles, 12 edge\(s\), under the cut stock$'

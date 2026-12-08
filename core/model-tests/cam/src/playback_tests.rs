@@ -526,3 +526,86 @@ fn a_selection_is_refused_in_simulates_words() {
     );
     assert!(e.contains("unsuppress one to simulate it"), "{e}");
 }
+
+/// The problems of a session's answer (simulation S5): kind, operation id,
+/// index and last.
+fn problems(answer: &Value) -> Vec<(String, u64, u64, u64)> {
+    answer["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["kind"].as_str().unwrap().to_owned(),
+                p["operation"].as_u64().unwrap(),
+                p["index"].as_u64().unwrap(),
+                p["last"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_problems_are_on_the_timeline_at_their_moves() {
+    // The box's top is 1 below the stock's: Facing 1 to -1 cuts to it,
+    // Facing 2 to -2.5 cuts 1.5 mm into it.
+    let mut doc = part();
+    let answer = query(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "max_nodes": 20000}),
+    );
+    let ops = answer["operations"].as_array().unwrap().clone();
+    let span = |k: usize| {
+        let first = ops[k]["first"].as_u64().unwrap();
+        first..first + ops[k]["moves"].as_u64().unwrap()
+    };
+    let id = |k: usize| ops[k]["id"].as_u64().unwrap();
+    let found = problems(&answer);
+    assert_eq!(found.len(), 1, "{}", answer["problems"]);
+    let (kind, operation, index, last) = &found[0];
+    assert_eq!((kind.as_str(), *operation), ("gouge", id(1)));
+    assert!(span(1).contains(index) && span(1).contains(last) && index <= last);
+    let gouge = &answer["problems"][0];
+    let depth = gouge["depth"].as_f64().unwrap();
+    assert!((depth - 1.5).abs() < 0.02, "{gouge}");
+    assert!(
+        gouge["message"]
+            .as_str()
+            .unwrap()
+            .contains("cuts into the part, 1.50 mm deep")
+    );
+    // The deepest gouge is the remaining material's.
+    let end = answer["remaining"]["gouge"].as_f64().unwrap();
+    assert!((end - depth).abs() < 1e-9, "{end} vs {depth}");
+
+    // Facing 2 up to the part's top: no problem; the machine's feed down
+    // to 900 mm/min: Facing 1's 1000 is over it from its first cut.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id(1), "changes": {"depths": {"bottom": -1}}}),
+    );
+    let answer = query(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "max_nodes": 20000}),
+    );
+    assert!(problems(&answer).is_empty(), "{}", answer["problems"]);
+    let mut machine = query(&doc, json!({"query": "cam_machines"}))["machines"][0].clone();
+    machine["machine"]["max_feed"] = json!(900);
+    command(
+        &mut doc,
+        json!({"cmd": "cam_machine_put", "machine": machine}),
+    );
+    let answer = query(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "max_nodes": 20000}),
+    );
+    let found = problems(&answer);
+    assert_eq!(found.len(), 1, "{}", answer["problems"]);
+    let (kind, operation, index, _) = &found[0];
+    assert_eq!((kind.as_str(), *operation), ("feed", id(0)));
+    assert!(span(0).contains(index));
+    assert!(
+        *index > span(0).start,
+        "the first move is the rapid to the start"
+    );
+}
