@@ -4752,3 +4752,22 @@ mod tests {
         assert!(cam.parameter_users("gap").is_empty());
     }
 }
+
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    static OPERATIONS_COMPUTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts an operation's toolpath computed on this thread (tests: what
+/// Generate computes again, S4b).
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn count_operation_computed() {
+    OPERATIONS_COMPUTED.with(|n| n.set(n.get() + 1));
+}
+
+/// The operations' toolpaths computed on this thread so far (tests only).
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub fn operations_computed_on_this_thread() -> u64 {
+    OPERATIONS_COMPUTED.with(std::cell::Cell::get)
+}

@@ -4466,12 +4466,23 @@ private:
   // moves, …"), failures and the machine check's findings in words.
   void generateCam(int setup);
   // After each refresh: the states logged ("CAM states: Setup 1: Facing 1
-  // up_to_date, …"), the toolpaths read again (cam_toolpaths of the shown
-  // setups' generated operations, "CAM toolpaths drawn: …") when the
-  // setups or their eyes (the model's `visible`) changed, and drawn (the
-  // current operation's highlighted, Simulate's tool).
+  // up_to_date, …"), the toolpaths drawn again ("CAM toolpaths drawn: …")
+  // when the setups or their eyes (the model's `visible`) changed, and
+  // drawn (the current operation's highlighted, Simulate's tool).
   void followCam();
+  // The shown setups' toolpaths as the last Generate made them (S4b): the
+  // lines kept for each operation by the fingerprint Generate recorded
+  // (`generated`), up to date drawn, out of date drawn muted (its old
+  // toolpath), none kept (an opened file) not drawn. Nothing is computed
+  // here except, while Generate asks (m_camComputeSetup), its up-to-date
+  // operations' lines (cam_toolpaths), kept.
   void updateCamToolpaths();
+  // Post Process and Simulate (S4b, user 2026-12-08): the operations they
+  // would use (`operations`, else all, with those before them unless
+  // `raw`) that are out of date or not generated, named in a question
+  // that offers Generate (then true when it brings them up to date) or
+  // Cancel (false). True at once when there are none.
+  bool camToolpathsReady(const QString& action, int setup, const QList<int>& operations, bool raw);
   // The visible setups' work zeros with the setup panel's (its setup as
   // the panel has it, while it is open) to the view.
   void showCamWorkZeros();
@@ -4658,6 +4669,23 @@ private:
     double toolLength = 0.0;
   };
   std::vector<CamLines> m_camLines;
+  // The toolpath lines Generate made, per operation id, by the fingerprint
+  // it recorded (newest first, at most 3: an undo of a Generate draws the
+  // one before). Lines of a setup, so the rapids between operations stay.
+  struct CamKeptLines {
+    QString generated;
+    cam::PathLines lines;
+  };
+  QHash<int, QList<CamKeptLines>> m_camKeptLines;
+  // The setup whose generated toolpaths updateCamToolpaths computes and
+  // keeps: 0 every setup, -1 none (only while Generate runs).
+  int m_camComputeSetup = -1;
+  // updateCamToolpaths runs while Generate asks (Generate draws itself only
+  // when its refresh did not).
+  int m_camComputeDraws = 0;
+  // Whether the hint that Generate draws the toolpaths was given while
+  // some are not drawn (said again once all are and some are not again).
+  bool m_camUndrawnSaid = false;
   // The Points Profile panel's contour while it is open (previewCamPointsProfile).
   cam::PathLines m_camPointsPreview;
   // The shown lathe setups' shown points profiles, drawn faint

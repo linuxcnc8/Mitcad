@@ -119,7 +119,15 @@ are listed again under [Open questions](#open-questions).
    model's recompute must not recompute toolpaths until asked. They
    follow the model through topological names (a pocket on
    `F7:top`), as drawings do, and are marked out of date when the bodies
-   they use change.
+   they use change. Toolpaths are computed only by Generate (S4b): OK on
+   an operation, opening a file, undo and the eyes compute none. The view
+   draws what Generate made (an out-of-date operation muted, as it was
+   last generated; after opening a file nothing until Generate), and Post
+   Process and Simulate name out-of-date or not generated operations they
+   would use and offer Generate first, so a program is only ever written
+   from generated toolpaths. Generate computes only the operations that
+   changed: computed toolpaths are kept by their fingerprints (what calls
+   an operation up to date), so editing one leaves the others kept.
 3. **The toolpath is the tool center's.** Tool radius compensation is
    done in our code (G40 in the program), so every controller cuts the
    same, the checks see the real path and no controller's G41/G42 quirks

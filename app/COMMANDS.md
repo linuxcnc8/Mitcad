@@ -12526,6 +12526,31 @@ every program starts with the same notice as comments.
   places stay in the log. A milling machine's spindle and feed limits
   are checked even when the setup has no machine position. The status
   then says travel and keep-out checks were skipped.
+  **Toolpaths come only from Generate** (S4b, the owner's wish of
+  8.12.2026): OK on an operation's panel, opening a file, an undo or an
+  eye compute none. Generate draws the toolpaths it made and keeps their
+  lines per operation by the fingerprint it recorded (`generated`; the
+  newest three); the view draws only kept lines (`updateCamToolpaths`):
+  an up-to-date operation as it is, an out-of-date one muted as it was
+  last generated (its old toolpath, not what its inputs make now), one
+  without kept lines (a file just opened) not at all: logged `CAM
+  toolpaths not drawn until Generate: Adaptive 1`, and the hint
+  "Toolpaths are computed only by Generate: Generate draws them." once.
+  The model keeps computed toolpaths by each operation's fingerprint
+  (`CamComputed`, the newest three per operation, at any revision), so
+  Generate computes only operations that changed (a 2D Contour edited
+  leaves a 3D Adaptive kept), and drawing, Simulate and Post after it
+  compute nothing again.
+- **Post Process and Simulate use generated toolpaths only** (S4b,
+  `MainWindow::camToolpathsReady`): when an operation they would use (the
+  chosen ones, else all, with those before the last chosen unless from
+  the raw stock) is out of date or not generated, the question
+  `camGenerateFirst` names them ("Adaptive 1 (out of date: changed since
+  it was generated)") with **Generate** (default: Generate of the setup,
+  then they go on when every one is up to date; a failure stops them as
+  Generate says it) and Cancel. Logged `CAM Post Process of Setup 1 waits
+  for Generate: …`, `… goes on after Generate`, `… cancelled: not
+  generated`, `… stopped: <operation> <state> after Generate`.
 - **The Browser's CAM folder** (`BrowserNode::Type::CamFolder`,
   `CamSetup`, `CamOperation`; the root's, after Images): a row per setup
   with its eye (its toolpaths and its uncut stock in the view: the
@@ -12560,8 +12585,9 @@ every program starts with the same notice as comments.
   selected is the view's current one.
 - **The toolpaths in the view** (`OcctViewer::setCamToolpaths`,
   `view/CamToolpathOverlay.cpp`): after each refresh whose setups,
-  states or eyes changed, `cam_toolpaths` of each shown setup's
-  generated operations (up to date, or out of date), placed by the
+  states or eyes changed, the lines Generate kept of each shown setup's
+  generated operations (up to date, or out of date: as last generated;
+  see Generate above, S4b), placed by the
   setup's work frame (`work`), drawn over the bodies and never picked:
   rapids dashed (`HiddenEdge`), cuts solid (`PreviewTarget`), the moves
   going straight down (plunges) in the entries' color (`Input2`), the

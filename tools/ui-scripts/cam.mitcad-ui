@@ -112,6 +112,8 @@ wait-log '^CAM toolpaths drawn: 4 operation\(s\), [1-9][0-9]* moves$' 30
 wait-log '^CAM toolpath overlay: [0-9]+ groups, [1-9][0-9]* segments \(rapid [1-9][0-9]*, feed [1-9][0-9]*, entry [1-9][0-9]*, stale 0\)$'
 wait-log '^Status info: Generated 4 toolpath.* Travel and keep-out checks were skipped where work zero has no machine position[.]( |$)'
 expect-no-log '^CAM finding Setup 1:'
+# Generate draws what it made at once (S4b): never "not drawn" on the way.
+expect-no-log '^CAM toolpaths not drawn until Generate'
 expect-never 'CAM generate .* failed'
 
 # 3b. Setup 1's eye: kept in the design (cam_setup_edit's visible), one
@@ -136,10 +138,19 @@ mark
 model-command '{"cmd":"set_parameter","name":"h","value":12}'
 wait-log '^CAM states: Setup 1: Facing 1 out_of_date, Contour 1 out_of_date, Pocket 1 out_of_date, Drill 1 out_of_date$' 30
 wait-log '^CAM toolpath overlay: [0-9]+ groups, [1-9][0-9]* segments \(rapid 0, feed 0, entry 0, stale [1-9][0-9]*\)$' 30
+# Drawn as last generated (S4b): their old toolpaths, nothing computed.
+wait-log '^CAM toolpath Facing 1: .* \(out of date: as last generated\)$'
+
 
 # 5. Simulate to the end: the last operation's last move, the tool drawn.
+#    Every operation is out of date, so Simulate asks to Generate first
+#    (S4b: generated toolpaths only), then plays.
 mark
 command make.cam_simulate
+wait-log '^CAM Simulate of Setup 1 waits for Generate: Facing 1 \(out of date: changed since it was generated\); Contour 1 \(out of date: changed since it was generated\); Pocket 1 \(out of date: changed since it was generated\); Drill 1 \(out of date: changed since it was generated\)$'
+focus-dialog '^Simulate$'
+button '^Generate$'
+wait-log '^CAM Simulate of Setup 1 goes on after Generate$' 30
 wait-log '^CAM player: Setup 1, 4 operations, [1-9][0-9]* moves, [0-9.]+ s, [1-9][0-9]* tool change\(s\)$' 30
 wait-log '^CAM stock: Setup 1, [1-9][0-9]* x [1-9][0-9]* nodes, [0-9]+ keyframes [1-9][0-9]* moves apart$' 30
 wait-log '^CAM stock overlay: [1-9][0-9]* vertices, [1-9][0-9]* triangles, plain$'

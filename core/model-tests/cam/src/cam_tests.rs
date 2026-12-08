@@ -1780,3 +1780,64 @@ fn an_operation_s_eye_is_kept_in_the_design_and_changes_no_program() {
     let shown = &query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0];
     assert_eq!(shown["visible"], json!(false));
 }
+
+/// Generate computes only what changed (S4b, the owner's wish of
+/// 8.12.2026: an edited 2D operation must not compute a big 3D toolpath
+/// again): the others' toolpaths stay kept by their fingerprints across
+/// the edit; an undo brings back one kept before; the program is the
+/// same as computed from nothing.
+#[test]
+fn generate_computes_only_the_operations_that_changed() {
+    use mitcad_model::cam::operations_computed_on_this_thread as computed;
+    let mut doc = machined();
+    let before = computed();
+    command(&mut doc, json!({"cmd": "cam_generate"}));
+    assert_eq!(computed() - before, 4, "the four operations");
+    let posted = query(&doc, json!({"query": "cam_post", "setup": 1}))["text"].clone();
+    let drawn = query(&doc, json!({"query": "cam_toolpaths", "setup": 1}));
+    assert_eq!(
+        computed() - before,
+        4,
+        "Post and drawing after Generate compute nothing"
+    );
+    assert!(drawn.is_object());
+
+    // The pocket's stepover made finer: Generate computes the pocket alone.
+    let pocket =
+        query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][1]["id"].clone();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": pocket, "changes": {"stepover": 0.5}}),
+    );
+    assert_eq!(
+        states(&doc),
+        ["up_to_date", "out_of_date", "up_to_date", "up_to_date"]
+    );
+    let at = computed();
+    command(&mut doc, json!({"cmd": "cam_generate"}));
+    assert_eq!(computed() - at, 1, "only the edited pocket");
+    assert!(states(&doc).iter().all(|s| s == "up_to_date"));
+    let edited = query(&doc, json!({"query": "cam_post", "setup": 1}))["text"].clone();
+    assert_ne!(edited, posted);
+
+    // The same program as a document computing everything from nothing.
+    let fresh = Document::from_json(&doc.to_json(), MockKernel::default()).unwrap();
+    let mut fresh = fresh;
+    fresh.recompute();
+    assert_eq!(
+        query(&fresh, json!({"query": "cam_post", "setup": 1}))["text"],
+        edited
+    );
+
+    // Undone twice (the Generate and the edit): the pocket as it was, its
+    // toolpath kept, nothing computed; the first program again.
+    command(&mut doc, json!({"cmd": "undo"}));
+    command(&mut doc, json!({"cmd": "undo"}));
+    assert!(states(&doc).iter().all(|s| s == "up_to_date"));
+    let at = computed();
+    assert_eq!(
+        query(&doc, json!({"query": "cam_post", "setup": 1}))["text"],
+        posted
+    );
+    assert_eq!(computed() - at, 0, "undo brings back what was kept");
+}

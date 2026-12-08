@@ -4610,8 +4610,20 @@ void MainWindow::generateCam(int setup) {
   if (setup > 0) {
     command.insert(QStringLiteral("setup"), setup);
   }
+  // The toolpaths it makes drawn and kept (S4b): the only place the view's
+  // toolpaths are computed (the model keeps what Generate computed, so
+  // drawing reads them without computing again). The refresh after the
+  // command draws them; when it changed nothing (all up to date, an opened
+  // file) they are drawn here.
+  m_camComputeSetup = setup > 0 ? setup : 0;
+  const int drawnBefore = m_camComputeDraws;
   QJsonObject result;
-  if (!runModelCommand(command, &result)) {
+  const bool ran = runModelCommand(command, &result);
+  if (ran && m_camComputeDraws == drawnBefore) {
+    updateCamToolpaths();
+  }
+  m_camComputeSetup = -1;
+  if (!ran) {
     qInfo().noquote() << QStringLiteral("CAM generate refused: %1").arg(m_lastError);
     return;
   }
@@ -4732,6 +4744,82 @@ void MainWindow::generateCam(int setup) {
 }
 
 // ---------------------------------------------------------------------------
+// Post Process and Simulate use generated toolpaths only (S4b)
+
+bool MainWindow::camToolpathsReady(const QString& action, int setup, const QList<int>& operations, bool raw) {
+  // The operations it uses, in the setup's order: the chosen ones (all
+  // without a choice) and, unless from the raw stock, every one before the
+  // last chosen (their cuts are the stock it starts from).
+  const auto used = [this, setup, &operations, raw] {
+    const QJsonArray all = m_snapshot.camSetup(setup).value(QStringLiteral("operations")).toArray();
+    qsizetype last = all.size() - 1;
+    if (!operations.isEmpty()) {
+      last = -1;
+      for (qsizetype i = 0; i < all.size(); ++i) {
+        if (operations.contains(idOf(all.at(i).toObject()))) {
+          last = i;
+        }
+      }
+    }
+    QList<QJsonObject> out;
+    for (qsizetype i = 0; i <= last; ++i) {
+      const QJsonObject op = all.at(i).toObject();
+      if (raw && !operations.isEmpty() && !operations.contains(idOf(op))) {
+        continue;
+      }
+      out << op;
+    }
+    return out;
+  };
+  QStringList waiting;
+  for (const QJsonObject& op : used()) {
+    const QString state = str(op, "state");
+    if (state == QStringLiteral("out_of_date")) {
+      waiting << tr("%1 (out of date: changed since it was generated)").arg(str(op, "name"));
+    } else if (state == QStringLiteral("not_generated")) {
+      waiting << tr("%1 (not generated yet)").arg(str(op, "name"));
+    }
+  }
+  if (waiting.isEmpty()) {
+    return true;
+  }
+  const QString setupName = str(m_snapshot.camSetup(setup), "name");
+  qInfo().noquote() << QStringLiteral("CAM %1 of %2 waits for Generate: %3")
+                           .arg(action, setupName, waiting.join(QStringLiteral("; ")));
+  QStringList bullets;
+  for (const QString& line : std::as_const(waiting)) {
+    bullets << QStringLiteral("\u2022 %1").arg(line);
+  }
+  QMessageBox box(QMessageBox::Question, action,
+                  tr("These operations of %1 have no toolpath generated from them as they are now:\n\n%2\n\n"
+                     "%3 uses generated toolpaths only. Generate brings %1 up to date, then %3 goes on.")
+                      .arg(setupName, bullets.join(QLatin1Char('\n')), action),
+                  QMessageBox::Cancel, this);
+  box.setObjectName(QStringLiteral("camGenerateFirst"));
+  QPushButton* generate = box.addButton(tr("Generate"), QMessageBox::AcceptRole);
+  box.setDefaultButton(generate);
+  prepareModal(&box);
+  execDialog(&box);
+  if (box.clickedButton() != generate) {
+    qInfo().noquote() << QStringLiteral("CAM %1 of %2 cancelled: not generated").arg(action, setupName);
+    return false;
+  }
+  generateCam(setup);
+  // Up to date now? A failure stays as Generate said it: nothing goes on.
+  for (const QJsonObject& op : used()) {
+    const QString state = str(op, "state");
+    if (state == QStringLiteral("out_of_date") || state == QStringLiteral("not_generated") ||
+        state == QStringLiteral("failed")) {
+      qInfo().noquote() << QStringLiteral("CAM %1 of %2 stopped: %3 %4 after Generate")
+                               .arg(action, setupName, str(op, "name"), state);
+      return false;
+    }
+  }
+  qInfo().noquote() << QStringLiteral("CAM %1 of %2 goes on after Generate").arg(action, setupName);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // The toolpaths in the view
 
 void MainWindow::followCam() {
@@ -4768,9 +4856,65 @@ void MainWindow::updateCamToolpaths() {
   int moves = 0;
   m_camWorkZeros.clear();
   int profilesShown = 0;
+  QStringList undrawn;
+  if (m_camComputeSetup >= 0) {
+    ++m_camComputeDraws;
+  }
   for (const QJsonValue& value : std::as_const(m_snapshot.camSetups)) {
     const QJsonObject setup = value.toObject();
     const int id = idOf(setup);
+    const bool computing = m_camComputeSetup == 0 || m_camComputeSetup == id;
+    const QJsonArray setupOperations = setup.value(QStringLiteral("operations")).toArray();
+    if (computing) {
+      // Generate asks (a hidden setup too, drawn once shown): its
+      // up-to-date operations' lines, all of the setup (in order, so the
+      // rapids between them are as drawn before), kept by the fingerprint
+      // just recorded.
+      QJsonArray ids;
+      QHash<int, QString> recorded;
+      for (const QJsonValue& entry : setupOperations) {
+        const QJsonObject op = entry.toObject();
+        if (str(op, "state") == QStringLiteral("up_to_date")) {
+          ids.append(idOf(op));
+          recorded.insert(idOf(op), str(op, "generated"));
+        }
+      }
+      if (!ids.isEmpty()) {
+        try {
+          const QJsonObject answer = query({{QStringLiteral("query"), QStringLiteral("cam_toolpaths")},
+                                            {QStringLiteral("setup"), id},
+                                            {QStringLiteral("operations"), ids}})
+                                         .toObject();
+          const cam::WorkFrame frame = cam::WorkFrame::of(answer.value(QStringLiteral("work")).toObject());
+          // A milling setup's ramps apart from its plunges (mitcad#3017); a
+          // lathe's toolpaths keep their look (going down there is along
+          // the axis).
+          const bool turning = answer.value(QStringLiteral("turning")).toBool() ||
+                               answer.value(QStringLiteral("work")).toObject().contains(QStringLiteral("turning"));
+          std::optional<cam::Point3> at;
+          for (const QJsonValue& entry : answer.value(QStringLiteral("operations")).toArray()) {
+            const QJsonObject op = entry.toObject();
+            const QJsonArray path =
+                op.value(QStringLiteral("toolpath")).toObject().value(QStringLiteral("moves")).toArray();
+            const QString generated = recorded.value(idOf(op));
+            if (path.isEmpty() || !frame.valid || generated.isEmpty()) {
+              continue;
+            }
+            QList<CamKeptLines>& kept = m_camKeptLines[idOf(op)];
+            kept.erase(std::remove_if(kept.begin(), kept.end(),
+                                      [&generated](const CamKeptLines& k) { return k.generated == generated; }),
+                       kept.end());
+            kept.prepend({generated, cam::pathLines(path, frame, at, !turning)});
+            while (kept.size() > 3) {
+              kept.removeLast();
+            }
+          }
+        } catch (const std::exception& e) {
+          qWarning().noquote() << QStringLiteral("CAM toolpaths of %1 not read: %2")
+                                      .arg(str(setup, "name"), QString::fromUtf8(e.what()));
+        }
+      }
+    }
     // Its eye off: its work zero, toolpaths and points profiles are not drawn.
     if (!setup.value(QStringLiteral("visible")).toBool(true)) {
       continue;
@@ -4809,64 +4953,61 @@ void MainWindow::updateCamToolpaths() {
                                     .arg(str(profile, "name"), QString::fromUtf8(e.what()));
       }
     }
-    // The operations generated: up to date, or out of date (drawn muted).
-    QJsonArray ids;
-    QList<int> stale;
-    for (const QJsonValue& entry : setup.value(QStringLiteral("operations")).toArray()) {
-      const QString state = str(entry.toObject(), "state");
-      // Its eye off (S4b): not drawn; it still posts and simulates.
-      if (!entry.toObject().value(QStringLiteral("visible")).toBool(true)) {
-        continue;
-      }
-      if (state == QStringLiteral("up_to_date") || state == QStringLiteral("out_of_date")) {
-        ids.append(idOf(entry.toObject()));
-        if (state == QStringLiteral("out_of_date")) {
-          stale << idOf(entry.toObject());
-        }
-      }
-    }
-    if (ids.isEmpty()) {
-      continue;
-    }
-    QJsonObject answer;
-    try {
-      answer = query({{QStringLiteral("query"), QStringLiteral("cam_toolpaths")},
-                      {QStringLiteral("setup"), id},
-                      {QStringLiteral("operations"), ids}})
-                   .toObject();
-    } catch (const std::exception& e) {
-      qWarning().noquote() << QStringLiteral("CAM toolpaths of %1 not read: %2")
-                                  .arg(str(setup, "name"), QString::fromUtf8(e.what()));
-      continue;
-    }
-    const cam::WorkFrame frame = cam::WorkFrame::of(answer.value(QStringLiteral("work")).toObject());
-    if (!frame.valid) {
-      continue;
-    }
-    std::optional<cam::Point3> at;
-    // A milling setup's ramps apart from its plunges (mitcad#3017); a
-    // lathe's toolpaths keep their look (going down there is along the
-    // axis).
-    const bool turning = answer.value(QStringLiteral("turning")).toBool() ||
-                         answer.value(QStringLiteral("work")).toObject().contains(QStringLiteral("turning"));
-    for (const QJsonValue& entry : answer.value(QStringLiteral("operations")).toArray()) {
+    // Its operations' toolpaths as the last Generate made them (S4b, user
+    // 2026-12-08: toolpaths come only from Generate, not from OK or opening
+    // a file): the lines kept by the fingerprint Generate recorded. Up to
+    // date drawn as it is, out of date (or failed since) muted: its old
+    // toolpath, not the one its inputs would make now. None kept (a file
+    // just opened): not drawn until Generate.
+    for (const QJsonValue& entry : setupOperations) {
       const QJsonObject op = entry.toObject();
-      const QJsonArray path = op.value(QStringLiteral("toolpath")).toObject().value(QStringLiteral("moves")).toArray();
-      if (path.isEmpty()) {
+      const QString state = str(op, "state");
+      const QString generated = str(op, "generated");
+      // Suppressed, never generated, or its eye off (S4b): not drawn.
+      if (state == QStringLiteral("suppressed") || generated.isEmpty() ||
+          !op.value(QStringLiteral("visible")).toBool(true)) {
         continue;
       }
-      CamLines lines;
-      lines.setup = id;
-      lines.operation = idOf(op);
-      lines.stale = stale.contains(lines.operation);
-      lines.lines = cam::pathLines(path, frame, at, !turning);
-      ++operations;
-      moves += lines.lines.moves;
-      qDebug().noquote() << QStringLiteral("CAM toolpath %1").arg(cam::pathLinesLog(str(op, "name"), lines.lines));
-      m_camLines.push_back(std::move(lines));
+      const auto found = m_camKeptLines.constFind(idOf(op));
+      const bool keptOne = found != m_camKeptLines.constEnd() &&
+                           std::any_of(found->cbegin(), found->cend(),
+                                       [&generated](const CamKeptLines& k) { return k.generated == generated; });
+      if (!keptOne) {
+        // Generated before (an opened file, an undo past what is kept):
+        // drawn once Generate runs.
+        undrawn << str(op, "name");
+        continue;
+      }
+      for (const CamKeptLines& kept : *found) {
+        if (kept.generated != generated) {
+          continue;
+        }
+        CamLines lines;
+        lines.setup = id;
+        lines.operation = idOf(op);
+        lines.stale = state != QStringLiteral("up_to_date");
+        lines.lines = kept.lines;
+        ++operations;
+        moves += lines.lines.moves;
+        qDebug().noquote() << QStringLiteral("CAM toolpath %1%2")
+                                  .arg(cam::pathLinesLog(str(op, "name"), lines.lines),
+                                       lines.stale ? QStringLiteral(" (out of date: as last generated)") : QString());
+        m_camLines.push_back(std::move(lines));
+        break;
+      }
     }
   }
   qInfo().noquote() << QStringLiteral("CAM toolpaths drawn: %1 operation(s), %2 moves").arg(operations).arg(moves);
+  // Generated operations whose toolpaths this session has not computed
+  // (S4b): said once when there come to be some, as the Browser calls them
+  // up to date.
+  if (!undrawn.isEmpty()) {
+    qInfo().noquote() << QStringLiteral("CAM toolpaths not drawn until Generate: %1").arg(undrawn.join(QStringLiteral(", ")));
+  }
+  if (!undrawn.isEmpty() && !m_camUndrawnSaid) {
+    showHint(tr("Toolpaths are computed only by Generate: Generate draws them."));
+  }
+  m_camUndrawnSaid = !undrawn.isEmpty();
   qInfo().noquote() << QStringLiteral("CAM points profiles drawn: %1").arg(profilesShown);
   // The shown setups' stock before any cut, with or without toolpaths,
   // from the stock CAM computes with (mitcad#2552): it follows the
@@ -5012,11 +5153,17 @@ QString runTimeText(const cam::RunTime& time) {
 
 void MainWindow::simulateCam(int setup, const QList<int>& operations, bool raw) {
   const int id = setup > 0 ? setup : camDefaultSetup();
-  const QJsonObject json = m_snapshot.camSetup(id);
-  if (json.isEmpty()) {
+  if (m_snapshot.camSetup(id).isEmpty()) {
     showHint(tr("Add a setup first: New Setup."));
     return;
   }
+  // Generated toolpaths only (S4b): the ones it would play out of date or
+  // not generated are named, Generate offered.
+  if (!camToolpathsReady(tr("Simulate"), id, operations, raw)) {
+    return;
+  }
+  // As the setup is after a Generate the question may have run.
+  const QJsonObject json = m_snapshot.camSetup(id);
   QJsonObject answer;
   try {
     answer = query({{QStringLiteral("query"), QStringLiteral("cam_toolpaths")}, {QStringLiteral("setup"), id}}).toObject();
@@ -5424,6 +5571,11 @@ void MainWindow::postProcessCam(int setup, const QList<int>& operations) {
     return;
   }
   const int id = setups->currentData().toInt();
+  // Generated toolpaths only (S4b): the ones it would post out of date or
+  // not generated are named, Generate offered.
+  if (!camToolpathsReady(tr("Post Process"), id, operations, false)) {
+    return;
+  }
   // The program's name in the messages: the setup's, or its operations'.
   const QString setupName = operations.isEmpty()
                                 ? setups->currentText()

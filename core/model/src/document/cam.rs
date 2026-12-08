@@ -273,21 +273,30 @@ impl CamFailures {
     }
 }
 
-/// The toolpaths computed at the document's revision (S4d): Simulate,
-/// the timeline, the toolpaths drawn and Post all compute the setup, and a
-/// big toolpath takes seconds each time. Kept by the revision (the same
-/// number means the same definition, undo and redo included), the setup,
-/// the operation and its fingerprint; only toolpaths that computed (a
-/// failure is computed again); those of another revision are dropped. A
-/// side cache of the document: never saved or undone.
+/// The toolpaths computed (S4d, S4b): Simulate, the timeline, Generate and
+/// Post all compute the setup, and a big toolpath takes seconds each time.
+/// Kept by the setup, the operation and its fingerprint: the fingerprint
+/// is what calls an operation up to date (everything its toolpath is
+/// computed from, also the earlier operations a rest machining follows),
+/// so the same key computes the same toolpath at any revision: editing one
+/// operation leaves the others' kept and Generate computes only what
+/// changed (the owner's wish of 8.12.2026: a 2D Contour edited must not
+/// compute a big 3D Adaptive again). The newest [`KEPT_PER_OPERATION`] of
+/// each operation (undo brings one back); only toolpaths that computed (a
+/// failure is computed again). A side cache of the document: never saved
+/// or undone.
 #[derive(Default)]
 struct CamComputed(std::sync::Mutex<CamComputedAt>);
 
 #[derive(Default)]
 struct CamComputedAt {
-    revision: u64,
-    toolpaths: std::collections::HashMap<(u32, u32, u128), MilledOperation>,
+    /// Counts the toolpaths kept: the oldest of an operation goes first.
+    stamp: u64,
+    toolpaths: std::collections::HashMap<(u32, u32, u128), (u64, MilledOperation)>,
 }
+
+/// The toolpaths kept of one operation (its fingerprints now and before).
+const KEPT_PER_OPERATION: usize = 3;
 
 impl CamComputed {
     fn lock(&self) -> std::sync::MutexGuard<'_, CamComputedAt> {
@@ -297,18 +306,34 @@ impl CamComputed {
         }
     }
 
-    fn get(&self, revision: u64, key: (u32, u32, u128)) -> Option<MilledOperation> {
-        let kept = self.lock();
-        (kept.revision == revision).then(|| kept.toolpaths.get(&key).cloned())?
+    fn get(&self, key: (u32, u32, u128)) -> Option<MilledOperation> {
+        let mut kept = self.lock();
+        kept.stamp += 1;
+        let stamp = kept.stamp;
+        kept.toolpaths.get_mut(&key).map(|(used, milled)| {
+            *used = stamp;
+            milled.clone()
+        })
     }
 
-    fn keep(&self, revision: u64, key: (u32, u32, u128), milled: &MilledOperation) {
+    fn keep(&self, key: (u32, u32, u128), milled: &MilledOperation) {
         let mut kept = self.lock();
-        if kept.revision != revision {
-            kept.revision = revision;
-            kept.toolpaths.clear();
+        kept.stamp += 1;
+        let stamp = kept.stamp;
+        kept.toolpaths.insert(key, (stamp, milled.clone()));
+        let (setup, op, _) = key;
+        let mut mine: Vec<((u32, u32, u128), u64)> = kept
+            .toolpaths
+            .iter()
+            .filter(|((s, o, _), _)| *s == setup && *o == op)
+            .map(|(k, (used, _))| (*k, *used))
+            .collect();
+        if mine.len() > KEPT_PER_OPERATION {
+            mine.sort_by_key(|(_, used)| std::cmp::Reverse(*used));
+            for (old, _) in mine.into_iter().skip(KEPT_PER_OPERATION) {
+                kept.toolpaths.remove(&old);
+            }
         }
-        kept.toolpaths.insert(key, milled.clone());
     }
 }
 
@@ -1417,6 +1442,8 @@ impl<K: Kernel> Document<K> {
         if op.kind.is_turning() {
             return Err("Turning operations need a lathe as the setup's machine.".to_owned());
         }
+        #[cfg(any(test, feature = "testing"))]
+        crate::cam::count_operation_computed();
         self.cam_compute_with(setup, sf, machine, op, None, done)
     }
 
@@ -2385,9 +2412,8 @@ impl<K: Kernel> Document<K> {
         // In order: a rest machining from earlier operations takes their
         // toolpaths as computed here (mitcad#2821).
         let mut operations: Vec<Computed> = Vec::new();
-        // Toolpaths already computed at this revision ([`CamComputed`]).
+        // Toolpaths already computed ([`CamComputed`]).
         let kept = self.side_cache::<CamComputed>();
-        let revision = self.revision();
         for op in setup
             .operations
             .iter()
@@ -2398,12 +2424,12 @@ impl<K: Kernel> Document<K> {
             let result = (!op.suppressed).then(|| match (&frame, machine) {
                 (Err(e), _) => Err(e.clone()),
                 (Ok(_), None) => Err(NO_MACHINE.to_owned()),
-                (Ok(sf), Some(m)) => match kept.get(revision, key) {
+                (Ok(sf), Some(m)) => match kept.get(key) {
                     Some(milled) => Ok(milled),
                     None => {
                         let result = self.cam_compute_operation(setup, sf, m, op, &operations);
                         if let Ok(milled) = &result {
-                            kept.keep(revision, key, milled);
+                            kept.keep(key, milled);
                         }
                         result
                     }
