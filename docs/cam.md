@@ -1796,8 +1796,16 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   check's findings at their moves (`machine::check_with_moves`:
   `spindle` at the operation's first move, `feed` at the first move too
   fast, `travel` and `zone` at the move of the sample; the findings
-  themselves and `cam_generate`'s are unchanged). A lathe setup's answer
-  has none yet.
+  themselves and `cam_generate`'s are unchanged); and `holder` (S5-2):
+  the first contact in an operation of each part of the tool that does
+  not cut (the shank, the holder of the holder library or the user's own
+  its holder text names, else the machine's spindle nose, as the player
+  draws them: `SpindleModel::from_holder` of the holder's outline) with
+  the stock as cut, by the exact check `check_collisions_per_operation`
+  (a spindle model per operation, the stock as cut from a height map
+  given: the setup's stock on the tools' grid with the earlier
+  operations of a selection cut out of it first); the cutter's own
+  contacts are the rapids above. A lathe setup's answer has none yet.
 - **Places** are `done` (moves of the program cut, in operation order)
   and `fraction` of the next; the answer's `tip` is the tool's tip there
   (work coordinates). The app turns a time into a place with

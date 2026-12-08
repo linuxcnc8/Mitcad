@@ -609,3 +609,72 @@ fn the_problems_are_on_the_timeline_at_their_moves() {
         "the first move is the rapid to the start"
     );
 }
+
+#[test]
+fn a_holder_or_the_spindle_in_the_stock_is_a_problem_at_its_move() {
+    // T3 2 mm out of the spindle, Facing 2 from -1 to -2.5: simulated
+    // alone from the raw stock its spindle nose (60 mm across) comes 0.5 mm
+    // below the stock's top beside its passes; from what Facing 1 leaves
+    // (all of it at -1) it is clear.
+    let mut doc = part();
+    let ops = query(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "max_nodes": 20000}),
+    )["operations"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let facing2 = ops[1]["id"].as_u64().unwrap();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": facing2,
+               "changes": {"depths": {"top": -1, "bottom": -2.5}}}),
+    );
+    let simulate = |doc: &Document<MockKernel>, start: &str| {
+        query(
+            doc,
+            json!({"query": "cam_playback", "setup": 1, "max_nodes": 20000,
+                   "operations": [facing2], "start": start}),
+        )
+    };
+    let holders = |answer: &Value| -> Vec<Value> {
+        answer["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["kind"] == "holder")
+            .cloned()
+            .collect()
+    };
+    // T3 as the design has it (30 mm out): clear either way.
+    assert!(holders(&simulate(&doc, "raw")).is_empty());
+    for (holder, words) in [
+        (None, "the spindle runs into the stock."),
+        (Some("BT40-ER32-70"), "the tool holder runs into the stock."),
+    ] {
+        let mut machine = query(&doc, json!({"query": "cam_machines"}))["machines"][0].clone();
+        let tool = &mut machine["tools"]["tools"][1];
+        tool["length"] = json!(2);
+        tool["flute_length"] = json!(2);
+        tool["holder"] = json!(holder);
+        command(
+            &mut doc,
+            json!({"cmd": "cam_machine_put", "machine": machine}),
+        );
+        let raw = simulate(&doc, "raw");
+        let hits = holders(&raw);
+        assert_eq!(hits.len(), 1, "{holder:?}: {}", raw["problems"]);
+        let hit = &hits[0];
+        assert_eq!(hit["operation"].as_u64(), Some(facing2));
+        let moves = raw["moves"].as_u64().unwrap();
+        assert!(hit["index"].as_u64().unwrap() < moves, "{hit}");
+        let message = hit["message"].as_str().unwrap();
+        assert!(message.ends_with(words), "{holder:?}: {message}");
+        let earlier = simulate(&doc, "earlier");
+        assert!(
+            holders(&earlier).is_empty(),
+            "{holder:?}: {}",
+            earlier["problems"]
+        );
+    }
+}

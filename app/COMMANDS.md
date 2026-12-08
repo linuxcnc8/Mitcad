@@ -12632,7 +12632,9 @@ every program starts with the same notice as comments.
   `camPlayerNextProblem`: the problem before, the next), **Reverse**,
   **Stop at Problems** (`camPlayerStopAtProblems`, on at first, kept per
   user under `camPlayer/stopAtProblems`: play stops where a problem
-  begins, logged "CAM player stopped at a problem: …"), the time slider
+  begins (a rapid into the stock, a cut into the part, a feed or spindle
+  speed over the machine's, the travel, a keep-out zone, the shank,
+  holder or spindle running into the stock as cut), logged "CAM player stopped at a problem: …"), the time slider
   with a red mark where each problem begins (simulation S5, `cam_playback`'s
   `problems`; hovering a mark gives its words), the time ("1:05.3 / 12:40.0 + 3
   tool change(s)": the machine's time at its feeds and rapid rate, tool

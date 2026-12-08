@@ -30,10 +30,13 @@ use super::super::{Document, ModelError, invalid};
 use super::post_selection::PostSelection;
 use super::simulate::mesh_deviation;
 use crate::cam::CamSetup;
-use crate::cam::engine::machine::{FindingKind, PlacedFinding};
+use crate::cam::engine::machine::{Bounds, FindingKind, PlacedFinding};
 use crate::cam::engine::playback::{self, DEFAULT_BUDGET, GougeCheck, GougeMove, Playback};
 use crate::cam::engine::stock::{self as sim, HeightMap, MAX_NODES, finest_step};
 use crate::cam::engine::turning::{self as turn, playback::TurnPlayback, stock::TurnStock};
+use crate::cam::engine::{
+    Collision, CollisionOptions, Obstacle, PartKind, SpindleModel, check_collisions_per_operation,
+};
 use crate::cam::simulate::{PlaybackAt, PlaybackQuery, PlaybackStart, REMAINING_TOLERANCE};
 use crate::kernel::Kernel;
 
@@ -383,7 +386,16 @@ impl<K: Kernel> Document<K> {
                 placement.as_ref(),
             )
         });
-        let problems = problems_json(&playback, &program, &ids, &findings);
+        // The shank, the holder or the spindle against the stock as cut
+        // (simulation S5-2), from where the earlier operations left it.
+        let collisions = self.cam_holder_collisions(
+            setup,
+            run.machine,
+            sf,
+            &program,
+            before.as_ref().map(|(earlier, _)| earlier),
+        )?;
+        let problems = problems_json(&playback, &program, &ids, &findings, &collisions);
         let (keyframes, interval) = playback.keyframes();
         let mut header = json!({
             "setup": setup.id,
@@ -427,6 +439,91 @@ impl<K: Kernel> Document<K> {
             },
             header,
         })
+    }
+
+    /// The collisions of the parts of each operation's tool that do not
+    /// cut (its shank, its holder of the holder library or the user's own,
+    /// else the machine's spindle nose, as the player draws them) with the
+    /// stock as cut (simulation S5-2): the exact check
+    /// (`check_collisions_per_operation`) on the tools' grid from the stock
+    /// `earlier` leaves; the cutter's own contacts are the rapids into the
+    /// stock, left out here.
+    fn cam_holder_collisions(
+        &self,
+        setup: &CamSetup,
+        machine: Option<&crate::cam::CamMachine>,
+        sf: &super::SetupFrame,
+        program: &crate::cam::engine::Program,
+        earlier: Option<&crate::cam::engine::Program>,
+    ) -> Result<Vec<Collision>, ModelError> {
+        let Some(machine) = machine else {
+            return Ok(Vec::new());
+        };
+        let nose = &machine.machine.spindle;
+        let models: Vec<SpindleModel> = program
+            .operations
+            .iter()
+            .map(|op| {
+                machine
+                    .tools
+                    .tools
+                    .iter()
+                    .find(|t| t.number == op.tool.number)
+                    .and_then(|t| self.cam_holder_model(t))
+                    .unwrap_or_else(|| {
+                        if nose.nose_diameter > 0.0 && nose.nose_length > 0.0 {
+                            SpindleModel::from_nose(nose)
+                        } else {
+                            SpindleModel::default()
+                        }
+                    })
+            })
+            .collect();
+        let finest = earlier.map_or(finest_step(program), |e| {
+            finest_step(e).min(finest_step(program))
+        });
+        let mut start = self
+            .cam_stock_map(setup, sf, finest, MAX_NODES)
+            .map_err(invalid)?;
+        if let Some(earlier) = earlier {
+            playback::cut_program(earlier, &mut start, |_, _| true)
+                .map_err(|_| ModelError::Cancelled)?;
+        }
+        let g = start.grid;
+        let stock = Obstacle::stock_box(Bounds {
+            min: [g.origin[0], g.origin[1], start.bottom],
+            max: [
+                g.x(g.nx.saturating_sub(1)),
+                g.y(g.ny.saturating_sub(1)),
+                start.top(),
+            ],
+        });
+        let report = check_collisions_per_operation(
+            program,
+            &models,
+            &[stock],
+            &CollisionOptions::default(),
+            Some(start),
+        );
+        Ok(report
+            .collisions
+            .into_iter()
+            .filter(|c| c.part != PartKind::Cutter && c.change.is_none())
+            .collect())
+    }
+
+    /// A milling tool's holder as the spindle model of the collision
+    /// check: the user's own holder its holder text names, else the
+    /// holder library's; none without one (the spindle nose then).
+    fn cam_holder_model(&self, tool: &crate::cam::CamTool) -> Option<SpindleModel> {
+        if tool.shape.is_turning() {
+            return None;
+        }
+        if let Some(own) = tool.holder.as_deref().and_then(|n| self.cam_own_holder(n)) {
+            return SpindleModel::from_holder(&own.name, &own.outline);
+        }
+        let holder = tool.library_holder()?.ok()?;
+        SpindleModel::from_holder(&holder.name, &holder.profile)
     }
 
     /// A new session of a lathe setup (two axes for now): the program cut
@@ -560,8 +657,9 @@ const GOUGE_GAP: usize = 10;
 /// program's order: the rapids into the stock, the moves that cut into
 /// the part (runs of them in an operation as one, at the deepest), the
 /// machine check's findings at their moves (the spindle speed at the
-/// operation's first). Each: `kind` (rapid, gouge, spindle, feed, travel,
-/// zone), `message` in words, `operation` (id), `move` (in its
+/// operation's first), the shank, holder or spindle running into the
+/// stock as cut (S5-2). Each: `kind` (rapid, gouge, spindle, feed, travel,
+/// zone, holder), `message` in words, `operation` (id), `move` (in its
 /// operation), `index` and `last` (the program's moves it spans), `at`
 /// (work coordinates, when known) and `depth` (mm, rapids and gouges).
 fn problems_json(
@@ -569,6 +667,7 @@ fn problems_json(
     program: &crate::cam::engine::Program,
     ids: &[u32],
     findings: &[PlacedFinding],
+    collisions: &[Collision],
 ) -> Vec<Value> {
     let name = |op: usize| program.operations.get(op).map_or("", |o| o.name.as_str());
     let mut out: Vec<(usize, usize, Value)> = Vec::new();
@@ -670,6 +769,21 @@ fn problems_json(
             move_index,
             (index, index),
             f.finding.at,
+            None,
+        );
+    }
+    for c in collisions {
+        let Some(index) = playback.index_of(c.operation, c.move_index) else {
+            continue;
+        };
+        add(
+            3,
+            "holder",
+            c.message.clone(),
+            c.operation,
+            c.move_index,
+            (index, index),
+            Some(c.at),
             None,
         );
     }

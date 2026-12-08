@@ -31,7 +31,8 @@ pub use tool::{Cutting, Tool, ToolLibrary, ToolShape};
 pub use toolpath::{CycleKind, DrillCycle, Move, Toolpath};
 // The spindle assembly and its collisions (mitcad#1013, phase 2).
 pub use collision::{
-    Collision, CollisionOptions, CollisionReport, Obstacle, ObstacleKind, TriMesh, check_collisions,
+    Collision, CollisionOptions, CollisionReport, Obstacle, ObstacleKind, TriMesh,
+    check_collisions, check_collisions_per_operation,
 };
 pub use post::{MoveLines, Posted, post_with_lines};
 pub use spindle::{PartKind, SpindleAssembly, SpindleModel, SpindlePart};

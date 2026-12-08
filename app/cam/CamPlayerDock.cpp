@@ -164,7 +164,8 @@ CamPlayerDock::CamPlayerDock(QWidget* parent) : QDockWidget(tr("Simulate"), pare
   m_stopAtProblems = new QCheckBox(tr("Stop at Problems"));
   m_stopAtProblems->setObjectName(QStringLiteral("camPlayerStopAtProblems"));
   m_stopAtProblems->setToolTip(tr("Play stops where a problem begins: a rapid into the stock, a cut into the part, "
-                                  "a feed or spindle speed over the machine's, the travel or a keep-out zone"));
+                                  "a feed or spindle speed over the machine's, the travel, a keep-out zone, "
+                                  "or the shank, holder or spindle running into the stock"));
   m_stopAtProblems->setChecked(QSettings().value(QStringLiteral("camPlayer/stopAtProblems"), true).toBool());
   connect(m_stopAtProblems, &QCheckBox::toggled, this,
           [](bool on) { QSettings().setValue(QStringLiteral("camPlayer/stopAtProblems"), on); });
