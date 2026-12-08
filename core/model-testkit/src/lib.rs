@@ -240,6 +240,9 @@ pub struct MockKernel {
     /// side (mitcad#1632: the axis is the revolve's, the radius the line's
     /// distance from it, internal where the profile lies farther out).
     pub face_cylinders: RefCell<BTreeMap<String, Cylinder>>,
+    /// The mesh `triangle_mesh` gives a shape, by its history, instead of
+    /// its bounding box (TL6b: a round holder modelled as a part).
+    pub shape_meshes: RefCell<BTreeMap<String, mitcad_model_base::exchange::TriangleMesh>>,
     /// What a modelled thread leaves of each face it threads, by the
     /// threaded shape's history and the face's name: the span (from, to)
     /// along the face's axis (from its low end) that `face_cylinder` gives
@@ -4321,6 +4324,9 @@ impl Kernel for MockKernel {
     ) -> Result<mitcad_model_base::exchange::TriangleMesh, KernelError> {
         self.call("triangle_mesh")?;
         self.mesh_tolerances.borrow_mut().push(*tolerance);
+        if let Some(mesh) = self.shape_meshes.borrow().get(&shape.history) {
+            return Ok(mesh.clone());
+        }
         let Some(bounds) = shape.bounds else {
             return Ok(mitcad_model_base::exchange::TriangleMesh::default());
         };
@@ -4514,6 +4520,7 @@ impl Kernel for MockKernel {
             vertices: self.vertices.clone(),
             hole_radii: self.hole_radii.clone(),
             face_cylinders: self.face_cylinders.clone(),
+            shape_meshes: self.shape_meshes.clone(),
             face_spans: self.face_spans.clone(),
             measures_selections: self.measures_selections.clone(),
             side_planes: self.side_planes.clone(),

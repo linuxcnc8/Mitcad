@@ -4363,6 +4363,8 @@ private:
   // Select Chain (mitcad#3013): whether the right-clicked item is an edge
   // the open Contour panel's Outlines take, and adding the loop of edges
   // round the level face beside it (the `cam_edge_chain` query) to them.
+  // Save as Holder… (TL6b): a body saved as a holder of the user's own.
+  void saveBodyAsHolder(const QString& body) override;
   bool camChainOffered(const SelectionItem& item) const;
   void selectCamEdgeChain(const SelectionItem& item);
   CommandDef camSetupCommand();

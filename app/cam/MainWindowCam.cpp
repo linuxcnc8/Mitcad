@@ -2579,6 +2579,66 @@ QString saveAsMyPost(QWidget* parent, const CamMachinesDialog::Host& host, const
 }
 
 // ---------------------------------------------------------------------------
+// Save as Holder (TL6b): a body modelled as a holder sits in the spindle
+// (its axis on Z, the gauge line on the XY plane, the holder down along
+// -Z) saved into the user's CAM library as a holder of the user's own.
+
+void MainWindow::saveBodyAsHolder(const QString& body) {
+  QJsonObject seen;
+  try {
+    seen = query({{QStringLiteral("query"), QStringLiteral("cam_holder_from_body")}, {QStringLiteral("body"), body}})
+               .toObject();
+  } catch (const std::exception& e) {
+    const QString why = modelMessage(userText(QString::fromUtf8(e.what())));
+    qInfo().noquote() << QStringLiteral("Save as Holder refused: %1").arg(why);
+    sheetWarning(this, tr("Save as Holder"), why);
+    return;
+  }
+  const QLocale locale;
+  const auto mm = [&locale](double v) { return locale.toString(v, 'f', 2); };
+  const QString label =
+      tr("Gauge length %1 mm, largest diameter %2 mm; its picture is the body (%3 triangles). Saved in your CAM "
+         "library: a tool whose holder has this name uses it.\n\nName:")
+          .arg(mm(seen.value(QStringLiteral("gauge_length")).toDouble()),
+               mm(seen.value(QStringLiteral("diameter")).toDouble()),
+               locale.toString(seen.value(QStringLiteral("triangles")).toInt()));
+  bool accepted = false;
+  const QString name = dialogText(this, tr("Save as Holder"), label, str(seen, "name"), &accepted).simplified();
+  if (!accepted || name.isEmpty()) {
+    return;
+  }
+  bool replace = false;
+  try {
+    const QJsonObject holders = query({{QStringLiteral("query"), QStringLiteral("cam_holders")}}).toObject();
+    for (const QJsonValue& entry : holders.value(QStringLiteral("own")).toArray()) {
+      const QJsonObject h = entry.toObject();
+      if (str(h, "library") == QStringLiteral("user") &&
+          str(h, "name").simplified().compare(name, Qt::CaseInsensitive) == 0) {
+        if (sheetQuestion(this, tr("Save as Holder"),
+                          tr("Your library has a holder named %1. Replace it?").arg(str(h, "name")),
+                          QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+          return;
+        }
+        replace = true;
+      }
+    }
+  } catch (const std::exception&) {
+  }
+  QJsonObject saved;
+  if (!runCommand({{QStringLiteral("cmd"), QStringLiteral("cam_holder_save")},
+                   {QStringLiteral("body"), body},
+                   {QStringLiteral("name"), name},
+                   {QStringLiteral("replace"), replace}},
+                  &saved)) {
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM holder saved: %1, gauge length %2, %3")
+                           .arg(str(saved, "name"), mm(saved.value(QStringLiteral("gauge_length")).toDouble()),
+                                str(saved, "path"));
+  showStatus(tr("Holder %1 saved in your CAM library.").arg(str(saved, "name")), NoticeLevel::Success);
+}
+
+// ---------------------------------------------------------------------------
 // Select Chain (mitcad#3013)
 
 bool MainWindow::camChainOffered(const SelectionItem& item) const {

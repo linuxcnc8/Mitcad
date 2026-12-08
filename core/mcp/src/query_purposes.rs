@@ -766,7 +766,11 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
     ),
     (
         "cam_holders",
-        "Lists the tool holders of the holder library (spindle tapers BT30, BT40, BT50, TTS with ER, DC16 and drill chuck noses) with their revolved outlines, or gives the holder a name such as BT40-ER32-70 makes.",
+        "Lists the tool holders of the holder library (spindle tapers BT30, BT40, BT50, TTS with ER, DC16 and drill chuck noses) with their revolved outlines, or gives the holder a name such as BT40-ER32-70 makes; also the holders of the user's own saved from parts.",
+    ),
+    (
+        "cam_holder_from_body",
+        "Gives the tool holder a body would save as: modelled with its axis on Z, the gauge line on the XY plane and the holder down along -Z; its outline, gauge length and diameter.",
     ),
     (
         "min_radius_analysis",

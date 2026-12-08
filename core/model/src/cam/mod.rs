@@ -3177,6 +3177,11 @@ pub struct CamState {
     /// their files hold them: a machine's controller `my:<id>` names one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub posts: Vec<DesignPost>,
+    /// The holders of the user's own the design's tools name (TL6b), as
+    /// their files hold them, so that the design simulates the same
+    /// elsewhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holders: Vec<DesignHolder>,
     /// The program Post Process last wrote to a file for each setup, to
     /// compare a repeat post with (mitcad#2838); kept apart from the
     /// setups, so that it is no part of their fingerprints or of
@@ -3197,6 +3202,7 @@ impl Default for CamState {
             setups: Vec::new(),
             next_id: 1,
             posts: Vec::new(),
+            holders: Vec::new(),
             posted: Vec::new(),
             nests: Vec::new(),
         }
@@ -4572,6 +4578,22 @@ impl DesignPost {
     /// The post, read and checked.
     pub fn read(&self) -> Result<engine::MyPost, String> {
         engine::MyPost::parse(&self.post)
+    }
+}
+
+/// A holder of the user's own the design keeps (TL6b): its id and the
+/// holder as its file holds it, kept as it was read (a newer MitCad's
+/// still opens); read when a tool's holder names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DesignHolder {
+    pub id: String,
+    pub holder: serde_json::Value,
+}
+
+impl DesignHolder {
+    /// The holder, read and checked.
+    pub fn read(&self) -> Result<library::HolderFile, String> {
+        library::HolderFile::parse(&self.holder)
     }
 }
 

@@ -67,4 +67,9 @@ SolidPart revolvedPart(const std::vector<std::array<double, 2>>& profile, double
 // y = -depth / 2 to depth / 2: its two faces and its sides.
 SolidPart extrudedPart(const std::vector<std::array<double, 2>>& polygon, double depth);
 
+// A holder of the user's own's picture (TL6b): `mesh`'s `vertices` (x, y,
+// h flat, h up from the nose's face) and `triangles` (indices flat), its
+// nose's face at height `base`; empty when it cannot be read.
+SolidPart meshPart(const QJsonObject& mesh, double base);
+
 } // namespace mitcad::cam

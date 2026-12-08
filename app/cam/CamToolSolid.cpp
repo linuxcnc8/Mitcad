@@ -205,6 +205,52 @@ SolidPart revolvedPart(const std::vector<Point2>& profile, double base, int segm
   return part;
 }
 
+SolidPart meshPart(const QJsonObject& mesh, double base) {
+  SolidPart part;
+  const QJsonArray coords = mesh.value(QStringLiteral("vertices")).toArray();
+  const QJsonArray corners = mesh.value(QStringLiteral("triangles")).toArray();
+  const int count = static_cast<int>(coords.size() / 3);
+  if (count == 0 || corners.size() % 3 != 0) {
+    return part;
+  }
+  std::vector<double> at(static_cast<std::size_t>(count) * 3);
+  for (int i = 0; i < count * 3; ++i) {
+    at[static_cast<std::size_t>(i)] = coords.at(i).toDouble();
+  }
+  // Each vertex's normal: the sum of its triangles' (area weighted), so a
+  // face meshed with shared vertices is smooth and the edges between
+  // faces (vertices of their own) stay sharp.
+  std::vector<double> normal(at.size(), 0.0);
+  std::vector<int> triangles;
+  triangles.reserve(static_cast<std::size_t>(corners.size()));
+  for (qsizetype t = 0; t + 2 < corners.size(); t += 3) {
+    const int a = corners.at(t).toInt(-1);
+    const int b = corners.at(t + 1).toInt(-1);
+    const int c = corners.at(t + 2).toInt(-1);
+    if (a < 0 || b < 0 || c < 0 || a >= count || b >= count || c >= count) {
+      return SolidPart{};
+    }
+    const double* pa = &at[static_cast<std::size_t>(a) * 3];
+    const double* pb = &at[static_cast<std::size_t>(b) * 3];
+    const double* pc = &at[static_cast<std::size_t>(c) * 3];
+    const double u[3] = {pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]};
+    const double v[3] = {pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]};
+    const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+    for (const int k : {a, b, c}) {
+      for (int axis = 0; axis < 3; ++axis) {
+        normal[static_cast<std::size_t>(k) * 3 + static_cast<std::size_t>(axis)] += n[axis];
+      }
+    }
+    triangles.insert(triangles.end(), {a, b, c});
+  }
+  for (int i = 0; i < count; ++i) {
+    const std::size_t k = static_cast<std::size_t>(i) * 3;
+    vertex(part, at[k], at[k + 1], base + at[k + 2], normal[k], normal[k + 1], normal[k + 2]);
+  }
+  part.triangles = std::move(triangles);
+  return part;
+}
+
 SolidPart extrudedPart(const std::vector<Point2>& input, double depth) {
   SolidPart part;
   std::vector<Point2> polygon = input;
@@ -278,8 +324,14 @@ ToolSolid toolSolid(const QJsonObject& body, bool holder, int segments) {
     const QJsonObject spindle = body.value(QStringLiteral("spindle")).toObject();
     if (!libraryHolder.isEmpty()) {
       solid.holder = libraryHolder.value(QStringLiteral("name")).toString();
-      keep(revolvedPart(points2(libraryHolder.value(QStringLiteral("profile"))), stickOut, segments),
-           SolidPart::Kind::Holder);
+      // A holder of the user's own made from a part (TL6b): the part's
+      // mesh; else the revolved outline.
+      const QJsonObject mesh = libraryHolder.value(QStringLiteral("mesh")).toObject();
+      SolidPart drawn = mesh.isEmpty() ? SolidPart{} : meshPart(mesh, stickOut);
+      if (drawn.empty()) {
+        drawn = revolvedPart(points2(libraryHolder.value(QStringLiteral("profile"))), stickOut, segments);
+      }
+      keep(std::move(drawn), SolidPart::Kind::Holder);
     } else if (!spindle.isEmpty()) {
       solid.holder = QStringLiteral("spindle nose");
       const double r = spindle.value(QStringLiteral("diameter")).toDouble() / 2.0;

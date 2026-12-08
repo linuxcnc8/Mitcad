@@ -102,6 +102,8 @@ mod playback;
 mod timeline;
 // What the player draws for each operation's tool (simulation S4a).
 mod tool_bodies;
+// Holders of the user's own made from a part (TL6b).
+mod part_holders;
 
 /// A setup's work coordinates and stock at the timeline marker.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -3439,6 +3441,11 @@ impl<K: Kernel> Document<K> {
             }
         }
         tools.put(tool.clone());
+        // A holder of the user's own it names: the design keeps a copy
+        // (TL6b).
+        if let Some(holder) = tool.holder.as_deref() {
+            part_holders::bring_cam_holder(&mut cam, holder);
+        }
         self.commit_cam(cam, "Set CAM Tool", tool)
     }
 
@@ -4000,6 +4007,18 @@ impl<K: Kernel> Document<K> {
         // The post of the user's own it writes with, from the same library
         // when the design does not keep it yet (mitcad#2838).
         self.bring_cam_my_post(&controller, library_kind, project)?;
+        // The holders of the user's own its tools name (TL6b).
+        let mut cam = self.state.cam.clone();
+        if let Some(machine) = cam.machine(&kept).cloned() {
+            for tool in &machine.tools.tools {
+                if let Some(holder) = tool.holder.as_deref() {
+                    part_holders::bring_cam_holder(&mut cam, holder);
+                }
+            }
+        }
+        if cam.holders != self.state.cam.holders {
+            self.commit_cam(cam, "Set CAM Holders", ())?;
+        }
         Ok(kept)
     }
 

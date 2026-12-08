@@ -988,6 +988,9 @@ fn a_recovered_design_takes_what_its_file_has_not_read_from_the_file() {
 
 #[test]
 fn machines_go_to_and_come_from_the_libraries() {
+    let _library = crate::USER_LIBRARY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let user = unique_temp_dir("cam-user-library");
     let project = unique_temp_dir("cam-project");
     set_user_cam_library(Some(user.clone()));

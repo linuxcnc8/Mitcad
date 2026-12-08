@@ -5,12 +5,18 @@
 //! the library writes it and refuses a name that makes none, any other
 //! holder named in words is kept as before, `cam_tool_shape` gives a
 //! milling tool's holder and a note when its shank does not fit, and the
-//! holder changes no G-code.
+//! holder changes no G-code. Holders of the user's own (TL6b): a round
+//! body saved as one, named by tools before the generated ones, kept in
+//! the design once a tool names it.
 
 use serde_json::{Value, json};
 
 use mitcad_model::Document;
+use mitcad_model::cam::library::set_user_cam_library;
+use mitcad_model::exchange::TriangleMesh;
+use mitcad_model::ids::BodyUid;
 use mitcad_model::testing::MockKernel;
+use mitcad_model::testing::temp::{remove_temp, unique_temp_dir};
 use mitcad_model_api::DocumentApi;
 
 fn command(doc: &mut Document<MockKernel>, command: Value) -> Value {
@@ -217,4 +223,151 @@ fn the_holder_changes_no_g_code() {
         "{before}"
     );
     assert_eq!(before["text"], after["text"]);
+}
+
+/// A shrink-fit holder as it hangs from the gauge line: a 20 mm nose 40
+/// long, a 63 mm flange 20 thick, a taper above; `n` sides.
+fn shrink_mesh(n: usize) -> TriangleMesh {
+    let profile = [
+        [0.0, -60.0],
+        [10.0, -60.0],
+        [10.0, -20.0],
+        [31.5, -20.0],
+        [31.5, 0.0],
+        [22.0, 0.0],
+        [12.0, 60.0],
+        [0.0, 60.0],
+    ];
+    let mut vertices = Vec::new();
+    for p in profile {
+        for k in 0..n {
+            let a = std::f64::consts::TAU * k as f64 / n as f64;
+            vertices.push([p[0] * a.cos(), p[0] * a.sin(), p[1]]);
+        }
+    }
+    let mut triangles = Vec::new();
+    for r in 0..profile.len() - 1 {
+        for k in 0..n {
+            let (a, b) = ((r * n + k) as u32, (r * n + (k + 1) % n) as u32);
+            let (c, d) = (a + n as u32, b + n as u32);
+            triangles.push([a, b, d]);
+            triangles.push([a, d, c]);
+        }
+    }
+    TriangleMesh {
+        vertices,
+        triangles,
+    }
+}
+
+#[test]
+fn a_round_body_saves_as_a_holder_that_tools_name_first() {
+    let _library = crate::USER_LIBRARY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let user = unique_temp_dir("cam-holder-library");
+    set_user_cam_library(Some(user.clone()));
+    let mut doc = mill();
+    let body: BodyUid = serde_json::from_value(json!("F1.b0")).unwrap();
+
+    // The box is not round: refused in words, nothing written.
+    let box_refused = query_refused(
+        &doc,
+        json!({"query": "cam_holder_from_body", "body": "F1.b0"}),
+    );
+    assert!(box_refused.contains("not round"), "{box_refused}");
+
+    let history = doc.body_shape(body).unwrap().history.clone();
+    doc.kernel()
+        .shape_meshes
+        .borrow_mut()
+        .insert(history, shrink_mesh(48));
+    let seen = query(
+        &doc,
+        json!({"query": "cam_holder_from_body", "body": "F1.b0"}),
+    );
+    assert!(
+        (seen["gauge_length"].as_f64().unwrap() - 60.0).abs() < 1e-6,
+        "{seen}"
+    );
+    assert!(
+        (seen["diameter"].as_f64().unwrap() - 63.0).abs() < 0.01,
+        "{seen}"
+    );
+
+    let saved = command(
+        &mut doc,
+        json!({"cmd": "cam_holder_save", "body": "F1.b0", "name": "Shrink  20 x 60"}),
+    );
+    assert_eq!(saved["id"], json!("shrink-20-x-60"));
+    assert_eq!(saved["name"], json!("Shrink 20 x 60"));
+    assert!(user.join("cam/holders/shrink-20-x-60.json").is_file());
+    // The same name again is refused unless replaced.
+    let again = refused(
+        &mut doc,
+        json!({"cmd": "cam_holder_save", "body": "F1.b0", "name": "shrink 20 X 60"}),
+    );
+    assert!(again.contains("replace it"), "{again}");
+    let replaced = command(
+        &mut doc,
+        json!({"cmd": "cam_holder_save", "body": "F1.b0", "name": "shrink 20 X 60",
+               "replace": true}),
+    );
+    assert_eq!(replaced["id"], json!("shrink-20-x-60"));
+    assert_eq!(replaced["replaced"], json!(true));
+
+    // Listed as the user's own, not in the design yet.
+    let listed = query(&doc, json!({"query": "cam_holders"}));
+    assert_eq!(listed["own"][0]["name"], json!("shrink 20 X 60"));
+    assert_eq!(listed["own"][0]["in_design"], json!(false));
+    assert!(doc.cam().holders.is_empty());
+
+    // A tool naming it (case and spaces free) brings it into the design;
+    // its picture is the part, its outline the checks'.
+    put(&mut doc, "SHRINK 20 x 60");
+    assert_eq!(doc.cam().holders.len(), 1);
+    // Kept packed (base64 binary, as a point cloud's points), and read back.
+    let kept = serde_json::to_value(doc.cam()).unwrap();
+    assert!(kept["holders"][0]["holder"]["mesh"]["vertices"].is_string());
+    assert_eq!(
+        doc.cam().holders[0].read().unwrap().mesh.triangles.len(),
+        7 * 2 * 48
+    );
+    let shape = query(
+        &doc,
+        json!({"query": "cam_tool_shape", "tool": tool("shrink 20 x 60")}),
+    );
+    assert_eq!(shape["tool_holder"]["own"], json!(true));
+    assert!(shape["holder_note"].is_null());
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1,
+               "operation": {"kind": {"type": "facing"}, "tool": 1}}),
+    );
+    let bodies = query(&doc, json!({"query": "cam_tool_bodies", "setup": 1}));
+    let drawn = &bodies["operations"][0]["body"];
+    assert_eq!(drawn["holder"]["own"], json!(true), "{bodies}");
+    assert!(drawn["spindle"].is_null());
+    let triangles = drawn["holder"]["mesh"]["triangles"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(triangles, 3 * 7 * 2 * 48);
+
+    // The design keeps it when the library loses it.
+    remove_temp(&user);
+    let user2 = unique_temp_dir("cam-holder-library-2");
+    set_user_cam_library(Some(user2.clone()));
+    let kept = query(
+        &doc,
+        json!({"query": "cam_holders", "name": "Shrink 20 x 60"}),
+    );
+    assert_eq!(kept["holder"]["own"], json!(true));
+    let outline = kept["holder"]["profile"].as_array().unwrap();
+    assert!(
+        (outline[1][0].as_f64().unwrap() - 10.0).abs() < 0.01,
+        "{kept}"
+    );
+    set_user_cam_library(None);
+    remove_temp(&user2);
 }

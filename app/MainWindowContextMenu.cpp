@@ -710,6 +710,13 @@ void MainWindow::fillModelContextMenu(QMenu& menu, QStringList& entries, const S
     }
     add(meshAction);
   }
+  // Save as Holder… (TL6b): one body (or a face, edge or vertex of it, as
+  // a right click in the view picks), modelled as a tool holder sits in
+  // the spindle, into the user's CAM library.
+  if (selection.size() == 1 && onBody(first) && !first.owner.isEmpty()) {
+    const QString body = first.owner;
+    addCall(QStringLiteral("export"), tr("Save as Holder…"), [this, body] { saveBodyAsHolder(body); });
+  }
   menu.addSeparator();
   addCall(QString(), tr("Clear Selection"), [this] { clearSelection(); });
   add(m_registry->action(QStringLiteral("edit.undo")));

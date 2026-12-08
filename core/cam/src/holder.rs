@@ -22,7 +22,10 @@
 //! gauge line (the spindle's face) at the gauge length, starting and
 //! ending on the axis.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use crate::CamError;
+use crate::toolpath::P3;
 
 use crate::tool::fmt_mm;
 
@@ -373,6 +376,119 @@ fn first_gauge(t: &Taper, s: &NoseSystem) -> f64 {
         .find(|(tn, sn, _)| *tn == t.name && *sn == s.name)
         .map_or_else(|| (min_gauge_length(t, s) / 5.0).ceil() * 5.0, |h| h.2)
 }
+
+/// The most triangles a holder made from a part keeps for its picture.
+pub const MAX_PART_HOLDER_TRIANGLES: usize = 100_000;
+
+/// A holder made from a part (TL6b): the user's own model of a holder,
+/// placed as it sits in the spindle (the axis on Z, the gauge line on the
+/// XY plane, the holder hanging down along -Z).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PartHolder {
+    /// From the nose's face (the part's lowest point) up to the gauge line
+    /// (mm).
+    pub gauge_length: f64,
+    /// The revolved outline below the gauge line, as a library holder's
+    /// (`[r, h]`, h up from the nose's face, from the axis to the axis).
+    pub outline: Vec<[f64; 2]>,
+    /// The part's triangles for the picture, in the outline's frame (h
+    /// up from the nose's face; what is above the gauge line, a taper or
+    /// a pull stud, is kept).
+    pub mesh: HolderMesh,
+}
+
+/// A holder's picture: vertices (mm) and triangles of their indices.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HolderMesh {
+    pub vertices: Vec<[f32; 3]>,
+    pub triangles: Vec<[u32; 3]>,
+}
+
+/// A holder from a part's mesh (TL6b): the part as it sits in the spindle
+/// (a part drawn the other way up, all of it above the gauge line, is
+/// turned over about X), its revolved outline below the gauge line, never
+/// smaller than the mesh's vertices (meshed within `deviation` mm), and
+/// the mesh for the picture. Refused in words when the part is not round
+/// about Z, has nothing below the gauge line or has too many triangles.
+pub fn holder_from_mesh(
+    vertices: &[P3],
+    triangles: &[[u32; 3]],
+    deviation: f64,
+) -> Result<PartHolder, CamError> {
+    if triangles.is_empty()
+        || triangles
+            .iter()
+            .flatten()
+            .any(|&i| i as usize >= vertices.len())
+        || vertices.iter().flatten().any(|v| !v.is_finite())
+    {
+        return Err(CamError::new(
+            "The holder's part has no mesh that can be read.",
+        ));
+    }
+    if triangles.len() > MAX_PART_HOLDER_TRIANGLES {
+        return Err(CamError::new(format!(
+            "The holder's part has {} triangles: at most {MAX_PART_HOLDER_TRIANGLES} are kept for its picture.",
+            triangles.len()
+        )));
+    }
+    let used = || triangles.iter().flatten().map(|&i| vertices[i as usize]);
+    let lowest = used().map(|v| v[2]).fold(f64::INFINITY, f64::min);
+    let highest = used().map(|v| v[2]).fold(f64::NEG_INFINITY, f64::max);
+    // All of it above the gauge line: drawn nose up, turned over.
+    let turned = lowest > -GAUGE_EPS && highest > GAUGE_EPS;
+    let placed: Vec<P3> = vertices
+        .iter()
+        .map(|v| if turned { [v[0], -v[1], -v[2]] } else { *v })
+        .collect();
+    let gauge = if turned { highest } else { -lowest };
+    if gauge <= GAUGE_EPS {
+        return Err(CamError::new(
+            "The holder's part has nothing below the gauge line: model it with the gauge line on the XY plane and the holder down along -Z.",
+        ));
+    }
+    let sections = crate::spindle::revolved_sections(&placed, triangles, deviation).ok_or_else(|| {
+        CamError::new(
+            "The holder's part is not round about the Z axis: a holder turns with the spindle, so model it about Z with the gauge line on the XY plane.",
+        )
+    })?;
+    // The slices below the gauge line, cut at it; h up from the nose.
+    let mut outline: Vec<[f64; 2]> = vec![[0.0, 0.0]];
+    for f in &sections {
+        if f.z0 >= -GAUGE_EPS {
+            break;
+        }
+        let (z1, r1) = if f.z1 > 0.0 {
+            (0.0, f.r0 + (f.r1 - f.r0) * (0.0 - f.z0) / (f.z1 - f.z0))
+        } else {
+            (f.z1, f.r1)
+        };
+        outline.push([f.r0, f.z0 + gauge]);
+        outline.push([r1, z1 + gauge]);
+    }
+    let top = outline.last().map_or(0.0, |p| p[1]);
+    if top < gauge - GAUGE_EPS {
+        // A gap up to the gauge line (nothing there): closed on the axis.
+        outline.push([0.0, top]);
+    }
+    outline.push([0.0, gauge]);
+    outline.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9);
+    let mesh = HolderMesh {
+        vertices: placed
+            .iter()
+            .map(|v| [v[0] as f32, v[1] as f32, (v[2] + gauge) as f32])
+            .collect(),
+        triangles: triangles.to_vec(),
+    };
+    Ok(PartHolder {
+        gauge_length: gauge,
+        outline,
+        mesh,
+    })
+}
+
+/// Heights within this of the gauge line are on it (mm).
+const GAUGE_EPS: f64 = 1e-6;
 
 #[cfg(test)]
 #[path = "holder_tests.rs"]

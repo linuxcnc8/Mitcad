@@ -1896,6 +1896,8 @@ named_enum! {
         // The holder library's holders (TL6a, `cam.rs`): the common ones, or
         // the one a name gives.
         "cam_holders" => CamHolders(cam::HoldersQuery),
+        // The holder a body makes (TL6b, Save as Holder…, `cam.rs`).
+        "cam_holder_from_body" => CamHolderFromBody(cam::HolderFromBodyQuery),
         // What Simulate's player draws for each operation's tool (S4a).
         "cam_tool_bodies" => CamToolBodies(cam::ToolBodiesQuery),
         // Minimum Radius: the smallest radius of curvature of faces and
@@ -3053,7 +3055,10 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::PointCloudAlignment(fields) => point_clouds::alignment_json(self, &fields)?,
             // A lathe tool's insert and holder (mitcad#2502).
             Query::CamToolShape(query) => cam::tool_shape(self, &query)?,
-            Query::CamHolders(query) => cam::holders(&query)?,
+            Query::CamHolders(query) => cam::holders(self, &query)?,
+            Query::CamHolderFromBody(query) => {
+                self.cam_holder_from_body_json(query.body, query.deviation)?
+            }
             Query::CamToolBodies(query) => self.cam_tool_bodies_json(&query.setup)?,
             // Minimum Radius (mitcad#2518).
             Query::MinRadiusAnalysis(query) => self.min_radius_analysis_json(&query)?,

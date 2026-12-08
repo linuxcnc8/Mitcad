@@ -14,6 +14,10 @@
 // crate instead of being compiled again here (mitcad#2867).
 use mitcad_model_tests_support as _;
 
+/// Held by a test while it sets the user's CAM library folder (one
+/// folder for the whole process).
+pub(crate) static USER_LIBRARY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 mod cam_tests;
 
 // The stock simulation (mitcad#1013, phase 3).

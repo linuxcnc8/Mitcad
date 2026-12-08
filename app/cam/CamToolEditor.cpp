@@ -13,6 +13,8 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -36,6 +38,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTransform>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QtLogging>
 
@@ -723,13 +726,41 @@ std::optional<QJsonObject> editCamTool(QWidget* parent, const QJsonObject& tool,
   auto* holderPick = new QToolButton;
   holderPick->setObjectName(QStringLiteral("camToolHolderPick"));
   holderPick->setText(tr("Library"));
-  holderPick->setToolTip(tr("Pick a common holder of the holder library"));
+  holderPick->setToolTip(tr("Pick one of your holders or a common holder of the holder library"));
   holderPick->setPopupMode(QToolButton::InstantPopup);
   auto* holderMenu = new QMenu(holderPick);
   holderPick->setMenu(holderMenu);
   if (options.query) {
     try {
       const QJsonObject library = options.query({{QStringLiteral("query"), QStringLiteral("cam_holders")}}).toObject();
+      // Holders of the user's own saved from parts first (TL6b): the
+      // design's and the user's library's; how to add one when there are
+      // none yet, and their folder.
+      const QJsonArray own = library.value(QStringLiteral("own")).toArray();
+      QMenu* mine = holderMenu->addMenu(tr("My Holders"));
+      mine->setObjectName(QStringLiteral("camToolHolderMine"));
+      for (const QJsonValue& entry : own) {
+        const QJsonObject h = entry.toObject();
+        const QString name = text(h, "name");
+        mine->addAction(tr("%1 (gauge length %2 mm, \u00d8%3 mm)")
+                            .arg(name, plain(h.value(QStringLiteral("gauge_length")).toDouble()),
+                                 plain(h.value(QStringLiteral("diameter")).toDouble())),
+                        holder, [holder, name] { holder->setText(name); });
+      }
+      if (own.isEmpty()) {
+        QAction* none = mine->addAction(tr("None yet: right-click a holder body and choose Save as Holder…"));
+        none->setEnabled(false);
+      }
+      const QString folder = text(library, "own_folder");
+      if (!folder.isEmpty()) {
+        mine->addSeparator();
+        mine->addAction(tr("Open Holders Folder"), holder, [folder] {
+          QDir().mkpath(folder);
+          qInfo().noquote() << QStringLiteral("CAM holders folder opened: %1").arg(folder);
+          QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+        });
+      }
+      holderMenu->addSeparator();
       QHash<QString, QMenu*> byTaper;
       for (const QJsonValue& entry : library.value(QStringLiteral("holders")).toArray()) {
         const QJsonObject h = entry.toObject();

@@ -256,14 +256,34 @@ parts fit in up to 400 mm. The common holders are listed (Edit Tool's
 Holder › Library). The outlines are envelopes from the standards' and
 catalogues' sizes, never smaller than the steel: nut or sleeve at its
 outside diameter, the body as wide as it, 45° up to the flange, the
-flange whole up to the gauge line. Check them against your own holders;
-holders modelled as parts come later. A name written so that the library
+flange whole up to the gauge line. Check them against your own holders.
+A name written so that the library
 cannot make it (ER50 on BT30, a gauge length too short) is refused in
 words; any other name is a holder named in words, kept as before. A
 shank the collet or chuck does not grip is said in Edit Tool, not
 refused. The holder changes no G-code. Code: `core/cam/src/holder.rs`,
 `CamTool::library_holder` (`core/model/src/cam/tool_profile.rs`); plan
 and numbers: MitCad notes `designs/MitCad holder library - plan.md`.
+
+**Holders of your own** (TL6b): model the holder as a part, as it sits
+in the spindle: its axis on Z, the gauge line on the XY plane, the holder
+down along −Z (a holder drawn standing nose up on XY is turned over). A
+body's **Save as Holder…** (the view's and the Browser's menu) saves it
+into the user's CAM library (`cam/holders/<id>.json`, format
+`mitcad-cam-holder`) under a name: its revolved outline below the gauge
+line (the largest radius at each height, for the checks) and the body's
+mesh for the picture (meshed at 0.01 mm, coarser up to 0.2 mm while it
+has more than 20,000 triangles; at most 100,000; packed as base64
+binary, as a point cloud's points), both up from the nose's face; the
+part above the gauge line is kept in the picture only. A body that is
+not round about Z or has nothing below the gauge line is refused in
+words. A tool whose holder names it (case and spaces free) uses it
+before the library's generated holders, and the design keeps a copy
+(`cam.holders`) from then on, so it simulates the same on another
+computer; the simulation never opens the part. Edit Tool's Holder ›
+Library lists them under **My Holders**. Code:
+`core/cam/src/holder.rs` (`holder_from_mesh`),
+`core/model/src/document/cam/part_holders.rs`.
 
 ### More milling kinds
 
@@ -1771,8 +1791,9 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   frame and only moved as it plays (no cost to the stock's cutting or to
   the toolpaths). A milling tool: its revolved outline, the flutes in the
   handles' color and the neck and shank in steel; above its stick-out
-  its holder of the holder library ("The holder library") or, without
-  one, the machine's spindle nose. A turning tool or boring bar: its
+  its holder of the holder library ("The holder library"), a holder of
+  your own drawn from its part's mesh, or, without one, the machine's
+  spindle nose. A turning tool or boring bar: its
   insert (gold, the insert's thickness) and its holder (the holder's
   size) from the outline Edit Tool draws, the insert codes' or an 80°
   insert in a 95° holder. Other lathe tools are drawn as lines as before.

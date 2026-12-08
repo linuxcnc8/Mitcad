@@ -38,7 +38,19 @@ impl<K: Kernel> Document<K> {
                 json!({
                     "id": op.id,
                     "tool": op.tool,
-                    "body": tool.map_or(Value::Null, |t| t.body(&machine.machine)),
+                    "body": tool.map_or(Value::Null, |t| {
+                        let mut body = t.body(&machine.machine);
+                        // A holder of the user's own (TL6b): its outline
+                        // and its picture, instead of the spindle nose.
+                        let (holder, _) = self.cam_tool_holder(t, true);
+                        if body.get("kind").and_then(Value::as_str) == Some("mill")
+                            && holder.get("own").is_some()
+                        {
+                            body["holder"] = holder;
+                            body["spindle"] = Value::Null;
+                        }
+                        body
+                    }),
                 })
             })
             .collect();

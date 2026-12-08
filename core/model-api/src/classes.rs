@@ -643,6 +643,7 @@ const COMMANDS: &[(&str, ApiClass)] = &[
     ("cam_post_record", Model),
     ("cam_my_post_from_library", FileIo),
     ("cam_my_post_to_library", FileIo),
+    ("cam_holder_save", FileIo),
     // Trace Image: an image reference traced into a sketch's curves
     // (mitcad#2674).
     ("trace_image_reference", Model),
@@ -1076,6 +1077,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_tool_shape", Model),
     // The holder library (TL6a): tables, nothing read or kept.
     ("cam_holders", Model),
+    ("cam_holder_from_body", Model),
     // Simulate's tool bodies (S4a): outlines, nothing computed.
     ("cam_tool_bodies", Model),
     // Minimum Radius (mitcad#2518).

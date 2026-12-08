@@ -1925,6 +1925,7 @@ Isolate (bodies and components), Unisolate (while isolated, also over empty spac
 Find in Browser
 Export… (bodies and components; disabled with the reason without a body)
 Save as Mesh… (bodies and components; disabled with the reason without a solid or mesh body)
+Save as Holder… (one body, or a face, edge or vertex of it: a tool holder modelled as it sits in the spindle, TL6b)
 Clear Selection, Undo, Set Orbit Center Here (over the model), Clear Orbit Center (while one is set), Fit, Command Search
 ```
 
@@ -2074,6 +2075,19 @@ Clear Selection, Undo, Set Orbit Center Here (over the model), Clear Orbit Cente
   [`export`](../core/model-api/src/commands.md#mesh-files-in-a-unit-with-a-longest-edge)
   writes the files; `tools/ui-save-as-mesh-test.sh`,
   `tools/ui-windows-save-as-mesh-test.ps1`.
+- **Save as Holder…** (TL6b, `MainWindow::saveBodyAsHolder`,
+  `cam/MainWindowCam.cpp`) for one body (or one face, edge or vertex of
+  it, as a right click in the view picks), in the view's menu and the
+  browser's body row after Save as Mesh…: the body modelled as a tool
+  holder sits in the spindle (its axis on Z, the gauge line on the XY
+  plane, the holder down along −Z; one standing nose up on XY is turned
+  over) saved into the user's CAM library (`cam_holder_from_body`, then
+  `cam_holder_save`). Its dialog shows the gauge length, the largest
+  diameter and the picture's triangles and asks the name (the body's to
+  start); a name the library has asks to replace it. Refused in a warning
+  when the body makes no holder (not round about Z, nothing below the
+  gauge line). Logged `CAM holder saved: <name>, gauge length <mm>,
+  <path>`; Edit Tool's Holder › Library lists it under **My Holders**.
 - **Export…** (mitcad#2298, `MainWindow::exportItems`, the same `export`
   icon) just before Save as Mesh…, in the view's menu and the browser's
   body and component rows, for the same items: File › Export's dialog
@@ -12966,8 +12980,12 @@ every program starts with the same notice as comments.
   angle, a tap's pitch, tap drill, left hand, forming, a thread mill's
   angle and pitch, a counterbore's pilot, a boring head's smallest and
   largest bore), Shaft (shank, neck), Holder (holder, typed or picked
-  from **Library** (`camToolHolderPick`: the holder library's common holders
-  by taper, with what they grip, `cam_holders`); its holder drawn above the
+  from **Library** (`camToolHolderPick`: **My Holders** first
+  (`camToolHolderMine`, TL6b: those saved with Save as Holder…, with gauge
+  length and diameter; without any a disabled line saying how to add one;
+  **Open Holders Folder** opens the user library's `cam/holders`, made
+  when missing, logged `CAM holders folder opened: <path>`), then the
+  holder library's common holders by taper, with what they grip, `cam_holders`); its holder drawn above the
   tool in the picture and a note under it (`camToolHolderNote`) when the
   shank is outside what it grips or the name is not in the holder library;
   stick-out), Cutting

@@ -3,13 +3,15 @@
 // flutes and shank apart with its holder of the holder library above the
 // stick-out (or the spindle nose), the holder left out when asked, a lathe
 // tool's insert and holder as slabs, a polygon that is not convex
-// triangulated whole, and the log's words.
+// triangulated whole, a holder of the user's own drawn from its mesh
+// (TL6b), and the log's words.
 #include "UnitTests.hpp"
 #include "cam/CamToolSolid.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -145,6 +147,47 @@ void polygonTests() {
   CHECK(outward);
 }
 
+void ownHolderTests() {
+  // A holder of the user's own (TL6b): a square 20 mm across, 30 high, as a
+  // mesh of two triangles per side sharing its corners; the outline too.
+  QJsonArray vertices;
+  for (const double h : {0.0, 30.0}) {
+    for (const auto& [x, y] : {std::pair{10.0, 10.0}, {-10.0, 10.0}, {-10.0, -10.0}, {10.0, -10.0}}) {
+      vertices.append(x);
+      vertices.append(y);
+      vertices.append(h);
+    }
+  }
+  QJsonArray triangles;
+  for (int k = 0; k < 4; ++k) {
+    const int a = k;
+    const int b = (k + 1) % 4;
+    for (const int i : {a, b, b + 4, a, b + 4, a + 4}) {
+      triangles.append(i);
+    }
+  }
+  QJsonObject body = mill(true);
+  body.insert("holder", QJsonObject{{"name", "Square"},
+                                    {"own", true},
+                                    {"profile", pts({{0, 0}, {14.2, 0}, {14.2, 30}, {0, 30}})},
+                                    {"mesh", QJsonObject{{"vertices", vertices}, {"triangles", triangles}}}});
+  const ToolSolid solid = mitcad::cam::toolSolid(body, true);
+  CHECK(solid.parts.size() == 3 && solid.parts[2].kind == SolidPart::Kind::Holder);
+  CHECK(solid.parts[2].triangleCount() == 8);
+  const Range holder = range(solid.parts[2]);
+  CHECK(near(holder.low, 40.0) && near(holder.high, 70.0) && near(holder.radius, std::hypot(10.0, 10.0)));
+  // The shared corners' normals point out, between their sides'.
+  const SolidPart& part = solid.parts[2];
+  CHECK(part.normals[0] > 0.1f && part.normals[1] > 0.1f && near(part.normals[2], 0.0));
+  CHECK(solid.log(QStringLiteral("Face 1")).contains(QStringLiteral("holder (Square), ")));
+  // A mesh that cannot be read: its outline instead.
+  body.insert("holder", QJsonObject{{"name", "Square"},
+                                    {"profile", pts({{0, 0}, {14.2, 0}, {14.2, 30}, {0, 30}})},
+                                    {"mesh", QJsonObject{{"vertices", vertices}, {"triangles", QJsonArray{0, 1, 99}}}}});
+  const Range outline = range(mitcad::cam::toolSolid(body, true).parts[2]);
+  CHECK(near(outline.radius, 14.2));
+}
+
 } // namespace
 
 int camToolSolidTests() {
@@ -152,6 +195,7 @@ int camToolSolidTests() {
   millTests();
   latheTests();
   polygonTests();
+  ownHolderTests();
   return failures;
 }
 MITCAD_UNIT_TEST(camToolSolidTests);

@@ -164,3 +164,124 @@ fn a_shank_outside_the_collet_range_is_said() {
         Some("BT40-ER32-70 grips shanks of 2 to 20 mm, not 25 mm.")
     );
 }
+
+/// A closed mesh of a profile `[r, z]` (from the axis to the axis, z going
+/// up) turned about Z with `n` steps round, its first vertex on +X; moved
+/// by `shift` in X.
+fn turned_mesh(profile: &[[f64; 2]], n: usize, shift: f64) -> (Vec<P3>, Vec<[u32; 3]>) {
+    let mut vertices = Vec::new();
+    for p in profile {
+        for i in 0..n {
+            let a = std::f64::consts::TAU * i as f64 / n as f64;
+            vertices.push([shift + p[0] * a.cos(), p[0] * a.sin(), p[1]]);
+        }
+    }
+    let mut triangles = Vec::new();
+    for k in 0..profile.len() - 1 {
+        for i in 0..n {
+            let a = (k * n + i) as u32;
+            let b = (k * n + (i + 1) % n) as u32;
+            let c = ((k + 1) * n + (i + 1) % n) as u32;
+            let d = ((k + 1) * n + i) as u32;
+            triangles.push([a, b, c]);
+            triangles.push([a, c, d]);
+        }
+    }
+    (vertices, triangles)
+}
+
+fn assert_close(a: &[[f64; 2]], b: &[[f64; 2]]) {
+    assert_eq!(a.len(), b.len(), "{a:?} vs {b:?}");
+    for (p, q) in a.iter().zip(b) {
+        assert!(
+            (p[0] - q[0]).abs() < 1e-9 && (p[1] - q[1]).abs() < 1e-9,
+            "{a:?} vs {b:?}"
+        );
+    }
+}
+
+/// A shrink-fit holder as modelled: a Ø20 nose 40 long, a Ø63 flange 20
+/// long up to the gauge line, a taper above it to a pull stud.
+const SHRINK: [[f64; 2]; 8] = [
+    [0.0, -60.0],
+    [10.0, -60.0],
+    [10.0, -20.0],
+    [31.5, -20.0],
+    [31.5, 0.0],
+    [22.0, 0.0],
+    [12.0, 60.0],
+    [0.0, 60.0],
+];
+
+#[test]
+fn a_part_hanging_from_the_gauge_line_is_a_holder_of_its_outline_below_it() {
+    let (v, t) = turned_mesh(&SHRINK, 48, 0.0);
+    let h = holder_from_mesh(&v, &t, 0.01).unwrap();
+    assert!((h.gauge_length - 60.0).abs() < 1e-9);
+    // The nose, the flange, closed on the axis at the gauge line; the
+    // taper above it is no part of the outline.
+    assert_close(
+        &h.outline,
+        &[
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 40.0],
+            [31.5, 40.0],
+            [31.5, 60.0],
+            [0.0, 60.0],
+        ],
+    );
+    // The picture keeps it all, h up from the nose.
+    let hs: Vec<f32> = h.mesh.vertices.iter().map(|v| v[2]).collect();
+    assert_eq!(hs.iter().copied().fold(f32::INFINITY, f32::min), 0.0);
+    assert_eq!(hs.iter().copied().fold(f32::NEG_INFINITY, f32::max), 120.0);
+    assert_eq!(h.mesh.triangles.len(), t.len());
+}
+
+#[test]
+fn a_part_drawn_nose_up_is_turned_over() {
+    // Its part below the gauge line drawn standing on XY, nose up (no
+    // taper: nothing below the XY plane).
+    let up: Vec<[f64; 2]> = SHRINK[..5]
+        .iter()
+        .map(|p| [p[0], -p[1]])
+        .chain([[0.0, 0.0]])
+        .collect();
+    let (v, t) = turned_mesh(&up, 48, 0.0);
+    let hanging = holder_from_mesh(
+        &turned_mesh(&SHRINK, 48, 0.0).0,
+        &turned_mesh(&SHRINK, 48, 0.0).1,
+        0.01,
+    )
+    .unwrap();
+    let turned = holder_from_mesh(&v, &t, 0.01).unwrap();
+    assert!((turned.gauge_length - 60.0).abs() < 1e-9);
+    assert_close(&turned.outline, &hanging.outline);
+}
+
+#[test]
+fn a_gauge_line_inside_a_slice_cuts_it() {
+    // The flange running on above the gauge line to z = 10.
+    let mut p = SHRINK;
+    p[4] = [31.5, 10.0];
+    p[5] = [22.0, 10.0];
+    let (v, t) = turned_mesh(&p, 48, 0.0);
+    let h = holder_from_mesh(&v, &t, 0.01).unwrap();
+    let n = h.outline.len();
+    assert_close(&h.outline[n - 2..], &[[31.5, 60.0], [0.0, 60.0]]);
+}
+
+#[test]
+fn a_part_off_the_axis_flat_or_too_big_is_refused_in_words() {
+    let (v, t) = turned_mesh(&SHRINK, 48, 5.0);
+    let off = holder_from_mesh(&v, &t, 0.01).unwrap_err().to_string();
+    assert!(off.contains("not round about the Z axis"), "{off}");
+    let flat = [[0.0, 0.0], [10.0, 0.0], [0.0, 0.0]];
+    let (v, t) = turned_mesh(&flat, 8, 0.0);
+    let none = holder_from_mesh(&v, &t, 0.01).unwrap_err().to_string();
+    assert!(none.contains("nothing below the gauge line"), "{none}");
+    let (v, t) = turned_mesh(&SHRINK, 8000, 0.0);
+    let big = holder_from_mesh(&v, &t, 0.01).unwrap_err().to_string();
+    assert!(big.contains("at most 100000"), "{big}");
+    assert!(holder_from_mesh(&[], &[], 0.01).is_err());
+}

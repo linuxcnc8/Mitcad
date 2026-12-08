@@ -3863,6 +3863,12 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
              exportReason);
     menu.add(QStringLiteral("export"), tr("Save as Mesh…"), [this, meshItems] { m_host.saveAsMesh(meshItems); },
              blocked);
+    // Save as Holder… (TL6b): a body's row alone, modelled as a tool holder
+    // sits in the spindle, into the user's CAM library.
+    if (own.kind == SelectKind::Body && meshItems.size() == 1 && !own.owner.isEmpty()) {
+      const QString body = own.owner;
+      menu.add(QStringLiteral("export"), tr("Save as Holder…"), [this, body] { m_host.saveBodyAsHolder(body); });
+    }
   };
 
   switch (node.type) {

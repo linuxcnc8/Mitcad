@@ -266,6 +266,8 @@ public:
   // body among them), empty when it can.
   virtual void saveAsMesh(const Selection& /*items*/) {}
   virtual QString saveAsMeshBlocked(const Selection& /*items*/) const { return {}; }
+  // Save as Holder… (TL6b): a body saved as a holder of the user's own.
+  virtual void saveBodyAsHolder(const QString& /*body*/) {}
   // Export… (mitcad#2298): File › Export's dialog with the bodies of the
   // items (as Save As Mesh takes them) as its selected bodies; why it
   // cannot (they stand for no body), empty when it can.

@@ -128,6 +128,16 @@ named_enum! {
             #[serde(default)]
             project: Option<String>,
         },
+        // A body saved as a holder of the user's own into the user's
+        // library (TL6b); the design is unchanged.
+        "cam_holder_save" => HolderSave {
+            body: mitcad_model::ids::BodyUid,
+            name: String,
+            #[serde(default)]
+            deviation: Option<f64>,
+            #[serde(default)]
+            replace: bool,
+        },
         "cam_my_post_to_library" => MyPostToLibrary {
             id: String,
             /// `user` or `project`.
@@ -559,6 +569,12 @@ pub(super) fn run_cam_command<K: Kernel>(
             )?;
             json!({"controller": controller})
         }
+        CamCommand::HolderSave {
+            body,
+            name,
+            deviation,
+            replace,
+        } => doc.save_cam_holder(body, &name, deviation, replace)?,
         CamCommand::MyPostToLibrary {
             id,
             library: to,
@@ -1167,12 +1183,13 @@ pub(super) fn tool_shape<K: Kernel>(
         // A milling tool's revolved outline, from the tip up, and its
         // holder of the holder library above it (TL6a): its picture.
         _ => {
-            let holder = tool.library_holder().and_then(Result::ok);
+            // A holder of the user's own first (TL6b).
+            let (holder, note) = doc.cam_tool_holder(&tool, false);
             return Ok(json!({
                 "tool": tool,
                 "profile": tool.profile(),
                 "tool_holder": holder,
-                "holder_note": tool.holder_note(),
+                "holder_note": note,
             }));
         }
     };
@@ -1208,7 +1225,8 @@ pub(super) struct ToolBodiesQuery {
 }
 
 /// The `cam_holders` query (TL6a): the holder library's common holders,
-/// its tapers and nose systems; with `name`, the holder it makes.
+/// its tapers and nose systems, and the holders of the user's own (`own`,
+/// TL6b); with `name`, the holder it names (one of the user's own first).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HoldersQuery {
@@ -1217,9 +1235,16 @@ pub(super) struct HoldersQuery {
 }
 
 /// The `cam_holders` query.
-pub(super) fn holders(query: &HoldersQuery) -> Result<Value, ApiError> {
+pub(super) fn holders<K: Kernel>(
+    doc: &Document<K>,
+    query: &HoldersQuery,
+) -> Result<Value, ApiError> {
     use engine::holder;
     if let Some(name) = &query.name {
+        if let Some(own) = doc.cam_own_holder(name) {
+            return Ok(json!({"holder": {"name": own.name, "profile": own.outline,
+                                        "gauge_length": own.gauge_length, "own": true}}));
+        }
         return match holder::library_holder(name) {
             Some(made) => Ok(json!({"holder": made.map_err(ApiError)?})),
             None => Err(ApiError(format!(
@@ -1243,12 +1268,33 @@ pub(super) fn holders(query: &HoldersQuery) -> Result<Value, ApiError> {
                    "flange_height": t.flange_height, "systems": systems})
         })
         .collect();
+    // The folder the user's own holders are saved in (Edit Tool's Open
+    // Holders Folder); null without a user library.
+    let own_folder = mitcad_model::cam::library::library_folder(CamLibrary::User, None)
+        .ok()
+        .map(|f| {
+            f.join(mitcad_model::cam::library::HOLDERS_DIR)
+                .display()
+                .to_string()
+        });
     Ok(json!({
+        "own": doc.cam_own_holders_json(),
+        "own_folder": own_folder,
         "holders": holder::standard_holders(),
         "tapers": tapers,
         "systems": holder::SYSTEMS,
         "max_gauge_length": holder::MAX_GAUGE_LENGTH,
     }))
+}
+
+/// The `cam_holder_from_body` query (TL6b): the holder a body makes, as
+/// Save as Holder… shows it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HolderFromBodyQuery {
+    pub(super) body: mitcad_model::ids::BodyUid,
+    #[serde(default)]
+    pub(super) deviation: Option<f64>,
 }
 
 /// The `cam_edge_chain` query (mitcad#3013, Select Chain): the loop of
