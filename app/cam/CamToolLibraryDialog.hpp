@@ -119,6 +119,16 @@ private:
   // one asks its number (the next free one offered), several take the
   // next free numbers.
   void addToCrib(const QString& library, const QString& machine, const QList<int>& rows);
+  // This Design: the tools of `rows` as a design machine would take them
+  // (a crib's or a design's with their numbers, a library's without), and
+  // adding such tools to the design machine `machine` (drag onto it,
+  // Copy and Paste): one undo step; a number the machine has asks Replace
+  // or the next free one.
+  QJsonArray toolsForDesign(const QList<int>& rows) const;
+  void addToDesign(const QString& machine, const QJsonArray& items);
+  void copyTools();
+  void pasteTools();
+  void tableMenu(const QPoint& at);
   // Tool cribs.
   void editCribTool();
   void editDesignTool();
@@ -160,6 +170,7 @@ private:
   // The node's tools: {tool, id, version} of a library; {tool, change} of a
   // crib (`change`: its `cam_crib_changes` entry) or of the design.
   QJsonArray m_rows;
+  QJsonArray m_copied; // Copy's tools, as `toolsForDesign` gives them
   Node m_shown;
   int m_cribVersion = 0; // the crib file's version as read
   bool m_cribLathe = false;

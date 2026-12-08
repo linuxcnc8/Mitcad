@@ -3366,6 +3366,13 @@ impl<K: Kernel> Document<K> {
     pub fn put_cam_machine(&mut self, machine: CamMachine) -> Result<(), ModelError> {
         machine.check().map_err(invalid)?;
         let mut cam = self.state.cam.clone();
+        // The holders of the user's own its tools name: the design keeps a
+        // copy (TL6b), as for one tool.
+        for tool in &machine.tools.tools {
+            if let Some(holder) = tool.holder.as_deref() {
+                part_holders::bring_cam_holder(&mut cam, holder);
+            }
+        }
         match cam.machines.iter_mut().find(|m| m.id == machine.id) {
             Some(m) => *m = machine,
             None => {

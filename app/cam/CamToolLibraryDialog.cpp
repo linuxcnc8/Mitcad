@@ -9,6 +9,7 @@
 #include <optional>
 #include <utility>
 
+#include <QAction>
 #include <QDialogButtonBox>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -23,8 +24,10 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMap>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -258,6 +261,20 @@ CamToolLibraryDialog::CamToolLibraryDialog(CamMachinesDialog::Host host, QWidget
   m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
   m_table->setSortingEnabled(true);
   m_table->setDragDropMode(QAbstractItemView::DragOnly);
+  // Copy and Paste (and the right-click menu): tools into a machine of
+  // This Design.
+  m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(m_table, &QWidget::customContextMenuRequested, this, &CamToolLibraryDialog::tableMenu);
+  auto* copyAction = new QAction(tr("Copy"), this);
+  copyAction->setShortcut(QKeySequence::Copy);
+  copyAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+  connect(copyAction, &QAction::triggered, this, &CamToolLibraryDialog::copyTools);
+  addAction(copyAction);
+  auto* pasteAction = new QAction(tr("Paste"), this);
+  pasteAction->setShortcut(QKeySequence::Paste);
+  pasteAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+  connect(pasteAction, &QAction::triggered, this, &CamToolLibraryDialog::pasteTools);
+  addAction(pasteAction);
   m_table->setHeaderLabels({tr("Number"), tr("Name"), tr("Kind"), tr("Diameter"), tr("Flutes"), tr("Flute Length"),
                             tr("Stick-Out"), tr("Material"), tr("Status")});
   m_table->header()->setSectionResizeMode(QHeaderView::Interactive);
@@ -1244,6 +1261,207 @@ void CamToolLibraryDialog::addToCrib(const QString& library, const QString& mach
   }
 }
 
+// ---------------------------------------------------------------------------
+// Tools into a machine of This Design (drag onto it, Copy and Paste).
+
+QJsonArray CamToolLibraryDialog::toolsForDesign(const QList<int>& rows) const {
+  QJsonArray items;
+  const bool library = m_shown.kind == QStringLiteral("library");
+  for (int index : rows) {
+    const QJsonObject row = m_rows.at(index).toObject();
+    QJsonObject tool = row.value(QStringLiteral("tool")).toObject();
+    if (tool.isEmpty()) {
+      continue;
+    }
+    if (library) {
+      // A library tool has no number; it keeps where it came from.
+      tool.insert(QStringLiteral("number"), 0);
+      tool.insert(QStringLiteral("source"), QJsonObject{{QStringLiteral("library"), m_shown.library},
+                                                        {QStringLiteral("file"), m_shown.id},
+                                                        {QStringLiteral("tool"), text(row, "id")},
+                                                        {QStringLiteral("version"), row.value(QStringLiteral("version"))}});
+    }
+    items.append(QJsonObject{{QStringLiteral("tool"), tool}, {QStringLiteral("numbered"), !library}});
+  }
+  return items;
+}
+
+void CamToolLibraryDialog::addToDesign(const QString& machineId, const QJsonArray& items) {
+  QJsonObject machine;
+  for (const QJsonValue& value : m_designMachines) {
+    if (text(value.toObject(), "id") == machineId) {
+      machine = value.toObject();
+    }
+  }
+  if (machine.isEmpty() || items.isEmpty()) {
+    return;
+  }
+  const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
+  const QString name = text(body, "name").isEmpty() ? machineId : text(body, "name");
+  const bool lathe = isLathe(body);
+  QMap<int, QJsonObject> byNumber;
+  for (const QJsonValue& value : toolsOf(machine)) {
+    byNumber.insert(value.toObject().value(QStringLiteral("number")).toInt(), value.toObject());
+  }
+  // The operations that cut with each tool now (Replace says them).
+  QHash<int, QStringList> usedBy;
+  const QJsonObject changes = ask({{QStringLiteral("query"), QStringLiteral("cam_design_tool_changes")},
+                                   {QStringLiteral("machine"), machineId}},
+                                  true);
+  for (const QJsonValue& value : changes.value(QStringLiteral("tools")).toArray()) {
+    const QJsonObject entry = value.toObject();
+    for (const QJsonValue& op : entry.value(QStringLiteral("used_by")).toArray()) {
+      usedBy[entry.value(QStringLiteral("number")).toInt()] << text(op.toObject(), "name");
+    }
+  }
+  const auto nextFree = [&byNumber] {
+    int n = 1;
+    while (byNumber.contains(n)) {
+      ++n;
+    }
+    return n;
+  };
+  QStringList added;
+  QStringList skipped;
+  QList<int> numbers;
+  bool regenerates = false;
+  for (const QJsonValue& value : items) {
+    const QJsonObject item = value.toObject();
+    QJsonObject tool = item.value(QStringLiteral("tool")).toObject();
+    const QString toolName = text(tool, "name");
+    const bool latheTool = latheKinds().contains(text(tool.value(QStringLiteral("shape")).toObject(), "kind"));
+    if (latheTool && !lathe) {
+      skipped << tr("%1: a lathe tool, and %2 is a milling machine").arg(toolName, name);
+      continue;
+    }
+    int number = tool.value(QStringLiteral("number")).toInt();
+    if (!item.value(QStringLiteral("numbered")).toBool() || number < 1) {
+      if (items.size() == 1) {
+        bool ok = false;
+        number = QInputDialog::getInt(this, tr("Add to Design"), tr("Tool number in this design's %1:").arg(name),
+                                      nextFree(), 1, 999, 1, &ok);
+        if (!ok) {
+          return;
+        }
+      } else {
+        number = nextFree();
+      }
+    }
+    if (byNumber.contains(number)) {
+      // Taken: replace it, or the next free number.
+      const QString there = toolLabel(number, text(byNumber.value(number), "name"));
+      const QStringList cut = usedBy.value(number);
+      QString said = tr("%1 in this design's %2 has that number.").arg(there, name);
+      if (!cut.isEmpty()) {
+        said += QStringLiteral(" ") +
+                tr("Replacing it regenerates the operations that cut with it: %1.").arg(cut.join(QStringLiteral(", ")));
+      }
+      QMessageBox box(QMessageBox::Question, tr("Add to Design"),
+                      said + QStringLiteral("\n\n") + tr("Replace it with %1, or give %1 T%2?").arg(toolName).arg(nextFree()),
+                      QMessageBox::NoButton, this);
+      QAbstractButton* replaceButton = box.addButton(tr("Replace T%1").arg(number), QMessageBox::DestructiveRole);
+      QPushButton* nextButton = box.addButton(tr("Use T%1").arg(nextFree()), QMessageBox::AcceptRole);
+      box.addButton(QMessageBox::Cancel);
+      box.setDefaultButton(nextButton);
+      box.exec();
+      if (box.clickedButton() == replaceButton) {
+        regenerates = regenerates || !cut.isEmpty();
+      } else if (box.clickedButton() == nextButton) {
+        number = nextFree();
+      } else {
+        skipped << tr("%1: left out").arg(toolName);
+        continue;
+      }
+    }
+    tool.insert(QStringLiteral("number"), number);
+    byNumber.insert(number, tool);
+    numbers << number;
+    added << toolLabel(number, toolName);
+  }
+  if (added.isEmpty()) {
+    if (!skipped.isEmpty()) {
+      tell(tr("Nothing added to %1: %2.").arg(name, skipped.join(QStringLiteral("; "))));
+    }
+    return;
+  }
+  QJsonArray tools;
+  for (const QJsonObject& tool : std::as_const(byNumber)) {
+    tools.append(tool);
+  }
+  QJsonObject toolList = machine.value(QStringLiteral("tools")).toObject();
+  toolList.insert(QStringLiteral("tools"), tools);
+  machine.insert(QStringLiteral("tools"), toolList);
+  if (!run({{QStringLiteral("cmd"), QStringLiteral("cam_machine_put")}, {QStringLiteral("machine"), machine}},
+           tr("Could not add the tools to the design"))) {
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM tool library: added to design %1: %2").arg(machineId, added.join(QStringLiteral(", ")));
+  if (m_shown.kind == QStringLiteral("design") && m_shown.id == machineId) {
+    m_select = numbers;
+  }
+  refresh();
+  QString said = regenerates ? tr("Added to this design's %1: %2; the operations that cut with the replaced tools "
+                                  "regenerate.")
+                                   .arg(name, added.join(QStringLiteral(", ")))
+                             : tr("Added to this design's %1: %2.").arg(name, added.join(QStringLiteral(", ")));
+  if (!skipped.isEmpty()) {
+    said += QStringLiteral(" ") + tr("Not added: %1.").arg(skipped.join(QStringLiteral("; ")));
+  }
+  tell(said);
+}
+
+void CamToolLibraryDialog::copyTools() {
+  const QJsonArray items = toolsForDesign(selectedRows());
+  if (items.isEmpty()) {
+    return;
+  }
+  m_copied = items;
+  qInfo().noquote() << QStringLiteral("CAM tool library: copied %1 tool(s) from %2 %3")
+                           .arg(items.size())
+                           .arg(m_shown.kind, m_shown.id);
+  tell(tr("Copied %n tool(s): choose a machine under This Design and Paste (Ctrl+V).", nullptr,
+          static_cast<int>(items.size())));
+}
+
+void CamToolLibraryDialog::pasteTools() {
+  if (m_copied.isEmpty()) {
+    tell(tr("Copy tools first (Ctrl+C), then Paste them into a machine under This Design."));
+    return;
+  }
+  if (m_shown.kind != QStringLiteral("design")) {
+    tell(tr("Paste puts tools into a machine under This Design; choose one first. A crib takes library tools by Add "
+            "to Crib."));
+    return;
+  }
+  addToDesign(m_shown.id, m_copied);
+}
+
+void CamToolLibraryDialog::tableMenu(const QPoint& at) {
+  QMenu menu(this);
+  const QList<int> rows = selectedRows();
+  QAction* copy = menu.addAction(tr("Copy"), this, &CamToolLibraryDialog::copyTools);
+  copy->setShortcut(QKeySequence::Copy);
+  copy->setEnabled(!rows.isEmpty());
+  QAction* paste = menu.addAction(tr("Paste"), this, &CamToolLibraryDialog::pasteTools);
+  paste->setShortcut(QKeySequence::Paste);
+  paste->setEnabled(!m_copied.isEmpty() && m_shown.kind == QStringLiteral("design"));
+  if (m_host.design && !m_designMachines.isEmpty()) {
+    QMenu* into = menu.addMenu(tr("Add to Design"));
+    into->setEnabled(!rows.isEmpty());
+    for (const QJsonValue& value : m_designMachines) {
+      const QJsonObject machine = value.toObject();
+      const QString id = text(machine, "id");
+      if (m_shown.kind == QStringLiteral("design") && id == m_shown.id) {
+        continue;
+      }
+      const QString name = text(machine.value(QStringLiteral("machine")).toObject(), "name");
+      into->addAction(name.isEmpty() ? id : name, this, [this, id, rows] { addToDesign(id, toolsForDesign(rows)); });
+    }
+    into->setEnabled(!rows.isEmpty() && !into->isEmpty());
+  }
+  menu.exec(m_table->viewport()->mapToGlobal(at));
+}
+
 // This Design's tool (its own copy, not the crib's): edited as Machines and
 // Tools… edits it, `cam_tool_put` on the design's machine, one undo step.
 void CamToolLibraryDialog::editDesignTool() {
@@ -1728,7 +1946,8 @@ QList<int> CamToolLibraryDialog::askUpdate(const QString& title, const QString& 
 }
 
 // ---------------------------------------------------------------------------
-// Library tools dragged onto a crib in the tree.
+// Library tools dragged onto a crib in the tree, any tools onto a machine
+// of This Design.
 
 bool CamToolLibraryDialog::eventFilter(QObject* watched, QEvent* event) {
   if (watched == m_tree->viewport() &&
@@ -1737,20 +1956,30 @@ bool CamToolLibraryDialog::eventFilter(QObject* watched, QEvent* event) {
     const QTreeWidgetItem* over = m_tree->itemAt(drag->position().toPoint());
     const bool onCrib = drag->source() == m_table && m_shown.kind == QStringLiteral("library") && over != nullptr &&
                         over->data(0, kNodeKind).toString() == QStringLiteral("crib");
+    // Any tools onto a machine of This Design (not the one shown).
+    const bool onDesign = drag->source() == m_table && over != nullptr &&
+                          over->data(0, kNodeKind).toString() == QStringLiteral("design") &&
+                          !(m_shown.kind == QStringLiteral("design") && over->data(0, kNodeId).toString() == m_shown.id);
     if (event->type() == QEvent::DragEnter) {
       // Entered anywhere over the tree: moves over it decide.
-      if (drag->source() == m_table && m_shown.kind == QStringLiteral("library")) {
+      if (drag->source() == m_table) {
         drag->acceptProposedAction();
       } else {
         drag->ignore();
       }
       return true;
     }
-    if (!onCrib) {
+    if (!onCrib && !onDesign) {
       drag->ignore();
       return true;
     }
     drag->acceptProposedAction();
+    if (event->type() == QEvent::Drop && onDesign) {
+      const QString machine = over->data(0, kNodeId).toString();
+      const QJsonArray items = toolsForDesign(selectedRows());
+      QMetaObject::invokeMethod(this, [this, machine, items] { addToDesign(machine, items); }, Qt::QueuedConnection);
+      return true;
+    }
     if (event->type() == QEvent::Drop) {
       const QString library = over->data(0, kNodeLibrary).toString();
       const QString machine = over->data(0, kNodeId).toString();
