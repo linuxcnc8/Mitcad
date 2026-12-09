@@ -98,6 +98,21 @@ public:
   // Selects a machine by its id (none when it is not there).
   void selectMachine(const QString& id);
 
+  // As the Libraries window's Machines tab (ML1): the machines only, their
+  // tools left to the Tools tab ("Open in Tool Library" asks for them with
+  // toolsWanted), no Close button nor Library… of its own; the tab's
+  // source list chooses the library (showLibrary).
+  void embedInLibraries();
+  // A library window shown on `library` ("user", "project").
+  void showLibrary(const QString& library) { switchLibrary(library); }
+
+signals:
+  // The tools of the machine `machine` asked for: of the library
+  // `library`, or (empty) of the design.
+  void toolsWanted(const QString& library, const QString& machine);
+
+public:
+
   // The default machine for new setups (mitcad#2805): its id in your
   // library, kept in the settings (`cam/defaultMachine`); empty: none.
   static QString defaultMachine();

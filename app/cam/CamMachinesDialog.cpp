@@ -14,6 +14,8 @@
 #include <optional>
 #include <utility>
 
+#include <initializer_list>
+
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -691,6 +693,55 @@ void CamMachinesDialog::refresh() {
     m_list->setCurrentRow(0);
   }
   showMachine();
+}
+
+void CamMachinesDialog::embedInLibraries() {
+  setWindowFlags(Qt::Widget);
+  // The tools are the Tools tab's.
+  for (QWidget* w : std::initializer_list<QWidget*>{m_search, m_shapeFilter, m_count, m_tools, m_addTool, m_editTool,
+                                                     m_deleteTool, m_moreTools}) {
+    w->hide();
+  }
+  for (const char* name : {"camImportToolsFile", "camExportCsv", "camExportTools"}) {
+    if (auto* action = findChild<QAction*>(QString::fromLatin1(name))) {
+      action->setVisible(false);
+    }
+  }
+  // The tab's window closes, and its source list chooses the library.
+  for (QDialogButtonBox* box : findChildren<QDialogButtonBox*>()) {
+    box->hide();
+  }
+  if (auto* library = findChild<QPushButton*>(QStringLiteral("camMachineLibrary"))) {
+    library->hide();
+  }
+  if (m_libraryChoice != nullptr) {
+    m_libraryChoice->hide();
+    for (QLabel* label : findChildren<QLabel*>()) {
+      if (label->buddy() == m_libraryChoice) {
+        label->hide();
+      }
+    }
+  }
+  auto* right = qobject_cast<QVBoxLayout*>(m_summary->parentWidget()->layout());
+  auto* open = new QPushButton(tr("Open in Tool Library"));
+  open->setObjectName(QStringLiteral("camOpenInToolLibrary"));
+  open->setToolTip(inLibrary() ? tr("Shows the machine's tool crib in the Tools tab")
+                               : tr("Shows the tools of the design's machine in the Tools tab"));
+  open->setAutoDefault(false);
+  connect(open, &QPushButton::clicked, this, [this] {
+    const QString id = currentMachine();
+    if (!id.isEmpty()) {
+      qInfo().noquote() << QStringLiteral("CAM libraries: tools of %1 %2")
+                               .arg(inLibrary() ? m_host.library : QStringLiteral("design"), id);
+      emit toolsWanted(inLibrary() ? m_host.library : QString(), id);
+    }
+  });
+  connect(m_list, &QListWidget::currentItemChanged, open, [this, open] { open->setEnabled(!currentMachine().isEmpty()); });
+  open->setEnabled(!currentMachine().isEmpty());
+  if (right != nullptr) {
+    right->insertWidget(1, open, 0, Qt::AlignLeft);
+    right->insertStretch(2, 1);
+  }
 }
 
 void CamMachinesDialog::selectMachine(const QString& id) {

@@ -2618,6 +2618,8 @@ target_sources(mitcad PRIVATE
   cam/CamMachinesDialog.hpp
   cam/CamToolEditor.cpp
   cam/CamToolEditor.hpp
+  cam/CamLibrariesDialog.cpp
+  cam/CamLibrariesDialog.hpp
   cam/CamToolLibraryDialog.cpp
   cam/CamToolLibraryDialog.hpp
   cam/CamManualCode.cpp

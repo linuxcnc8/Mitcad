@@ -81,6 +81,7 @@
 #include "../framework/UserText.hpp"
 #include "../print/PrintItemsHost.hpp"
 #include "CamMachinesDialog.hpp"
+#include "CamLibrariesDialog.hpp"
 #include "CamToolLibraryDialog.hpp"
 #include "CamManualCode.hpp"
 #include "CamProgramUnits.hpp"
@@ -2785,8 +2786,8 @@ void MainWindow::registerCamCommands() {
   // Standard tool libraries and tool cribs (docs/cam.md), from CNC ›
   // Libraries and Tools › Libraries, also with no design open.
   CommandDef toolLibrary = action("tools.cam_tool_library", tr("Tool Library…"), "cnc-tool-library",
-                                  tr("Your standard tool libraries and the machines' tool cribs: add tools, put them "
-                                     "in a crib and keep the cribs and designs up to date"),
+                                  tr("The Libraries window: your standard tool libraries and the machines' tool cribs, "
+                                     "your machines and the holders"),
                                   [this] { openCamToolLibrary(); });
   toolLibrary.mode = CommandDef::Mode::Any;
   toolLibrary.keywords = {QStringLiteral("cam"),          QStringLiteral("cnc"),       QStringLiteral("tool"),
@@ -5839,7 +5840,8 @@ void MainWindow::openCamMachineLibrary() {
     host.lastError = [libraries] { return libraries->lastError(); };
     host.design = false;
   }
-  CamMachinesDialog dialog(std::move(host), this);
+  // The Libraries window on its Machines tab (ML1).
+  CamLibrariesDialog dialog(std::move(host), CamLibrariesDialog::Tab::Machines, this);
   qInfo().noquote() << QStringLiteral("CAM machine library opened: user%1")
                            .arg(libraries ? QStringLiteral(", without a design") : QString());
   prepareModal(&dialog);
@@ -5872,11 +5874,12 @@ void MainWindow::openCamToolLibrary(const QString& machine, bool update) {
     host.lastError = [libraries] { return libraries->lastError(); };
     host.design = false;
   }
-  CamToolLibraryDialog dialog(std::move(host), this);
+  // The Libraries window on its Tools tab (ML1).
+  CamLibrariesDialog dialog(std::move(host), CamLibrariesDialog::Tab::Tools, this);
   qInfo().noquote() << QStringLiteral("CAM tool library opened%1")
                            .arg(libraries ? QStringLiteral(": without a design") : QString());
   if (!machine.isEmpty() && !libraries) {
-    dialog.showDesignMachine(machine, update);
+    dialog.toolLibrary()->showDesignMachine(machine, update);
   }
   prepareModal(&dialog);
   execDialog(&dialog);

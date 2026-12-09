@@ -2207,6 +2207,18 @@ void CamToolLibraryDialog::importTools() {
            .arg(QFileInfo(path).fileName(), text(entry, "name")));
 }
 
+void CamToolLibraryDialog::showCrib(const QString& library, const QString& machine) {
+  m_shown = {QStringLiteral("crib"), library, machine};
+  refresh();
+}
+
+void CamToolLibraryDialog::embedInLibraries() {
+  setWindowFlags(Qt::Widget);
+  for (QDialogButtonBox* box : findChildren<QDialogButtonBox*>(Qt::FindDirectChildrenOnly)) {
+    box->hide();
+  }
+}
+
 void CamToolLibraryDialog::showDesignMachine(const QString& machine, bool update) {
   m_shown = {QStringLiteral("design"), QString(), machine};
   refresh();

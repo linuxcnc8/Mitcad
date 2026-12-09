@@ -61,6 +61,11 @@ public:
   // Reads the libraries, the cribs and the design's machines again,
   // keeping the node shown.
   void refresh();
+  // Shows the tool crib of the library machine `machine` (`library` "user"
+  // or "project"): the Libraries window's Open in Tool Library.
+  void showCrib(const QString& library, const QString& machine);
+  // As the Libraries window's Tools tab: no Close button of its own.
+  void embedInLibraries();
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
