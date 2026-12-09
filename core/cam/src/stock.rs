@@ -383,8 +383,13 @@ impl Stretch {
             || cutter.flat()
             || self.uu <= 1e-18
             || self.u[2].abs() <= 1e-12
-            || matches!(cutter.profile, Profile::Bull { .. })
+            || matches!(
+                cutter.profile,
+                Profile::Bull { .. } | Profile::Router { .. }
+            )
         {
+            // A router bit's sampled profile has no worked-out places: the
+            // exact search, as a bull nose.
             return self.lowest(cutter, q, t0, t1);
         }
         // Along the stretch the end's height over the node is convex; its
@@ -431,7 +436,7 @@ impl Stretch {
                     places[5] = tc + w;
                 }
             }
-            Profile::Flat | Profile::Bull { .. } => {}
+            Profile::Flat | Profile::Bull { .. } | Profile::Router { .. } => {}
         }
         places
             .into_iter()

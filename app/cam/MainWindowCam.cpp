@@ -5364,8 +5364,8 @@ void MainWindow::simulateCam(int setup, const QList<int>& operations, bool raw) 
   std::optional<cam::Point3> at;
   QString firstFailure;
   QJsonArray failurePlaces; // what it names, painted on hover (mitcad#3273)
-  const QJsonArray operations = answer.value(QStringLiteral("operations")).toArray();
-  for (const QJsonValue& entry : operations) {
+  const QJsonArray answered = answer.value(QStringLiteral("operations")).toArray();
+  for (const QJsonValue& entry : answered) {
     const QJsonObject op = entry.toObject();
     const QString error = str(op, "error");
     if (!error.isEmpty() && firstFailure.isEmpty()) {
@@ -5450,7 +5450,7 @@ void MainWindow::simulateCam(int setup, const QList<int>& operations, bool raw) 
     }
   }
   m_camSimulate->setGraphics(holder, zones);
-  const cam::RunTime runTime = cam::runTimeOf(operations);
+  const cam::RunTime runTime = cam::runTimeOf(answered);
   m_camSimulate->setRunTime(runTimeText(runTime));
   qInfo().noquote() << QStringLiteral("CAM simulate run time: %1: %2 min%3; holder %4, zones %5")
                            .arg(str(json, "name"), cam::shortNumber(runTime.minutes),

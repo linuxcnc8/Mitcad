@@ -1843,6 +1843,9 @@ fn plan_pocket(
     floor: &Floor,
     start: Start,
 ) -> Result<(Vec<Run>, bool), CamError> {
+    // Kept for a plan again without cutting back (`start` names a point
+    // below).
+    let from = start;
     let mut long_line = false;
     let wall = room.clear;
     let r = tool.radius();
@@ -2386,7 +2389,7 @@ fn plan_pocket(
                         both_ways: false,
                         ..*floor
                     };
-                    return plan_pocket(op, tool, room, e, &forward);
+                    return plan_pocket(op, tool, room, e, &forward, from);
                 }
                 let cut = Run {
                     link: Link::Feed,
@@ -3826,8 +3829,16 @@ mod tests {
                         both_ways: true,
                         lifts: lift > 0.0,
                     };
-                    let runs =
-                        plan_pocket(&o, &tool, room, a.radial_depth(r) * 0.9, &floor).unwrap();
+                    let runs = plan_pocket(
+                        &o,
+                        &tool,
+                        room,
+                        a.radial_depth(r) * 0.9,
+                        &floor,
+                        Start::Middle,
+                    )
+                    .unwrap()
+                    .0;
                     let quiet = quiet_links(&runs, -4.0, 0.0, &cuts, &region, r);
                     for (i, run) in runs.iter().enumerate().filter(|(_, run)| run.back) {
                         assert_eq!(run.link, Link::Feed, "{case}: front {i}");
