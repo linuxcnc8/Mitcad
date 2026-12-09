@@ -1816,7 +1816,7 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
 - **Session.** The model keeps one per document (a side cache) for the
   document's revision, the setup and the grid asked. Its first answer
   (`full: true`) is whole: grid, `initial`, `part`, `remaining` at the
-  end, `rapid_cuts`, `operations` (`first` move index, `moves`),
+  end, `leftover` (S6, below), `rapid_cuts`, `operations` (`first` move index, `moves`),
   `keyframes` and `heights` at the place. Then, with `session`, only the
   nodes changed since its last answer (`runs`, as `cam_simulate`'s
   frames). Any change to the design makes a new session (a whole answer
@@ -1851,6 +1851,42 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   takes the cutter into the uncut stock when its operation runs on its
   own ("Run alone" under the machine check), except one already a
   `rapid` problem. A lathe setup's answer has none yet.
+- **Compare with the part** (S6; milling setups; `core/cam/src/stock/compare.rs`).
+  With `compare` (`leftover`, `tolerance`, `point`, all optional) an
+  answer has `compare`: the class of every node at the place, whole
+  (`classes`, runs of `class` and `count`) or, within the session with
+  the same leftover and tolerance, only the classes changed since those it
+  last gave (`runs`, `0` and `-count` for the unchanged); and `report`.
+  The reading of a node is the **shortest distance** from the stock's top
+  there to the part's surface (its mesh, binned over X and Y), below zero
+  into the part, so stock left on a wall or a slope reads its true
+  thickness, not the wall's height or one over the slope's cosine more
+  (`remaining`, which stays as it is, reads up and down). A gouge reads as
+  deep as the stock's top or the middle of the part cut away above it,
+  whichever is deeper (a column cut through the part is no "within" on
+  its underside; a wall's foot is no gouge). Readings farther than the
+  reach (10 mm, or twice the leftover and more) are the reach. Classes:
+  `0` no material (cut to the stock's bottom beside the part), `1` left
+  (more than the leftover plus the tolerance), `2` within, `3` over (more
+  removed than the leftover, not into the part), `4` gouge (into the part
+  beyond the tolerance), `5` not judged: the part has an undercut there (a
+  face looking down above the part's lowest point: under an overhang, a
+  hole inside it, a recess in its underside), which cannot be seen from
+  above, so its stock is neither left nor clean. `leftover` defaults to
+  the first answer's `leftover.value`: the simulated operations' Stock to
+  Leave when they all leave the same on walls and floors (`agreed`;
+  drilling and chamfering not asked; Facing and the 3D operations leave
+  theirs all round), else 0; `tolerance` to 0.05 mm. `report`:
+  `worst_left`, `worst_gouge` (a depth), `worst_over`, each with `at`
+  (work), `model` and `value`, or null; `left_beyond_reach`, `reach`, and
+  the `area` of each class (mm²). `accuracy` is half the grid's step: the
+  stock is its nodes (and the part its mesh, within the mesh's
+  deviation). Only the nodes whose stock changed since the last answer
+  are measured again. `point` (a work point on the stock's top, the
+  player's mouse) adds `stock_to_model`: `distance` there, exactly (not
+  the nodes'), null where there is no material, `judged`, `beyond_reach`.
+  `sim_bench` times it: on a million nodes the whole comparison takes
+  0.1-0.6 s, a frame of play 6-13 ms.
 - **Places** are `done` (moves of the program cut, in operation order)
   and `fraction` of the next; the answer's `tip` is the tool's tip there
   (work coordinates). The app turns a time into a place with

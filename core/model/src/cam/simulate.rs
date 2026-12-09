@@ -97,6 +97,28 @@ pub struct PlaybackQuery {
     /// stock.
     #[serde(default)]
     pub start: PlaybackStart,
+    /// Compare the stock with the part (simulation S6): the class of each
+    /// node and the report, at the place asked.
+    #[serde(default)]
+    pub compare: Option<PlaybackCompare>,
+}
+
+/// What a playback compares the stock with the part against (S6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybackCompare {
+    /// The stock expected to be left (mm): the simulated operations' stock
+    /// to leave when they all leave the same, else 0, when left out.
+    #[serde(default)]
+    pub leftover: Option<f64>,
+    /// Readings this close to the leftover are within it (mm;
+    /// `mitcad_cam::stock::compare::TOLERANCE` when left out).
+    #[serde(default)]
+    pub tolerance: Option<f64>,
+    /// Stock to Model: the reading at this work point of the stock's top
+    /// (the player's mouse), exactly.
+    #[serde(default)]
+    pub point: Option<[f64; 3]>,
 }
 
 /// The stock a selection's playback starts from.
