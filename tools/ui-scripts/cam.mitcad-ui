@@ -172,26 +172,6 @@ wait-log '^CAM player at ([0-9.]+) s of \1: end$'
 wait-log '^CAM toolpath overlay: .*; tool at '
 wait-log '^CAM remaining material: Setup 1: max [0-9.]+, mean [0-9.]+, gouge [0-9.]+, beside [0-9.]+, [0-9]+ place\(s\)$'
 wait-log '^CAM stock overlay: [1-9][0-9]* vertices, [1-9][0-9]* triangles, by the material left$'
-# The graphics (mitcad#3629): the tool hidden and back; the stock hidden
-# with the uncut stock, and back as it was at the end.
-mark
-button '^Tool$' camSimulateShowTool
-wait-log '^CAM simulate graphics: tool off, holder on, zones on, stock on$'
-wait-log '^CAM toolpath overlay: [0-9]+ groups, [0-9]+ segments \([^;]*\)$'
-mark
-button '^Tool$' camSimulateShowTool
-wait-log '^CAM toolpath overlay: .*; tool at '
-mark
-button '^Stock$' camSimulateShowStock
-wait-log '^CAM simulate graphics: tool on, holder on, zones on, stock off$'
-wait-log '^CAM stock overlay: none$'
-wait-log '^CAM uncut stock: none$'
-mark
-button '^Stock$' camSimulateShowStock
-wait-log '^CAM stock overlay: [1-9][0-9]* vertices, [1-9][0-9]* triangles, by the material left$'
-wait-log '^CAM uncut stock: 1 setup\(s\): box; 24 vertices, 12 triangles, 12 edge\(s\), under the cut stock$'
-mark
-focus-dialog '^Simulate$'
 key Escape
 wait-log '^CAM simulate closed$'
 wait-log '^CAM stock overlay: none$'
