@@ -880,6 +880,28 @@ floor.
   side where the leads fit; a lead that runs into the part everywhere is
   refused. Between passes the tool goes up to the retract height and
   back to the start of the lead in.
+- **Lead kinds and Lead-Out** (LK5a): a lead's `kind` is `arc` (the
+  above, the default), `perpendicular` (one straight line of `length`
+  square to the outline, from the waste side) or `straight` (one line of
+  `length` in line with the outline where the cut starts or ends, coming
+  along its direction); the two straight kinds need a `length` above 0.
+  `lead_out` gives the lead out its own kind and size; none: the same as
+  the lead in (Same as Lead-In). The model keeps a lead as `{radius,
+  linear (Linear Lead-In / Lead-Out Distance), kind}`. 2D Chamfer has
+  them too.
+- **Entry Positions** (LK5a, `entry_points`; the model's
+  `entry_positions`, picked points): each point belongs to the outline
+  (as drawn) it is nearest; that closed outline's cut starts at the place
+  of each pass's loop nearest the point (every depth and finishing pass,
+  the ramp down the contour, the tabs laid out from there), the lead in
+  coming in to it from the waste side. Where the leads do not fit there
+  the operation is refused in words with the place ("A lead at the entry
+  position runs into the part; …"), never moved; two points nearest one
+  outline are refused. A point nearest an open outline (it starts at its
+  end), or with the tool on the line, is not used: Generate gives the
+  operation's `notes` ("Entry position not used: an open outline starts
+  at its end."). Outlines without a point start as before, so old files
+  post the same.
 - **Finishing passes** (contours; the panel's Passes heading, mitcad#3020):
   `finishing` `{passes, stepover}` (Multiple Finishing Passes) cuts
   `passes` loops in all beside each outline (1 to 100), each `stepover`

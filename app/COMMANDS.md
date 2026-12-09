@@ -12404,8 +12404,9 @@ every program starts with the same notice as comments.
   Outlines, Select Chain too), Side (Contour; 2D Chamfer Outside or
   Inside), the Chamfer heading of 2D Chamfer in place of Depths (Chamfer
   Width, Chamfer Tip Offset, Chamfer Clearance, their Auto values from
-  `cam_operation_auto`; its Leads heading: Lead In and Out, Lead Radius,
-  Tangential Extension; a chamfer mill first as its Tool, an engraving
+  `cam_operation_auto`; its Leads heading: Lead In and Out, Lead-In, Lead
+  Radius, Linear Lead-In Distance, Same as Lead-In, Lead-Out and its
+  values, Entry Positions, Tangential Extension; a chamfer mill first as its Tool, an engraving
   cutter else), Flipped Outlines
   (Contour with Side Outside or Inside, mitcad#3018: the numbers of the
   outlines cut on the other side, as text `2, 3`; an arrow halfway along
@@ -12449,7 +12450,11 @@ every program starts with the same notice as comments.
   chain is an open pocket, with Stock Contours),
   Direction, Spindle, Coolant, Entry (Plunge,
   Ramp with its angle, Helix with its radius and angle), Lead In and Out
-  with its radius, Tangential Extension (the model's
+  with Lead-In (Arc, Perpendicular, Straight), Lead Radius (Arc), Linear
+  Lead-In Distance (empty: none), Same as Lead-In (ticked) and, unticked,
+  Lead-Out with its own kind, Lead-Out Radius and Linear Lead-Out
+  Distance, Entry Positions (picked vertices, points or circular edges,
+  any number, shown while Side is not On the Line; LK5a), Tangential Extension (the model's
   `tangential_extension`, empty None, shown while Side is not On the
   Line) and Holding Tabs with their count, width and height
   (Contour), under a Passes heading Multiple Finishing Passes (Number of
@@ -13226,7 +13231,7 @@ every program starts with the same notice as comments.
   (`edited`), `CAM operation added: Contour 1 to Setup 1` (`edited: …
   in …`), `CAM setup refused: …`, `CAM operation refused: …`, `CAM
   generate Setup 1: Facing 1 up_to_date, 120 moves, 840 mm, 1.2 min;
-  Contour 1 failed: …`, `CAM finding Setup 1: …`, `CAM states: Setup 1:
+  Contour 1 failed: …`, `CAM finding Setup 1: …`, `CAM note Contour 1: Entry position not used: …` (LK5a), `CAM states: Setup 1:
   Facing 1 up_to_date, Contour 1 out_of_date` (`none`, `no operations`)
   when it changes, `Browser CAM: Setup 1 [Facing 1 up_to_date, …]`,
   `CAM toolpath Facing 1: 120 moves (rapid 12, feed 96, entry 12), 118

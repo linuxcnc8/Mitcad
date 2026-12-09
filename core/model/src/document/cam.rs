@@ -674,6 +674,9 @@ fn mill_bottom(
 struct MilledOperation {
     program: ProgramOp,
     bottom: Option<ResolvedBottom>,
+    /// What the operation left unused, in words (an entry position by an
+    /// open outline, LK5a).
+    notes: Vec<String>,
 }
 
 /// One operation of a setup as computed.
@@ -1283,8 +1286,21 @@ impl<K: Kernel> Document<K> {
                        "width": length(&tabs.width)?, "height": length(&tabs.height)?}),
             );
         }
+        let lead_json = |lead: &crate::cam::Lead| -> Result<Value, String> {
+            let mut value = json!({"radius": length(&lead.radius)?});
+            if let Some(linear) = &lead.linear {
+                value["length"] = json!(length(linear)?);
+            }
+            if !lead.kind.is_arc() {
+                value["kind"] = json!(lead.kind);
+            }
+            Ok(value)
+        };
         if let Some(lead) = &op.lead {
-            out.insert("lead".to_owned(), json!({"radius": length(&lead.radius)?}));
+            out.insert("lead".to_owned(), lead_json(lead)?);
+            if let Some(lead_out) = &op.lead_out {
+                out.insert("lead_out".to_owned(), lead_json(lead_out)?);
+            }
         }
         if let Some(extension) = &op.tangential_extension {
             out.insert("extension".to_owned(), json!(length(extension)?));
@@ -1670,8 +1686,28 @@ impl<K: Kernel> Document<K> {
             }
             Ok(bottom + a)
         };
-        let extra = self.cam_engine_options(op, tool.diameter)?;
+        let mut extra = self.cam_engine_options(op, tool.diameter)?;
+        // A Contour's or 2D Chamfer's Entry Positions (LK5a), in the work
+        // plane.
+        if matches!(
+            op.kind,
+            OperationKind::Contour { .. } | OperationKind::Chamfer2d { .. }
+        ) && !op.entry_positions.is_empty()
+        {
+            let mut points = Vec::new();
+            for input in &op.entry_positions {
+                let CamInput::Point { at, occurrence } = input else {
+                    return Err(
+                        "An entry position is a point: pick a vertex or a sketch point.".to_owned(),
+                    );
+                };
+                let w = sf.frame.to_work(self.cam_point(at, occurrence)?);
+                points.push([w[0], w[1]]);
+            }
+            extra.insert("entry_points".to_owned(), json!(points));
+        }
         let mut resolved_bottom = None;
+        let mut notes: Vec<String> = Vec::new();
         let on_mill = machine.machine.lathe.is_none();
         let mut resolve_bottom =
             |from_selection: &dyn Fn() -> Result<ResolvedBottom, String>| -> Result<f64, String> {
@@ -1746,7 +1782,14 @@ impl<K: Kernel> Document<K> {
                            "stock_to_leave": stock_to_leave, "cutting": cutting}),
                     &extra,
                     Some(&sf.frame),
-                    |o| engine::ops::contour_with_part(o, &engine_tool, &part),
+                    |o| {
+                        notes.extend(
+                            engine::ops::unused_entry_positions(o)
+                                .into_iter()
+                                .map(|(_, why)| why.to_owned()),
+                        );
+                        engine::ops::contour_with_part(o, &engine_tool, &part)
+                    },
                 )?
             }
             OperationKind::Chamfer2d { side, .. } => {
@@ -1781,6 +1824,11 @@ impl<K: Kernel> Document<K> {
                     .map_err(|e| e.message)?;
                 let part = self.cam_part_sections(setup, sf, &at, CHAMFER_UNCUT)?;
                 run_placed::<engine::ops::ChamferOp>(value, &extra, Some(&sf.frame), |o| {
+                    notes.extend(
+                        engine::ops::unused_chamfer_entry_positions(o)
+                            .into_iter()
+                            .map(|(_, why)| why.to_owned()),
+                    );
                     engine::ops::chamfer(o, &engine_tool, &part)
                 })?
             }
@@ -2126,6 +2174,10 @@ impl<K: Kernel> Document<K> {
                 toolpath,
             },
             bottom: resolved_bottom,
+            notes: {
+                notes.dedup();
+                notes
+            },
         })
     }
 
@@ -3298,6 +3350,8 @@ impl<K: Kernel> Document<K> {
             entry: None,
             tabs: None,
             lead: None,
+            lead_out: None,
+            entry_positions: Vec::new(),
             tangential_extension: None,
             finishing_passes: None,
             finish_feedrate: None,
@@ -3599,6 +3653,9 @@ impl<K: Kernel> Document<K> {
                             target.generated = Some(hex(computed.fingerprint));
                         }
                         entry["state"] = json!("up_to_date");
+                        if !milled.notes.is_empty() {
+                            entry["notes"] = json!(milled.notes);
+                        }
                         entry["cut_length"] = json!(op.toolpath.cut_length());
                         entry["duration"] = json!(op.toolpath.duration(rapid));
                         entry["moves"] = json!(op.toolpath.moves.len());

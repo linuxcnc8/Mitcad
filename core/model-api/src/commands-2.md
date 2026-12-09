@@ -22202,7 +22202,12 @@ step that recomputes nothing (none when nothing changes).
   (`cw`, `ccw`), `coolant` (`off`, `flood`, `mist`, `air`), `entry`
   (`{"kind": "plunge"}`, `{"kind": "ramp", "angle"}`, `{"kind": "helix",
   "radius", "angle"}`), `tabs` `{count, width, height}` (contours), `lead`
-  `{radius}`, `tangential_extension` (a Contour's, mm; see [A Contour
+  `{radius, linear, kind}` (`linear`: the Linear Lead-In Distance, none
+  0; `kind` `arc` (default), `perpendicular` or `straight`, LK5a),
+  `lead_out` (a Contour's or 2D Chamfer's lead out of its own, the same
+  fields; none: Same as Lead-In), `entry_positions` (a Contour's or 2D
+  Chamfer's Entry Positions: `point` inputs; Generate's operation `notes`
+  says when one is not used), `tangential_extension` (a Contour's, mm; see [A Contour
   beside an open outline](commands.md#a-contour-beside-an-open-outline-mitcad3016)),
   `flipped_outlines` (a Contour's outlines cut on the other
   side of their line, by number:

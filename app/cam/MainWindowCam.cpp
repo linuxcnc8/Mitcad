@@ -1472,10 +1472,40 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     op.insert(QStringLiteral("tabs"), QJsonValue(QJsonValue::Null));
   }
   if ((contour || chamfer) && state.checked(QStringLiteral("lead"))) {
-    op.insert(QStringLiteral("lead"),
-              QJsonObject{{QStringLiteral("radius"), value("lead_radius", ValueKind::Length, MainWindow::tr("Lead Radius"))}});
+    // A lead (LK5a): its radius, its linear distance when given, its kind
+    // when not an arc.
+    const auto lead = [&](const char* kind, const char* radius, const char* linear, const QString& radiusLabel,
+                          const QString& linearLabel) {
+      QJsonObject out{{QStringLiteral("radius"), value(radius, ValueKind::Length, radiusLabel)}};
+      const QJsonValue distance = value(linear, ValueKind::Length, linearLabel);
+      if (!distance.isNull()) {
+        out.insert(QStringLiteral("linear"), distance);
+      }
+      const QString chosen = state.choice(QLatin1String(kind));
+      if (!chosen.isEmpty() && chosen != QStringLiteral("arc")) {
+        out.insert(QStringLiteral("kind"), chosen);
+      }
+      return out;
+    };
+    op.insert(QStringLiteral("lead"), lead("lead_kind", "lead_radius", "lead_linear", MainWindow::tr("Lead Radius"),
+                                           MainWindow::tr("Linear Lead-In Distance")));
+    if (!state.checked(QStringLiteral("lead_out_same"))) {
+      op.insert(QStringLiteral("lead_out"),
+                lead("lead_out_kind", "lead_out_radius", "lead_out_linear", MainWindow::tr("Lead-Out Radius"),
+                     MainWindow::tr("Linear Lead-Out Distance")));
+    } else if (edit) {
+      op.insert(QStringLiteral("lead_out"), QJsonValue(QJsonValue::Null));
+    }
   } else if (edit) {
     op.insert(QStringLiteral("lead"), QJsonValue(QJsonValue::Null));
+    op.insert(QStringLiteral("lead_out"), QJsonValue(QJsonValue::Null));
+  }
+  // Entry Positions (LK5a): each pick a point.
+  if (contour || chamfer) {
+    const QJsonArray points = camInputs(state.items(QStringLiteral("entry_positions")), true);
+    if (!points.isEmpty() || edit) {
+      op.insert(QStringLiteral("entry_positions"), points);
+    }
   }
   // The run on past the ends of an open outline cut beside it (the
   // tangential extension); empty: none.
@@ -4115,9 +4145,62 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     // (A 2D Chamfer has no entry: its leads start their own heading.)
     def.inputs.append(checkInput(QStringLiteral("lead"), tr("Lead In and Out"))
                           .withHeading(chamfer ? tr("Leads") : QString())
-                          .withTooltip(tr("Arcs into and out of the wall")));
-    def.inputs.append(valueInput(QStringLiteral("lead_radius"), tr("Lead Radius"), ValueKind::Length, QStringLiteral("2 mm"))
+                          .withTooltip(tr("Moves into and out of the wall from the waste side, so the tool "
+                                          "leaves no mark where it starts")));
+    // The lead kinds (LK5a): Arc (an arc after a straight line square to
+    // the wall), Perpendicular (a line square to it), Straight (a line in
+    // line with it).
+    const QList<std::pair<QString, QString>> leadKinds{{QStringLiteral("arc"), QStringLiteral("Arc")},
+                                                       {QStringLiteral("perpendicular"), QStringLiteral("Perpendicular")},
+                                                       {QStringLiteral("straight"), QStringLiteral("Straight")}};
+    const auto leadIs = [](const char* id, bool arc) {
+      return [id, arc](const CommandState& state) {
+        return state.checked(QStringLiteral("lead")) &&
+               (state.choice(QLatin1String(id)) == QLatin1String("arc")) == arc;
+      };
+    };
+    const auto ownOut = [](const CommandState& state) {
+      return state.checked(QStringLiteral("lead")) && !state.checked(QStringLiteral("lead_out_same"));
+    };
+    def.inputs.append(choiceInput(QStringLiteral("lead_kind"), tr("Lead-In"), leadKinds, QStringLiteral("arc"))
+                          .withTooltip(tr("Arc: an arc into the wall after the linear distance square to it. "
+                                          "Perpendicular: one straight line square to the wall. Straight: one "
+                                          "straight line in line with the wall"))
                           .withVisible(checked("lead")));
+    def.inputs.append(valueInput(QStringLiteral("lead_radius"), tr("Lead Radius"), ValueKind::Length, QStringLiteral("2 mm"))
+                          .withVisible(leadIs("lead_kind", true)));
+    def.inputs.append(valueInput(QStringLiteral("lead_linear"), tr("Linear Lead-In Distance"), ValueKind::Length,
+                                 QString())
+                          .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("none"); })
+                          .withTooltip(tr("The straight line of the lead in: before the arc, or the whole lead of "
+                                          "a Perpendicular or Straight lead (needed for those)"))
+                          .withVisible(checked("lead")));
+    def.inputs.append(checkInput(QStringLiteral("lead_out_same"), tr("Same as Lead-In"), true)
+                          .withTooltip(tr("The lead out mirrors the lead in; untick to give it its own kind and "
+                                          "size"))
+                          .withVisible(checked("lead")));
+    def.inputs.append(choiceInput(QStringLiteral("lead_out_kind"), tr("Lead-Out"), leadKinds, QStringLiteral("arc"))
+                          .withVisible(ownOut));
+    def.inputs.append(valueInput(QStringLiteral("lead_out_radius"), tr("Lead-Out Radius"), ValueKind::Length,
+                                 QStringLiteral("2 mm"))
+                          .withVisible([ownOut](const CommandState& state) {
+                            return ownOut(state) && state.choice(QStringLiteral("lead_out_kind")) == QLatin1String("arc");
+                          }));
+    def.inputs.append(valueInput(QStringLiteral("lead_out_linear"), tr("Linear Lead-Out Distance"), ValueKind::Length,
+                                 QString())
+                          .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("none"); })
+                          .withVisible(ownOut));
+    // Entry Positions (LK5a): where each closed outline's cut starts.
+    def.inputs.append(selectionInput(QStringLiteral("entry_positions"), tr("Entry Positions"),
+                                     SelectKind::Vertex | SelectKind::SketchPoint | SelectKind::Point | SelectKind::Edge,
+                                     0, 0)
+                          .withTooltip(tr("Points where the cut starts: each closed outline starts at its place "
+                                          "nearest the point picked (a vertex, a point, a circular edge's center), "
+                                          "the lead in coming in from the waste side. Refused where the leads do not "
+                                          "fit there; a point by an open outline is not used"))
+                          .withVisible([](const CommandState& state) {
+                            return state.choice(QStringLiteral("side")) != QStringLiteral("on");
+                          }));
     def.inputs.append(valueInput(QStringLiteral("tangential_extension"), tr("Tangential Extension"), ValueKind::Length,
                                  QString())
                           .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("None"); })
@@ -4372,7 +4455,22 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     state.setChecked(QStringLiteral("lead"), !lead.isEmpty());
     if (!lead.isEmpty()) {
       loadCamValue(state, QStringLiteral("lead_radius"), lead.value(QStringLiteral("radius")), ValueKind::Length, context);
+      loadCamValue(state, QStringLiteral("lead_linear"), lead.value(QStringLiteral("linear")), ValueKind::Length, context);
+      state.setChoice(QStringLiteral("lead_kind"), lead.contains(QStringLiteral("kind")) ? str(lead, "kind")
+                                                                                          : QStringLiteral("arc"));
     }
+    const QJsonObject leadOut = op.value(QStringLiteral("lead_out")).toObject();
+    state.setChecked(QStringLiteral("lead_out_same"), leadOut.isEmpty());
+    if (!leadOut.isEmpty()) {
+      loadCamValue(state, QStringLiteral("lead_out_radius"), leadOut.value(QStringLiteral("radius")), ValueKind::Length,
+                   context);
+      loadCamValue(state, QStringLiteral("lead_out_linear"), leadOut.value(QStringLiteral("linear")), ValueKind::Length,
+                   context);
+      state.setChoice(QStringLiteral("lead_out_kind"), leadOut.contains(QStringLiteral("kind")) ? str(leadOut, "kind")
+                                                                                                 : QStringLiteral("arc"));
+    }
+    state.setItems(QStringLiteral("entry_positions"),
+                   camItems(op.value(QStringLiteral("entry_positions")).toArray(), context));
     loadCamValue(state, QStringLiteral("tangential_extension"), op.value(QStringLiteral("tangential_extension")),
                  ValueKind::Length, context);
     const QJsonObject finishing = op.value(QStringLiteral("finishing_passes")).toObject();
@@ -4662,6 +4760,12 @@ void MainWindow::generateCam(int setup) {
         if (!bottom.isEmpty()) {
           bottomDetails << bottom;
           usedLegacyBottom = usedLegacyBottom || str(op, "bottom_source") == QStringLiteral("legacy_stock_bottom");
+        }
+        // What the operation left unused (an entry position by an open
+        // outline, LK5a), in words.
+        for (const QJsonValue& note : op.value(QStringLiteral("notes")).toArray()) {
+          qInfo().noquote() << QStringLiteral("CAM note %1: %2").arg(str(op, "name"), note.toString());
+          bottomDetails << QStringLiteral("%1: %2").arg(str(op, "name"), modelMessage(note.toString()));
         }
         parts << QStringLiteral("%1 up_to_date, %2 moves, %3 mm, %4 min")
                      .arg(str(op, "name"))

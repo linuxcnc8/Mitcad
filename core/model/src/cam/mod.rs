@@ -2016,10 +2016,17 @@ pub struct Tabs {
     pub height: CamValue,
 }
 
-/// Arcs into and out of a wall.
+/// A lead into or out of a wall (LK5a): by default an arc of `radius`
+/// (Lead Radius) after a straight line of `linear` (Linear Lead-In /
+/// Lead-Out Distance, none: 0) square to the wall; Perpendicular and
+/// Straight leads are one line of `linear`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Lead {
     pub radius: CamValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linear: Option<CamValue>,
+    #[serde(default, skip_serializing_if = "engine::ops::LeadKind::is_arc")]
+    pub kind: engine::ops::LeadKind,
 }
 
 /// Multiple Finishing Passes on a Contour: `count` passes in all
@@ -2616,6 +2623,15 @@ pub struct CamOperation {
     pub tabs: Option<Tabs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<Lead>,
+    /// A Contour's or 2D Chamfer's Lead-Out when not the same as its
+    /// lead in (LK5a); none: Same as Lead-In.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_out: Option<Lead>,
+    /// A Contour's or 2D Chamfer's Entry Positions (LK5a): picked points
+    /// (`point` inputs), each where the cut of the closed outline nearest
+    /// it starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_positions: Vec<CamInput>,
     /// A Contour's run on past each end of an open outline cut beside it
     /// (the tangential extension), straight along it; none: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3864,6 +3880,10 @@ pub struct CamOperationInput {
     #[serde(default, deserialize_with = "double")]
     pub lead: Option<Option<Lead>>,
     #[serde(default, deserialize_with = "double")]
+    pub lead_out: Option<Option<Lead>>,
+    #[serde(default)]
+    pub entry_positions: Option<Vec<CamInput>>,
+    #[serde(default, deserialize_with = "double")]
     pub tangential_extension: Option<Option<CamValue>>,
     #[serde(default, deserialize_with = "double")]
     pub finishing_passes: Option<Option<FinishingPasses>>,
@@ -3978,6 +3998,12 @@ impl CamOperationInput {
         }
         if let Some(lead) = self.lead {
             op.lead = lead;
+        }
+        if let Some(lead) = self.lead_out {
+            op.lead_out = lead;
+        }
+        if let Some(points) = self.entry_positions {
+            op.entry_positions = points;
         }
         if let Some(extension) = self.tangential_extension {
             op.tangential_extension = extension;
