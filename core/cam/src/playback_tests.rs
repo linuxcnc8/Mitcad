@@ -498,8 +498,9 @@ fn block_part(stock: &HeightMap) -> HeightMap {
 }
 
 /// The gouging moves one move at a time over the whole map: after each
-/// move, the nodes below the part beyond the tolerance not found before,
-/// the deepest (first by row, then column) of them.
+/// move, the nodes below the part beyond the tolerance not found before
+/// (nor below it in the start stock), the deepest (first by row, then
+/// column) of them.
 fn gouges_one_by_one(
     p: &Program,
     stock: HeightMap,
@@ -509,7 +510,9 @@ fn gouges_one_by_one(
     let heights = crate::stock::gouge_heights(part);
     let cuts = MillCuts::of(p);
     let mut map = stock;
-    let mut seen = vec![false; map.z.len()];
+    let mut seen: Vec<bool> = (0..map.z.len())
+        .map(|k| heights[k] - map.z[k] > tolerance)
+        .collect();
     let mut out = Vec::new();
     for index in 0..cuts.moves() {
         cuts.cut(&mut map, index);
@@ -592,4 +595,70 @@ fn the_moves_that_gouge_are_found_as_they_are_cut_on_any_threads() {
         assert!(plain.gouges.is_empty());
         assert!(plain.end.z == built.end.z);
     }
+}
+
+#[test]
+fn a_gouge_already_in_the_start_stock_is_no_moves() {
+    // Simulating an operation after earlier ones: the earlier ones' gouge
+    // is in the stock it starts from; a move over it (even on threads,
+    // whose moves look at the nodes round them) is not blamed for it.
+    let p = gouging_program();
+    let tolerance = crate::stock::RAPID_TOLERANCE.max(0.01);
+    let stock = HeightMap::of_box(
+        &Bounds {
+            min: [-2.0, -2.0, -10.0],
+            max: [42.0, 32.0, 0.0],
+        },
+        0.25,
+        1_000_000,
+    );
+    let part = block_part(&stock);
+    let check = GougeCheck {
+        heights: crate::stock::gouge_heights(&part),
+        tolerance,
+    };
+    let first = Playback::build_checked(
+        &p,
+        stock.clone(),
+        DEFAULT_BUDGET,
+        Some(check.clone()),
+        |_, _| true,
+    )
+    .unwrap();
+    assert_eq!(first.gouges.len(), 2);
+    // Then a pass at -1 slanting across the -3 strip (y 12 to 18): the
+    // nodes it lowers span the strip's gouged nodes, and it takes none of
+    // them deeper.
+    let mut next = Program::new("Part", 10.0);
+    next.operations.push(op(
+        3,
+        6.0,
+        vec![
+            Move::Rapid {
+                to: [-5.0, 28.0, 2.0],
+            },
+            Move::Line {
+                to: [-5.0, 28.0, -1.0],
+                feed: 800.0,
+            },
+            Move::Line {
+                to: [45.0, 2.0, -1.0],
+                feed: 800.0,
+            },
+            Move::Rapid {
+                to: [45.0, 2.0, 2.0],
+            },
+        ],
+    ));
+    let again = Playback::build_checked(
+        &next,
+        first.end.clone(),
+        DEFAULT_BUDGET,
+        Some(check),
+        |_, _| true,
+    )
+    .unwrap();
+    assert!(again.end.z != first.end.z, "the pass cuts");
+    assert!(again.gouges.is_empty(), "{:?}", again.gouges);
+    assert!(gouges_one_by_one(&next, first.end.clone(), &part, tolerance).is_empty());
 }

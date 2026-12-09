@@ -453,8 +453,16 @@ impl Bands {
             .collect();
         for (b, band) in map.z.chunks(FRAME_ROWS * nx).enumerate() {
             let w = &mut out[b % workers];
-            if w.check.is_some() {
-                w.gouged.push(vec![false; band.len()]);
+            if let Some(check) = &w.check {
+                // A node the start stock already has below the part (cut
+                // by operations before the ones played) is no move's gouge.
+                let first = b * FRAME_ROWS * nx;
+                w.gouged.push(
+                    band.iter()
+                        .enumerate()
+                        .map(|(e, z)| check.heights[first + e] - z > check.tolerance)
+                        .collect(),
+                );
             }
             w.bands.push(band.to_vec());
             w.lowered.extend(std::iter::repeat_n(true, across));
@@ -507,7 +515,8 @@ impl Bands {
 
     /// The deepest of its nodes the move just cut (its `removals`) took
     /// below the part beyond the tolerance for the first time; each node
-    /// is found once, at the first move that gouges it.
+    /// is found once, at the first move that gouges it (none already below
+    /// in the start stock).
     fn gouged_by(&mut self, removals: &[Removal]) -> Option<Gouged> {
         let check = self.check.clone()?;
         let nx = self.grid.nx;
