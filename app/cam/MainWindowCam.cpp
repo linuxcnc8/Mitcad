@@ -82,6 +82,7 @@
 #include "../print/PrintItemsHost.hpp"
 #include "CamMachinesDialog.hpp"
 #include "CamLibrariesDialog.hpp"
+#include "CamLibraryPick.hpp"
 #include "CamToolLibraryDialog.hpp"
 #include "CamManualCode.hpp"
 #include "CamProgramUnits.hpp"
@@ -158,6 +159,10 @@ using Choices = QVector<QPair<QString, QString>>;
 // A choice that stands for no machine, and for the machine's controller.
 const QString kNoMachine = QStringLiteral("__none");
 const QString kMachineDialect = QStringLiteral("__machine");
+// The Machine and Tool lists' last entries (ML3): a library machine or a
+// standard library's tool picked, then chosen; never kept as a choice.
+const QString kFromMachineLibrary = QStringLiteral("__from_machine_library");
+const QString kFromToolLibrary = QStringLiteral("__from_tool_library");
 const QString kWorkZeroMachinePosition = QStringLiteral("work_zero_machine_position");
 const QString kMachineX = QStringLiteral("machine_x");
 const QString kMachineY = QStringLiteral("machine_y");
@@ -315,6 +320,11 @@ Choices operationToolChoices(const CommandState& state, const QString& type) {
   for (const QJsonValue& value : cam::offeredTools(tools, cutters, current)) {
     choices.append(qMakePair(QString::number(value.toObject().value(QStringLiteral("number")).toInt()),
                              toolLabel(value.toObject())));
+  }
+  // A setup on a machine: a tool of the standard libraries added to it.
+  if (!str(setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()), "machine").isEmpty()) {
+    choices.append(qMakePair(choiceSeparatorPrefix() + QStringLiteral("library"), QString()));
+    choices.append(qMakePair(kFromToolLibrary, MainWindow::tr("From Tool Library…")));
   }
   return choices;
 }
@@ -481,6 +491,8 @@ Choices machineChoices(const QJsonObject& data) {
     const QJsonObject body = machine.value(QStringLiteral("machine")).toObject();
     choices.append(qMakePair(str(machine, "id"), QStringLiteral("%1 (%2)").arg(str(body, "name"), str(body, "controller"))));
   }
+  choices.append(qMakePair(choiceSeparatorPrefix() + QStringLiteral("library"), QString()));
+  choices.append(qMakePair(kFromMachineLibrary, MainWindow::tr("From Machine Library…")));
   return choices;
 }
 
@@ -3044,7 +3056,33 @@ CommandDef MainWindow::camSetupCommand() {
       choiceInput(QStringLiteral("machine"), tr("Machine"), {}, kNoMachine)
           .withChoices([](const CommandState& state) { return machineChoices(camData(state)); })
           .withHeading(tr("Machine"))
-          .withTooltip(tr("The machine with the tools; Machines and Tools… adds one")),
+          .withTooltip(tr("The machine with the tools; From Machine Library… copies one of your library into the "
+                          "design"))
+          // From Machine Library… (ML3): picked, copied into the design and
+          // chosen; cancelled, the machine before stays.
+          .withOnChange([this](CommandState& state, const CommandContext&) {
+            const QString chosen = state.choice(QStringLiteral("machine"));
+            if (chosen != kFromMachineLibrary) {
+              state.setText(QStringLiteral("machine_kept"), chosen);
+              return;
+            }
+            const QString kept = state.text(QStringLiteral("machine_kept"));
+            state.setChoice(QStringLiteral("machine"), kept.isEmpty() ? kNoMachine : kept);
+            const QString added = pickCamLibraryMachine();
+            state.setObject(QStringLiteral("cam"), camPanelData());
+            if (!added.isEmpty()) {
+              state.setChoice(QStringLiteral("machine"), added);
+              state.setText(QStringLiteral("machine_kept"), added);
+              qInfo().noquote() << QStringLiteral("CAM setup panel: machine %1").arg(added);
+            }
+          })
+          // The design's machine in the Libraries window (ML3).
+          .withButtonEdit(tr("Edit Machine…"), tr("Opens the machine of this design in Libraries › Machines"),
+                          [this](CommandState& state, const CommandContext&) {
+                            const QString machine = state.choice(QStringLiteral("machine"));
+                            editCamDesignMachine(machine == kNoMachine ? QString() : machine);
+                            state.setObject(QStringLiteral("cam"), camPanelData());
+                          }),
       // Why the default machine for new setups is not chosen (mitcad#2805):
       // gone from your library, or the copy refused; a warning.
       noteInput(
@@ -3138,6 +3176,7 @@ CommandDef MainWindow::camSetupCommand() {
                                                : machinesNow.size() > 1 ? machinesNow.at(1).first
                                                                         : kNoMachine);
     qInfo().noquote() << QStringLiteral("CAM setup panel: machine %1").arg(state.choice(QStringLiteral("machine")));
+    state.setText(QStringLiteral("machine_kept"), state.choice(QStringLiteral("machine")));
     // Program Units from the design's length unit (mitcad#3314), not the
     // machine's: Inches in an inch or foot design, Millimeters otherwise;
     // still the user's per setup, and an edit's load sets the setup's own.
@@ -3217,6 +3256,7 @@ CommandDef MainWindow::camSetupCommand() {
                  context);
     const QString machine = str(setup, "machine");
     state.setChoice(QStringLiteral("machine"), machine.isEmpty() ? kNoMachine : machine);
+    state.setText(QStringLiteral("machine_kept"), state.choice(QStringLiteral("machine")));
     // The setup's own machine, never the default for new setups (mitcad#2805).
     qInfo().noquote() << QStringLiteral("CAM setup panel: editing on machine %1")
                              .arg(state.choice(QStringLiteral("machine")));
@@ -3734,10 +3774,26 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                            .withChoices([type](const CommandState& state) { return operationToolChoices(state, type); })
                            .withTooltip(drill ? tr("A tool of the setup's machine")
                                               : tr("A tool of the setup's machine that this operation cuts with"));
-  if (type == QStringLiteral("rest")) {
-    // Another Tool: the Bigger Tool checked again (mitcad#2822).
-    toolInput.withOnChange([](CommandState& state, const CommandContext&) { recheckBiggerTool(state); });
-  }
+  // From Tool Library… (ML3): a standard library's tool picked, added to
+  // the setup's machine (and its crib) and chosen; cancelled, the tool
+  // before stays. Rest: another Tool, the Bigger Tool checked again
+  // (mitcad#2822).
+  toolInput.withOnChange([this, type](CommandState& state, const CommandContext&) {
+    const QString chosen = state.choice(QStringLiteral("tool"));
+    if (chosen == kFromToolLibrary) {
+      state.setChoice(QStringLiteral("tool"), state.text(QStringLiteral("tool_kept")));
+      const QString machine = str(setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()), "machine");
+      const int added = machine.isEmpty() ? 0 : pickCamLibraryTool(machine, type, state.choice(QStringLiteral("side")));
+      state.setObject(QStringLiteral("cam"), camPanelData());
+      if (added > 0) {
+        state.setChoice(QStringLiteral("tool"), QString::number(added));
+      }
+    }
+    state.setText(QStringLiteral("tool_kept"), state.choice(QStringLiteral("tool")));
+    if (type == QStringLiteral("rest")) {
+      recheckBiggerTool(state);
+    }
+  });
   def.inputs.append(toolInput);
   // The setup's tools larger than the Tool, none chosen at first: the
   // panel asks for one and OK waits (mitcad#2822, GitHub mitcad/Mitcad#881).
@@ -4290,6 +4346,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     state.setChoice(QStringLiteral("setup"), QString::number(setup));
     state.setChoice(QStringLiteral("tool"),
                     defaultTool(camData(state), setup, type, state.choice(QStringLiteral("side"))));
+    state.setText(QStringLiteral("tool_kept"), state.choice(QStringLiteral("tool")));
     qInfo().noquote() << QStringLiteral("CAM operation panel %1: setup %2, tool %3")
                              .arg(type, str(setupOf(camData(state), setup), "name"), state.choice(QStringLiteral("tool")));
     // A live tool on a lathe with a C axis (mitcad#2067).
@@ -4395,6 +4452,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                         ? QString::number(kind.value(QStringLiteral("from_tool")).toInt())
                         : QString());
     state.setChoice(QStringLiteral("tool"), QString::number(op.value(QStringLiteral("tool")).toInt()));
+    state.setText(QStringLiteral("tool_kept"), state.choice(QStringLiteral("tool")));
     const QJsonObject depths = op.value(QStringLiteral("depths")).toObject();
     const QJsonObject heights = op.value(QStringLiteral("heights")).toObject();
     const QJsonObject cutting = op.value(QStringLiteral("cutting")).toObject();
@@ -5851,6 +5909,76 @@ void MainWindow::openCamMachineLibrary() {
     readCribChanges(true);
     refreshScene();
   }
+}
+
+// ML3: the Setup and operation panels' library picks. The design's model
+// even while the panel is open (the picks are steps of their own).
+QString MainWindow::pickCamLibraryMachine() {
+  if (!designOpen() || windowReadOnly()) {
+    return {};
+  }
+  campick::Host host;
+  host.query = [this](const QJsonObject& asked) { return query(asked); };
+  host.run = [this](const QJsonObject& command, QJsonObject* result) { return runModelCommand(command, result); };
+  host.lastError = [this] { return m_lastError; };
+  host.lengthText = [this](double millimetres) { return cmd::lengthText(millimetres, *this); };
+  host.projectFolder = projectFolder();
+  const QJsonArray machines = camPanelData().value(QStringLiteral("machines")).toArray();
+  return campick::machineFromLibrary(this, host, machines);
+}
+
+int MainWindow::pickCamLibraryTool(const QString& machine, const QString& type, const QString& side) {
+  if (!designOpen() || windowReadOnly()) {
+    return 0;
+  }
+  campick::Host host;
+  host.query = [this](const QJsonObject& asked) { return query(asked); };
+  host.run = [this](const QJsonObject& command, QJsonObject* result) { return runModelCommand(command, result); };
+  host.lastError = [this] { return m_lastError; };
+  host.lengthText = [this](double millimetres) { return cmd::lengthText(millimetres, *this); };
+  host.projectFolder = projectFolder();
+  QJsonObject entry;
+  try {
+    for (const QJsonValue& value : query({{QStringLiteral("query"), QStringLiteral("cam_machines")}})
+                                       .toObject()
+                                       .value(QStringLiteral("machines"))
+                                       .toArray()) {
+      if (str(value.toObject(), "id") == machine) {
+        entry = value.toObject();
+      }
+    }
+  } catch (const std::exception& e) {
+    qWarning().noquote() << QStringLiteral("CAM pick tool: machines not read: %1").arg(QString::fromUtf8(e.what()));
+  }
+  if (entry.isEmpty()) {
+    return 0;
+  }
+  const cam::Cutters cutters = cam::cuttersOf(type, side);
+  return campick::toolFromLibrary(this, host, entry,
+                                  [cutters](const QJsonObject& tool) { return cam::toolFits(tool, cutters); });
+}
+
+void MainWindow::editCamDesignMachine(const QString& machine) {
+  if (!designOpen() || windowReadOnly()) {
+    return;
+  }
+  CamMachinesDialog::Host host;
+  host.lengthText = [this](double millimetres) { return cmd::lengthText(millimetres, *this); };
+  host.projectFolder = projectFolder();
+  host.query = [this](const QJsonObject& asked) { return query(asked); };
+  host.run = [this](const QJsonObject& command, QJsonObject* result) { return runModelCommand(command, result); };
+  host.lastError = [this] { return m_lastError; };
+  host.library = QString(); // This design
+  CamLibrariesDialog dialog(std::move(host), CamLibrariesDialog::Tab::Machines, this);
+  if (!machine.isEmpty() && dialog.designMachines() != nullptr) {
+    dialog.designMachines()->selectMachine(machine);
+  }
+  qInfo().noquote() << QStringLiteral("CAM machine library opened: design machine %1").arg(machine);
+  prepareModal(&dialog);
+  execDialog(&dialog);
+  qInfo().noquote() << QStringLiteral("CAM machine library closed: design machine");
+  readCribChanges(true);
+  refreshScene();
 }
 
 void MainWindow::openCamToolLibrary(const QString& machine, bool update) {

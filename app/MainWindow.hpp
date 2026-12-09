@@ -4634,6 +4634,13 @@ private:
   // over a sketch or a command, through a model of its own that holds no
   // design, LibraryItemsHost).
   void openCamMachineLibrary();
+  // The Setup and operation panels' library picks (ML3): a library machine
+  // copied into the design (its id, empty: none), a standard library's
+  // tool into the design's machine `machine` and its crib (its number, 0:
+  // none), the Libraries window on the design's machine `machine`.
+  QString pickCamLibraryMachine();
+  int pickCamLibraryTool(const QString& machine, const QString& type, const QString& side);
+  void editCamDesignMachine(const QString& machine);
   // Tool Library… (CNC › Libraries, Tools › Libraries): standard tool
   // libraries, tool cribs and the design's copies (CamToolLibraryDialog).
   // Tool Library…; on a design machine (`machine`), its Update from Crib…

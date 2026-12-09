@@ -40,6 +40,8 @@ public:
 
   // The Tools tab, for a setup's Update Tools from Crib….
   CamToolLibraryDialog* toolLibrary() const { return m_tools; }
+  // The Machines tab's design machines (none without a design).
+  CamMachinesDialog* designMachines() const { return m_designMachines; }
 
 private:
   // Machines: which machines the tab lists (the source list's entry).
