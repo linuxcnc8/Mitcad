@@ -2483,6 +2483,39 @@ impl<K: Kernel> Document<K> {
         ))
     }
 
+    /// The run-alone check's findings (LK0) after the machine check's: per
+    /// operation whose rapids cut the uncut stock when it runs on its own,
+    /// the first such rapid (`{kind: alone, message, operation (its index
+    /// in the program), move, at}`).
+    fn cam_alone_findings(
+        &self,
+        setup: &CamSetup,
+        run: &SetupRun<'_>,
+        program: &Program,
+        findings: &mut Value,
+    ) {
+        let (Ok(sf), Some(list)) = (&run.frame, findings.as_array_mut()) else {
+            return;
+        };
+        let Ok(cuts) = self.cam_rapid_cuts_alone(setup, sf, program) else {
+            return;
+        };
+        let mut last = None;
+        for cut in cuts {
+            if last == Some(cut.operation) {
+                continue;
+            }
+            last = Some(cut.operation);
+            list.push(json!({
+                "kind": "alone",
+                "message": cut.message,
+                "operation": cut.operation,
+                "move": cut.move_index,
+                "at": cut.at,
+            }));
+        }
+    }
+
     /// The post settings of a setup, with its probing option.
     fn cam_post_settings(setup: &CamSetup) -> engine::PostSettings {
         let mut value = serde_json::to_value(&setup.post).unwrap_or_else(|_| json!({}));
@@ -3579,7 +3612,11 @@ impl<K: Kernel> Document<K> {
             }
             let setup_ref = &self.state.cam.setups[index];
             let findings = match Self::cam_program(setup_ref, &run) {
-                Ok(program) => Self::cam_findings(setup_ref, &run, &program),
+                Ok(program) => {
+                    let mut findings = Self::cam_findings(setup_ref, &run, &program);
+                    self.cam_alone_findings(setup_ref, &run, &program, &mut findings);
+                    findings
+                }
                 Err(_) => json!([]),
             };
             let mut value = json!({

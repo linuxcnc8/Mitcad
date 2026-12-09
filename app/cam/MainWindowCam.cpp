@@ -4644,6 +4644,7 @@ void MainWindow::generateCam(int setup) {
   // over it.
   QJsonArray failurePlaces;
   QString firstFinding;
+  bool firstFindingAlone = false;
   QStringList bottomDetails;
   bool usedLegacyBottom = false;
   for (const QJsonValue& value : result.value(QStringLiteral("setups")).toArray()) {
@@ -4700,6 +4701,8 @@ void MainWindow::generateCam(int setup) {
       qInfo().noquote() << QStringLiteral("CAM finding %1: %2").arg(setupName, message);
       if (firstFinding.isEmpty()) {
         firstFinding = modelMessage(message);
+        // The run-alone check (LK0) is not the machine's.
+        firstFindingAlone = str(finding.toObject(), "kind") == QStringLiteral("alone");
       }
     }
   }
@@ -4723,7 +4726,8 @@ void MainWindow::generateCam(int setup) {
                  QLatin1Char(' ') + firstSetupFailure;
     }
   } else if (!firstFinding.isEmpty()) {
-    message = tr("The machine check found a problem. %1").arg(firstFinding);
+    message = firstFindingAlone ? tr("A safety check found a problem. %1").arg(firstFinding)
+                                : tr("The machine check found a problem. %1").arg(firstFinding);
   } else {
     message = tr("Generated %n toolpath(s).", nullptr, done);
   }

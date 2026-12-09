@@ -32,7 +32,7 @@ use super::simulate::mesh_deviation;
 use crate::cam::CamSetup;
 use crate::cam::engine::machine::{Bounds, FindingKind, PlacedFinding};
 use crate::cam::engine::playback::{self, DEFAULT_BUDGET, GougeCheck, GougeMove, Playback};
-use crate::cam::engine::stock::{self as sim, HeightMap, MAX_NODES, finest_step};
+use crate::cam::engine::stock::{self as sim, HeightMap, MAX_NODES, RapidCut, finest_step};
 use crate::cam::engine::turning::{self as turn, playback::TurnPlayback, stock::TurnStock};
 use crate::cam::engine::{
     Collision, CollisionOptions, Obstacle, PartKind, SpindleModel, check_collisions_per_operation,
@@ -395,7 +395,11 @@ impl<K: Kernel> Document<K> {
             &program,
             before.as_ref().map(|(earlier, _)| earlier),
         )?;
-        let problems = problems_json(&playback, &program, &ids, &findings, &collisions);
+        // Each operation run on its own from the uncut stock (LK0).
+        let alone = self
+            .cam_rapid_cuts_alone(setup, sf, &program)
+            .map_err(invalid)?;
+        let problems = problems_json(&playback, &program, &ids, &findings, &collisions, &alone);
         let (keyframes, interval) = playback.keyframes();
         let mut header = json!({
             "setup": setup.id,
@@ -658,8 +662,9 @@ const GOUGE_GAP: usize = 10;
 /// the part (runs of them in an operation as one, at the deepest), the
 /// machine check's findings at their moves (the spindle speed at the
 /// operation's first), the shank, holder or spindle running into the
-/// stock as cut (S5-2). Each: `kind` (rapid, gouge, spindle, feed, travel,
-/// zone, holder), `message` in words, `operation` (id), `move` (in its
+/// stock as cut (S5-2), a rapid that cuts the uncut stock when its
+/// operation runs on its own (LK0). Each: `kind` (rapid, gouge, spindle,
+/// feed, travel, zone, holder, alone), `message` in words, `operation` (id), `move` (in its
 /// operation), `index` and `last` (the program's moves it spans), `at`
 /// (work coordinates, when known) and `depth` (mm, rapids and gouges).
 fn problems_json(
@@ -668,6 +673,7 @@ fn problems_json(
     ids: &[u32],
     findings: &[PlacedFinding],
     collisions: &[Collision],
+    alone: &[RapidCut],
 ) -> Vec<Value> {
     let name = |op: usize| program.operations.get(op).map_or("", |o| o.name.as_str());
     let mut out: Vec<(usize, usize, Value)> = Vec::new();
@@ -701,6 +707,30 @@ fn problems_json(
         add(
             0,
             "rapid",
+            cut.message.clone(),
+            cut.operation,
+            cut.move_index,
+            (index, index),
+            Some(cut.at),
+            Some(cut.depth),
+        );
+    }
+    // Run on its own (LK0): a rapid that already cuts in this program is
+    // its rapid problem.
+    for cut in alone {
+        if playback
+            .rapid_cuts
+            .iter()
+            .any(|c| (c.operation, c.move_index) == (cut.operation, cut.move_index))
+        {
+            continue;
+        }
+        let Some(index) = playback.index_of(cut.operation, cut.move_index) else {
+            continue;
+        };
+        add(
+            0,
+            "alone",
             cut.message.clone(),
             cut.operation,
             cut.move_index,

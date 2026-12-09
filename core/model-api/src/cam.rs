@@ -1142,6 +1142,9 @@ pub(super) struct SimulateQuery {
     /// `heights` (the default) or `remaining`.
     #[serde(default)]
     result: mitcad_model::cam::simulate::SimulateResult,
+    /// Also each operation run on its own from the uncut stock (LK0).
+    #[serde(default)]
+    alone: bool,
 }
 
 /// The `cam_simulate` query.
@@ -1156,6 +1159,7 @@ pub(super) fn simulate<K: Kernel>(
         max_nodes: query.max_nodes,
         tolerance: query.tolerance,
         result: query.result,
+        alone: query.alone,
     };
     Ok(doc.cam_simulate_json(&query.setup, &options)?)
 }

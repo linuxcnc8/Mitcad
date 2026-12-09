@@ -1064,6 +1064,74 @@ pub fn simulate(
     sim
 }
 
+/// The message of a rapid that cuts the stock when its operation is run
+/// on its own (LK0).
+pub fn rapid_alone_message(operation: &str) -> String {
+    format!(
+        "{operation}: run on its own from uncut stock, a rapid move takes the cutter into the \
+         stock."
+    )
+}
+
+/// The rapids that cut the stock when each operation of the program is
+/// run on its own (LK0, the "run alone" check): every operation simulated
+/// alone out of a copy of `stock` (the uncut stock), from above its first
+/// point at the program's safe height, as a program of it alone starts.
+/// Its rapids through material it cut itself are fine; one through
+/// material only an earlier operation removes is reported, with
+/// [`rapid_alone_message`] and the operation's index in `program`. In
+/// program order; the operations on threads.
+pub fn rapid_cuts_alone(program: &Program, stock: &HeightMap) -> Vec<RapidCut> {
+    let alone = |oi: usize| -> Vec<RapidCut> {
+        let op = &program.operations[oi];
+        let one = Program {
+            name: program.name.clone(),
+            work_offset: program.work_offset,
+            safe_z: program.safe_z,
+            operations: vec![op.clone()],
+        };
+        simulate(&one, stock.clone(), None, |_, _| {})
+            .rapid_cuts
+            .into_iter()
+            .map(|c| RapidCut {
+                message: rapid_alone_message(&op.name),
+                operation: oi,
+                ..c
+            })
+            .collect()
+    };
+    let count = program.operations.len();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, count.max(1));
+    if workers <= 1 {
+        return (0..count).flat_map(alone).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut found: Vec<(usize, Vec<RapidCut>)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let oi = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if oi >= count {
+                            break mine;
+                        }
+                        mine.push((oi, alone(oi)));
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a run-alone check thread panicked"))
+            .collect()
+    });
+    found.sort_by_key(|(oi, _)| *oi);
+    found.into_iter().flat_map(|(_, cuts)| cuts).collect()
+}
+
 /// A place of material left or of a gouge: where (the node, at the part's
 /// height there) and how thick or deep (mm).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -678,3 +678,69 @@ fn a_holder_or_the_spindle_in_the_stock_is_a_problem_at_its_move() {
         );
     }
 }
+
+#[test]
+fn a_rapid_that_cuts_only_when_its_operation_runs_alone_is_found() {
+    // A drill from -2.5 down to -6 in the middle: its rapid down to its
+    // retract, 2 above its top, ends at -0.5. After Facing 1 (down to -1)
+    // that is clear; run on its own from the uncut stock (top at 0) it
+    // cuts 0.5 deep. Facing 2, run alone, only feeds into the stock.
+    let mut doc = part();
+    let kinds = |answer: &Value| -> Vec<String> {
+        answer["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["kind"].as_str().unwrap().to_owned())
+            .filter(|k| k != "gouge")
+            .collect()
+    };
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    assert_eq!(generated["setups"][0]["findings"], json!([]));
+    let drill = command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "kind": {"type": "drill", "canned_cycle": false}, "tool": 3,
+            "inputs": [{"kind": "point", "at": {"point": [20, 15, 10]}}],
+            "depths": {"top": -2.5, "bottom": -6}}}),
+    )["operation"]
+        .as_u64()
+        .unwrap();
+    let generated = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    let findings = generated["setups"][0]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0]["kind"], "alone");
+    assert_eq!(findings[0]["operation"], 2);
+    assert_eq!(
+        findings[0]["message"],
+        "Drill 1: run on its own from uncut stock, a rapid move takes the cutter into the stock."
+    );
+    // Simulate: no rapid into the stock as the whole program cuts it, the
+    // run-alone one at its move.
+    let answer = query(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "max_nodes": 20000}),
+    );
+    // (Facing 2 down to -2.5 cuts into the part, 1 below its top.)
+    assert_eq!(kinds(&answer), ["alone"], "{}", answer["problems"]);
+    let alone = answer["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "alone")
+        .unwrap();
+    assert_eq!(alone["operation"].as_u64(), Some(drill));
+    assert_eq!(alone["message"], findings[0]["message"]);
+    assert!(
+        (alone["depth"].as_f64().unwrap() - 0.5).abs() < 0.01,
+        "{alone}"
+    );
+    // Simulated alone from the raw stock, that rapid is a rapid into the
+    // stock, and only that.
+    let raw = query(
+        &doc,
+        json!({"query": "cam_playback", "setup": 1, "max_nodes": 20000,
+               "operations": [drill], "start": "raw"}),
+    );
+    assert_eq!(kinds(&raw), ["rapid"], "{}", raw["problems"]);
+}

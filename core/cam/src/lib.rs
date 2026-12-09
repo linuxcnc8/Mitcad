@@ -39,7 +39,9 @@ pub use spindle::{PartKind, SpindleAssembly, SpindleModel, SpindlePart};
 // The stock as it is cut: a height-map simulation (mitcad#1013, phase 3).
 pub mod stock;
 pub use collision::StockModel;
-pub use stock::{Cutter, Grid, HeightMap, Place, RapidCut, Remaining, remaining, simulate};
+pub use stock::{
+    Cutter, Grid, HeightMap, Place, RapidCut, Remaining, rapid_cuts_alone, remaining, simulate,
+};
 // The G-code reader and the check of the tool changes' moves (mitcad#1013,
 // phase 3).
 pub mod gcode;

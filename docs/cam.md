@@ -496,6 +496,21 @@ endpoint. Each finding describes the problem in words
 (`"Contour 1: the tool runs into the front clamp."`) and identifies the
 operation. Spatial findings also give the point for the view.
 
+**Run alone (LK0).** Any program may be posted and run on its own, so
+Generate also checks each milling operation as if it were the program's
+only one: cut alone out of the setup's uncut stock (on the tools' grid,
+at most 250 000 nodes; `stock::rapid_cuts_alone`, the operations on
+threads), from above its first point at the safe height. A rapid that
+takes the cutter into that stock is a finding of `kind` `alone`, the
+first one per operation (`"Pocket 2: run on its own from uncut stock, a
+rapid move takes the cutter into the stock."`, with its `move` and
+`at`). It catches a retract height that is clear only after the earlier
+operations, for example an operation's Top set below the stock top
+(Retract Height is measured from the Top). Only Generate runs it (not
+`cam_toolpaths`); `cam_simulate` with `alone` gives every such rapid
+(`rapid_cuts_alone`); Simulate shows them as problems. Posting does not
+block yet (the post gate will).
+
 ### Speeds and feeds calculator
 
 The calculator gives a beginner conservative starting values for wet
@@ -1805,7 +1820,10 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   (a spindle model per operation, the stock as cut from a height map
   given: the setup's stock on the tools' grid with the earlier
   operations of a selection cut out of it first); the cutter's own
-  contacts are the rapids above. A lathe setup's answer has none yet.
+  contacts are the rapids above; and `alone` (LK0): each rapid that
+  takes the cutter into the uncut stock when its operation runs on its
+  own ("Run alone" under the machine check), except one already a
+  `rapid` problem. A lathe setup's answer has none yet.
 - **Places** are `done` (moves of the program cut, in operation order)
   and `fraction` of the next; the answer's `tip` is the tool's tip there
   (work coordinates). The app turns a time into a place with

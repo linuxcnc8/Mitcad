@@ -51,6 +51,10 @@ pub struct SimulateOptions {
     pub tolerance: Option<f64>,
     #[serde(default)]
     pub result: SimulateResult,
+    /// Also `rapid_cuts_alone`: the rapids that cut the stock when each
+    /// operation is run on its own from the uncut stock (LK0).
+    #[serde(default)]
+    pub alone: bool,
 }
 
 /// The material left up to this thick counts as none (mm).

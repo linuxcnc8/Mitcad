@@ -290,6 +290,101 @@ fn a_rapid_through_the_stock_is_reported() {
     assert!(c.at[0] > 20.0 && c.at[0] < 21.0 && c.at[2] == -2.0, "{c:?}");
 }
 
+/// Pocket 1 cuts a 30 x 20 pocket 5 deep; Pocket 2 (another tool) goes
+/// down at X 30 inside it and then rapids at Z -1 to X 45, still inside
+/// it, before it feeds down; with `own` it first cut its own way there.
+fn two_pockets(own: bool) -> Program {
+    let mut first = vec![rapid(25.0, 30.0, 5.0), line(25.0, 30.0, -5.0)];
+    for y in [25.0, 30.0, 35.0] {
+        first.push(line(25.0, y, -5.0));
+        first.push(line(50.0, y, -5.0));
+    }
+    first.push(rapid(50.0, 35.0, 15.0));
+    let mut second = vec![rapid(30.0, 30.0, 5.0), line(30.0, 30.0, -1.0)];
+    if own {
+        second.push(line(45.0, 30.0, -1.0));
+    }
+    second.extend([
+        rapid(45.0, 30.0, -1.0),
+        line(45.0, 30.0, -8.0),
+        rapid(45.0, 30.0, 15.0),
+    ]);
+    program(vec![
+        (
+            "Pocket 1",
+            Tool::flat_end_mill(1, 6.0),
+            Toolpath {
+                moves: first,
+                cycles: vec![],
+            },
+        ),
+        (
+            "Pocket 2",
+            Tool::flat_end_mill(2, 4.0),
+            Toolpath {
+                moves: second,
+                cycles: vec![],
+            },
+        ),
+    ])
+}
+
+#[test]
+fn a_rapid_only_safe_after_an_earlier_operation_is_found_run_alone() {
+    let p = two_pockets(false);
+    let start = stock([0.0, 0.0, -30.0], [100.0, 60.0, 0.0], &p);
+    // The whole program in order: Pocket 1 has cleared the way.
+    let whole = simulate(&p, start.clone(), None, |_, _| {});
+    assert!(whole.rapid_cuts.is_empty(), "{:?}", whole.rapid_cuts);
+    // Alone: Pocket 2's rapid at Z -1 runs through uncut stock.
+    let cuts = rapid_cuts_alone(&p, &start);
+    assert_eq!(cuts.len(), 1, "{cuts:?}");
+    let c = &cuts[0];
+    assert_eq!((c.operation, c.move_index, c.leg), (1, 2, 0));
+    assert_eq!(
+        c.message,
+        "Pocket 2: run on its own from uncut stock, a rapid move takes the cutter into the stock."
+    );
+    assert!((c.depth - 1.0).abs() < 1e-9, "{c:?}");
+    assert!(c.at[0] > 30.0 && c.at[0] < 31.0 && c.at[2] == -1.0, "{c:?}");
+    // Its rapid through what it cut itself is fine; the stock given is
+    // not changed.
+    let own = two_pockets(true);
+    assert!(rapid_cuts_alone(&own, &start).is_empty());
+    assert_eq!(start, stock([0.0, 0.0, -30.0], [100.0, 60.0, 0.0], &p));
+}
+
+#[test]
+fn the_run_alone_check_is_the_same_on_threads_as_one_by_one() {
+    // Many operations, each the second pocket alone or with its own way:
+    // in program order with their indices, as the operations one by one.
+    let pockets = two_pockets(false);
+    let mut p = two_pockets(true);
+    p.operations.clear();
+    for k in 0..9 {
+        let mut op = pockets.operations[1].clone();
+        if k % 3 == 0 {
+            op = two_pockets(true).operations[1].clone();
+        }
+        op.name = format!("Pocket {}", k + 1);
+        p.operations.push(op);
+    }
+    let start = stock([0.0, 0.0, -30.0], [100.0, 60.0, 0.0], &p);
+    let cuts = rapid_cuts_alone(&p, &start);
+    let one_by_one: Vec<RapidCut> = (0..p.operations.len())
+        .flat_map(|oi| {
+            let mut one = p.clone();
+            one.operations = vec![p.operations[oi].clone()];
+            rapid_cuts_alone(&one, &start)
+                .into_iter()
+                .map(move |c| RapidCut { operation: oi, ..c })
+        })
+        .collect();
+    assert_eq!(cuts, one_by_one);
+    let ops: Vec<usize> = cuts.iter().map(|c| c.operation).collect();
+    assert_eq!(ops, vec![1, 2, 4, 5, 7, 8]);
+}
+
 #[test]
 fn the_simulation_stops_at_the_place_asked() {
     let p = program(vec![(
