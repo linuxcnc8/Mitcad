@@ -4632,6 +4632,12 @@ private:
     bool solid = false;
     bool shaded = false;
     bool remainingLogged = false;
+    // The stock compared with the part (S6): the classes shown (empty: none
+    // yet), how the stock is coloured now (0 plain, 1 the material left at
+    // the end, 2 compared) and the last report logged.
+    std::vector<unsigned char> classes;
+    int colouring = 0;
+    QString compareLogged;
     // A lathe setup's turned section (two axes for now): the nodes along
     // the work Z and the radii shown; what is left at the end in words.
     bool turning = false;
@@ -4652,6 +4658,12 @@ private:
   void showCamStock(int index);
   void clearCamStock();
   QString camRemainingText(const QJsonObject& remaining) const;
+  // The stock compared with the part (S6) in words, from the `compare` of
+  // a `cam_playback` answer: the leftover and tolerance, the most left,
+  // the deepest cut into the part, the least left where more was removed
+  // than the leftover, the area not judged, the accuracy, and a note when
+  // the tolerance is finer than the stock's detail can show.
+  QString camCompareText(const QJsonObject& compare) const;
   struct CamStockPlayback {
     QString setup;
     cam::StockGrid grid;

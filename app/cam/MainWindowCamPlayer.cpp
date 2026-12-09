@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <exception>
+#include <optional>
 #include <utility>
 
 #include <QElapsedTimer>
@@ -22,8 +23,10 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
+#include <QStringList>
 #include <QtLogging>
 
+#include "../commands/CommandSupport.hpp"
 #include "../framework/ModelMessages.hpp"
 #include "../framework/ModelWorker.hpp"
 #include "../framework/Theme.hpp"
@@ -345,6 +348,11 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
                                     d.point ? QStringLiteral("on") : QStringLiteral("off"));
       camPlayerAt(m_camPlayer->time());
     });
+    connect(m_camPlayer.data(), &CamPlayerDock::compareChanged, this, [this] {
+      qInfo().noquote() << QStringLiteral("CAM player compare: leftover %1, tolerance %2")
+                               .arg(cam::shortNumber(m_camPlayer->leftover()), cam::shortNumber(m_camPlayer->tolerance()));
+      camPlayerAt(m_camPlayer->time());
+    });
     connect(m_camPlayer.data(), &CamPlayerDock::closed, this, [this] {
       clearCamPlayer();
       qDebug().noquote() << QStringLiteral("CAM simulate closed");
@@ -353,6 +361,11 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   }
   m_camPlayer->show();
   m_camPlayer->raise();
+  // The leftover the comparison expects (S6): the operations' Stock to
+  // Leave when they agree; set before the first place is drawn.
+  const QJsonObject leftover = first.value(QStringLiteral("leftover")).toObject();
+  m_camPlayer->setLeftover(leftover.value(QStringLiteral("value")).toDouble(),
+                           leftover.value(QStringLiteral("agreed")).toBool());
   m_camPlayer->setTimeline(timeline, title);
   m_camPlayer->setProblems(problems);
   if (QWidget* body = m_camPlayer->widget()) {
@@ -369,6 +382,15 @@ void MainWindow::camPlayerAt(double seconds) {
   const cam::PlayerPlace place = timeline.at(seconds);
   QJsonObject request = playbackRequest(stock.setup, stock.operations, stock.raw, stock.resolution, stock.maxNodes);
   request.insert(QStringLiteral("session"), static_cast<qint64>(stock.session));
+  // The stock compared with the part at every place (S6, Stock Color
+  // Comparison): a milling setup with a part.
+  const CamPlayerDock::StockColour colour = CamPlayerDock::stockColour();
+  const bool comparing = !stock.turning && !stock.part.empty() && colour == CamPlayerDock::StockColour::Comparison;
+  m_camPlayer->showCompare(comparing);
+  if (comparing) {
+    request.insert(QStringLiteral("compare"), QJsonObject{{QStringLiteral("leftover"), m_camPlayer->leftover()},
+                                                          {QStringLiteral("tolerance"), m_camPlayer->tolerance()}});
+  }
   request.insert(QStringLiteral("at"),
                  QJsonObject{{QStringLiteral("done"), place.done}, {QStringLiteral("fraction"), place.fraction}});
   QJsonObject answer;
@@ -421,6 +443,38 @@ void MainWindow::camPlayerAt(double seconds) {
       m_camPlayer->stop();
       return;
     }
+  }
+
+  // The classes compared (S6): whole after a whole answer or another
+  // leftover or tolerance, else only those changed.
+  bool classesChanged = false;
+  const QJsonObject compare = answer.value(QStringLiteral("compare")).toObject();
+  if (comparing && compare.value(QStringLiteral("part")).toBool()) {
+    bool read = true;
+    if (compare.contains(QStringLiteral("classes"))) {
+      stock.classes.assign(stock.grid.nodes(), 0);
+      read = cam::applyClassRuns(compare.value(QStringLiteral("classes")).toArray(), stock.classes);
+      classesChanged = true;
+      allTiles = true;
+    } else {
+      const QJsonArray runs = compare.value(QStringLiteral("runs")).toArray();
+      if (!unchanged(runs)) {
+        const std::vector<int> touched = cam::changedTiles(runs, stock.tiling);
+        dirtyTiles.insert(dirtyTiles.end(), touched.begin(), touched.end());
+        std::sort(dirtyTiles.begin(), dirtyTiles.end());
+        dirtyTiles.erase(std::unique(dirtyTiles.begin(), dirtyTiles.end()), dirtyTiles.end());
+        read = cam::applyClassRuns(runs, stock.classes);
+        classesChanged = true;
+      }
+    }
+    if (!read) {
+      // Out of step with the model: the next answer comes whole.
+      qWarning().noquote() << QStringLiteral("CAM player %1: the compared classes do not fit the grid").arg(stock.name);
+      stock.classes.clear();
+      stock.session = 0;
+    }
+  } else {
+    stock.classes.clear();
   }
 
   // The tip: the model's on a move and before one; between the
@@ -480,33 +534,110 @@ void MainWindow::camPlayerAt(double seconds) {
     drawCamScene();
     return;
   }
-  // The stock, at the end shaded by the material left over the part.
-  const bool shaded = place.done >= stock.moves && !stock.part.empty() && !stock.remaining.isEmpty();
-  const bool reshaded = shaded != stock.shaded;
-  if (changed || reshaded) {
+  // The stock: compared with the part (S6), or at the end shaded by the
+  // material left over the part (Thickness), or plain.
+  const bool shaded = colour == CamPlayerDock::StockColour::Thickness && place.done >= stock.moves &&
+                      !stock.part.empty() && !stock.remaining.isEmpty();
+  const int colouring = comparing && !stock.classes.empty() ? 2 : shaded ? 1 : 0;
+  const bool recoloured = colouring != stock.colouring;
+  if (changed || recoloured || classesChanged) {
+    stock.colouring = colouring;
     stock.shaded = shaded;
     const double tolerance = stock.remaining.value(QStringLiteral("tolerance")).toDouble(0.01);
     const double thickest = std::max({stock.remaining.value(QStringLiteral("max")).toDouble(),
                                       stock.remaining.value(QStringLiteral("beside")).toDouble(), 2.0 * tolerance});
-    if (allTiles || shaded || reshaded) {
+    const std::vector<unsigned char>* classes = colouring == 2 ? &stock.classes : nullptr;
+    if (allTiles || recoloured || colouring == 1) {
       m_viewer->setCamStockTiles(cam::stockTileMeshes(stock.grid, stock.heights, stock.frame, stock.tiling, {},
-                                                      shaded ? &stock.part : nullptr, tolerance, thickest));
+                                                      colouring == 1 ? &stock.part : nullptr, tolerance, thickest,
+                                                      classes));
     } else if (!dirtyTiles.empty()) {
-      m_viewer->updateCamStockTiles(
-          numbered(dirtyTiles, cam::stockTileMeshes(stock.grid, stock.heights, stock.frame, stock.tiling, dirtyTiles)));
-    }
-    if (shaded && !stock.remainingLogged) {
-      stock.remainingLogged = true;
-      qInfo().noquote() << cam::remainingLog(stock.name, stock.remaining);
+      m_viewer->updateCamStockTiles(numbered(
+          dirtyTiles, cam::stockTileMeshes(stock.grid, stock.heights, stock.frame, stock.tiling, dirtyTiles, nullptr,
+                                           tolerance, thickest, classes)));
     }
     const bool dark = m_viewer->backgroundDark();
-    const QList<QColor> legend{viewColor(ColorRole::CamStock, dark), viewColor(ColorRole::CamLeftThin, dark),
-                               viewColor(ColorRole::CamLeftThick, dark), viewColor(ColorRole::CamGouge, dark)};
-    m_camPlayer->setRemaining(shaded ? camRemainingText(stock.remaining) : QString(), legend);
+    if (colouring == 2) {
+      // The legend: the classes there can be.
+      const QJsonObject area =
+          compare.value(QStringLiteral("report")).toObject().value(QStringLiteral("area")).toObject();
+      QList<std::pair<QColor, QString>> legend{
+          {viewColor(ColorRole::CamCompareLeft, dark), tr("more than the leftover left")},
+          {viewColor(ColorRole::CamCompareWithin, dark), tr("within the leftover")}};
+      if (compare.value(QStringLiteral("leftover")).toDouble() > compare.value(QStringLiteral("tolerance")).toDouble()) {
+        legend.append({viewColor(ColorRole::CamCompareOver, dark), tr("less left than the leftover")});
+      }
+      legend.append({viewColor(ColorRole::CamCompareGouge, dark), tr("cut into the part")});
+      if (area.value(QStringLiteral("not_judged")).toDouble() > 0.0) {
+        legend.append({viewColor(ColorRole::CamCompareNotJudged, dark), tr("not judged (under an overhang)")});
+      }
+      m_camPlayer->setComparison(camCompareText(compare), legend);
+      // In the log at the end of the program, once per leftover and
+      // tolerance.
+      if (place.done >= stock.moves) {
+        const QString line = cam::compareLog(stock.name, compare);
+        if (line != stock.compareLogged) {
+          stock.compareLogged = line;
+          qInfo().noquote() << line;
+        }
+      }
+    } else if (colouring == 1) {
+      if (!stock.remainingLogged) {
+        stock.remainingLogged = true;
+        qInfo().noquote() << cam::remainingLog(stock.name, stock.remaining);
+      }
+      const QList<QColor> legend{viewColor(ColorRole::CamStock, dark), viewColor(ColorRole::CamLeftThin, dark),
+                                 viewColor(ColorRole::CamLeftThick, dark), viewColor(ColorRole::CamGouge, dark)};
+      m_camPlayer->setRemaining(camRemainingText(stock.remaining), legend);
+    } else {
+      m_camPlayer->setRemaining(QString(), {});
+    }
   }
   m_camPlayer->setReadout(cam::readout(timeline, place, tip));
   qDebug().noquote() << cam::playerLog(timeline, place);
   drawCamScene();
+}
+
+QString MainWindow::camCompareText(const QJsonObject& compare) const {
+  const QJsonObject report = compare.value(QStringLiteral("report")).toObject();
+  const double leftover = compare.value(QStringLiteral("leftover")).toDouble();
+  const double tolerance = compare.value(QStringLiteral("tolerance")).toDouble();
+  const double accuracy = compare.value(QStringLiteral("accuracy")).toDouble();
+  const auto length = [this](double millimetres) { return cmd::lengthText(millimetres, *this); };
+  const auto worst = [&report](const char* key) -> std::optional<double> {
+    const QJsonValue place = report.value(QLatin1String(key));
+    if (!place.isObject()) {
+      return std::nullopt;
+    }
+    return place.toObject().value(QStringLiteral("value")).toDouble();
+  };
+  QStringList sentences;
+  sentences << tr("Compared with the part, Leftover Stock %1 ± %2:").arg(length(leftover), length(tolerance));
+  if (const auto left = worst("worst_left")) {
+    sentences << (report.value(QStringLiteral("left_beyond_reach")).toBool()
+                      ? tr("more than %1 left in places.").arg(length(*left))
+                      : tr("up to %1 left.").arg(length(*left)));
+  } else {
+    sentences << tr("nothing more than the leftover left.");
+  }
+  if (const auto gouge = worst("worst_gouge")) {
+    sentences << tr("The part is cut into by up to %1.").arg(length(*gouge));
+  } else {
+    sentences << tr("No cut into the part.");
+  }
+  if (const auto over = worst("worst_over")) {
+    sentences << tr("Less left than the leftover in places: down to %1.").arg(length(std::max(0.0, *over)));
+  }
+  const double notJudged = report.value(QStringLiteral("area")).toObject().value(QStringLiteral("not_judged")).toDouble();
+  if (notJudged > 0.0) {
+    sentences << tr("%1 mm² under overhangs not judged.").arg(cam::shortNumber(notJudged));
+  }
+  sentences << tr("Accuracy ±%1.").arg(length(accuracy));
+  if (tolerance < accuracy) {
+    sentences << tr("The tolerance is finer than the stock's detail can show: choose Display ▸ Stock Detail ▸ Fine "
+                    "and Simulate again.");
+  }
+  return sentences.join(QLatin1Char(' '));
 }
 
 void MainWindow::clearCamPlayer() {

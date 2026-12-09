@@ -12748,7 +12748,32 @@ every program starts with the same notice as comments.
   stock is drawn with sharp walls in tiles of 64 x 64 cells, a frame
   drawing again only those its cut touched ("CAM stock tiles: 247 of 64
   cells a side, step 0.130 mm, drawn in 161 ms"; docs/cam.md "Simulation
-  playback"). Keys while it
+  playback"). **Display ▸ Stock Color** (`camPlayerStockColour`; S6,
+  kept per user under `camPlayer/stockColour`): **Comparison**
+  (`camPlayerColourComparison`, the default): on a milling setup with a
+  part, the stock compared with the part at every place, live while it
+  plays: each place of the stock by its shortest distance to the part
+  (walls and slopes read their true thickness), more than the leftover
+  left, within it, less left than it, cut into the part, or not judged
+  (under an overhang of the part, which can't be seen from above); a
+  wall takes the color of the column it is the side of. A row under the
+  problem line: **Leftover Stock** (`camPlayerLeftover`, mm: filled in
+  as Simulate begins from the operations' Stock to Leave when they all
+  leave the same, "(the operations' Stock to Leave)", else 0 and "(the
+  operations leave different stock: type what you expect)") and
+  **Tolerance** (`camPlayerTolerance`, 0.05 mm, kept while the dock is
+  open); changed, logged "CAM player compare: leftover 0.5, tolerance
+  0.05". Under it the comparison in words ("Compared with the part,
+  Leftover Stock 0.5 mm ± 0.05 mm: up to 1.25 mm left. No cut into the
+  part. … Accuracy ±0.065 mm.", with a note to choose Stock Detail Fine
+  when the tolerance is finer than half the grid's step) and the legend
+  (`camPlayerLegend`; **placeholder colors** until the colors are
+  chosen: `CamCompare…` roles); at the end logged "CAM stock compare:
+  Setup 1: leftover 0, tolerance 0.05, left 1.25, gouge none, over none,
+  not judged 0 mm2, accuracy 0.065". **Thickness**
+  (`camPlayerColourThickness`): at the end only, the material left by its
+  vertical thickness, as before S6. **Plain** (`camPlayerColourPlain`).
+  Keys while it
   has the focus: Space, Left/Right (a move), Page Up/Page Down (an
   operation), Home/End, Escape closes it. The timeline is `cam_timeline`;
   the stock comes from the model's playback session (`cam_playback`):
@@ -12756,9 +12781,9 @@ every program starts with the same notice as comments.
   operations, 380 moves, 312.4 s, 3 tool change(s)", "CAM stock: Setup 1,
   300 x 200 nodes, 11 keyframes 32 moves apart"), then only the nodes
   changed at each time, the move in flight cut to its share. Between the
-  operations the tool rises with the retract. At the end the stock is
-  shaded by the material left, with the words and legend under the
-  readouts, as below. Each time is logged ("CAM player at 12.3 s of
+  operations the tool rises with the retract. With Stock Color Thickness
+  the stock at the end is shaded by the material left, with the words
+  and legend under the readouts, as below. Each time is logged ("CAM player at 12.3 s of
   45.6: Pocket 1, move 12 of 40"); closing it takes the tool and the stock
   away ("CAM simulate closed").
 - **Simulate of some operations** (an operation's Browser row, with the

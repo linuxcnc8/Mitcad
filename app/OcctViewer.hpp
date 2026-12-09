@@ -3511,6 +3511,7 @@ private:
     int vertices = 0;
     int triangles = 0;
     bool remaining = false;
+    bool compared = false; // S6
   };
   std::vector<CamStockTileSize> m_camStockTileSizes;
   bool camStockShown() const;

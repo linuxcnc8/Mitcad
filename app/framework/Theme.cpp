@@ -377,6 +377,15 @@ const std::vector<RoleEntry>& roleTable() {
       MITCAD_ROLE(CamLeftThin, hex(0x4fb3bf), hex(0x6fd0db), View, CamLeftThin),
       MITCAD_ROLE(CamLeftThick, hex(0x5e35b1), hex(0x9575cd), View, CamLeftThick),
       MITCAD_ROLE(CamGouge, hex(0xd81b60), hex(0xff5c8d), View, CamGouge),
+      // The stock compared with the part (S6), placeholders until the
+      // colours are chosen: left teal, within a calm grey-sand, over
+      // violet, cut into the part pink (as CamGouge), not judged a pale
+      // grey; none of the status hues.
+      MITCAD_ROLE(CamCompareLeft, hex(0x2a9d8f), hex(0x5cc8bb), View, CamCompareLeft),
+      MITCAD_ROLE(CamCompareWithin, hex(0xc8c0b0), hex(0x9a948a), View, CamCompareWithin),
+      MITCAD_ROLE(CamCompareOver, hex(0x7e57c2), hex(0xa58ad8), View, CamCompareOver),
+      MITCAD_ROLE(CamCompareGouge, hex(0xd81b60), hex(0xff5c8d), View, CamCompareGouge),
+      MITCAD_ROLE(CamCompareNotJudged, hex(0xe6e6e6), hex(0x5a5a5a), View, CamCompareNotJudged),
       // Draft Analysis' classes (mitcad#2166): blue towards the pull,
       // raspberry where a face needs more draft, violet against the pull;
       // none of the status hues, each far in hue from the others.

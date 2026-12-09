@@ -283,6 +283,8 @@ void reservedHueTests() {
       ColorRole::PrintGap,    ColorRole::DraftPositive, ColorRole::DraftUnder, ColorRole::DraftNegative,
       ColorRole::SearchMatch, ColorRole::JointA,    ColorRole::JointB,     ColorRole::JointOrigin,
       ColorRole::CamStock,    ColorRole::CamLeftThin, ColorRole::CamLeftThick, ColorRole::CamGouge,
+      ColorRole::CamCompareLeft, ColorRole::CamCompareWithin, ColorRole::CamCompareOver, ColorRole::CamCompareGouge,
+      ColorRole::CamCompareNotJudged,
       ColorRole::Support,     ColorRole::DiscordFill,
       ColorRole::DeviationInside, ColorRole::DeviationNeutral, ColorRole::DeviationOutside,
       ColorRole::DeviationUnmeasured,

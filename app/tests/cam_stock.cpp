@@ -321,6 +321,70 @@ void logTests() {
         QStringLiteral("CAM remaining material: Setup 1: max 0.5, mean 0.125, gouge 0, beside 0, 2 place(s)"));
 }
 
+// The stock compared with the part (S6): class runs, each vertex its
+// node's class, a wall's vertices the class of the column above them, and
+// the log line.
+void compareTests() {
+  std::vector<unsigned char> classes(6, 0);
+  CHECK(mitcad::cam::applyClassRuns(QJsonArray{1, 2, 2, 3, 4, 1}, classes));
+  CHECK((classes == std::vector<unsigned char>{1, 1, 2, 2, 2, 4}));
+  CHECK(mitcad::cam::applyClassRuns(QJsonArray{0, -2, 5, 1, 0, -3}, classes));
+  CHECK(classes[2] == 5 && classes[1] == 1 && classes[3] == 2);
+  CHECK(!mitcad::cam::applyClassRuns(QJsonArray{9, 6}, classes));
+  CHECK(!mitcad::cam::applyClassRuns(QJsonArray{1, 7}, classes));
+  CHECK(!mitcad::cam::applyClassRuns(QJsonArray{1}, classes));
+
+  // A boss 5 mm high on a floor: the boss within (2), the floor cut (0)
+  // round it, but the boss's walls are its own: within, not stock.
+  const int n = 20;
+  const StockGrid grid = squareGrid(n, n, 0.5);
+  std::vector<float> boss(grid.nodes(), -5.0f);
+  std::vector<unsigned char> sorted(grid.nodes(), 1);
+  for (int j = 5; j <= 14; ++j) {
+    for (int i = 5; i <= 14; ++i) {
+      boss[static_cast<std::size_t>(j * n + i)] = 0.0f;
+      sorted[static_cast<std::size_t>(j * n + i)] = 2;
+    }
+  }
+  const std::vector<float> part(grid.nodes(), -5.0f);
+  const mitcad::cam::StockMesh mesh =
+      mitcad::cam::stockMesh(grid, boss, modelFrame(), &part, 0.01, 1.0, &sorted);
+  CHECK(mesh.compared && !mesh.remaining);
+  CHECK(mesh.log().endsWith(QStringLiteral("compared with the part")));
+  int walls = 0;
+  for (int v = 0; v < mesh.vertices(); ++v) {
+    const auto k = static_cast<std::size_t>(v);
+    const float x = mesh.points[k * 3];
+    const float y = mesh.points[k * 3 + 1];
+    const float z = mesh.points[k * 3 + 2];
+    const bool level = std::abs(mesh.normals[k * 3 + 2]) < 0.5f;
+    const bool onBoss = x >= 2.5f - 1e-4f && x <= 7.0f + 1e-4f && y >= 2.5f - 1e-4f && y <= 7.0f + 1e-4f;
+    if (level && std::abs(x - 2.0f) < 1e-4f && y > 3.0f && y < 6.5f && z < -4.0f) {
+      // A wall's foot beside the boss: the boss's class.
+      ++walls;
+      CHECK(mesh.shades[k] == 2.0f);
+    } else if (!level && z > -1.0f && onBoss) {
+      CHECK(mesh.shades[k] == 2.0f);
+    } else if (!level && z < -4.0f && !onBoss) {
+      CHECK(mesh.shades[k] == 1.0f);
+    }
+  }
+  CHECK(walls > 0);
+
+  const QJsonObject compare{
+      {QStringLiteral("leftover"), 0.5},
+      {QStringLiteral("tolerance"), 0.05},
+      {QStringLiteral("accuracy"), 0.065},
+      {QStringLiteral("report"),
+       QJsonObject{{QStringLiteral("worst_left"), QJsonObject{{QStringLiteral("value"), 1.25}}},
+                   {QStringLiteral("worst_gouge"), QJsonValue()},
+                   {QStringLiteral("worst_over"), QJsonObject{{QStringLiteral("value"), 0.1}}},
+                   {QStringLiteral("area"), QJsonObject{{QStringLiteral("not_judged"), 12.0}}}}}};
+  CHECK(mitcad::cam::compareLog(QStringLiteral("Setup 1"), compare) ==
+        QStringLiteral("CAM stock compare: Setup 1: leftover 0.5, tolerance 0.05, left 1.25, gouge none, over 0.1, "
+                       "not judged 12 mm2, accuracy 0.065"));
+}
+
 } // namespace
 
 int camStockTests() {
@@ -333,6 +397,7 @@ int camStockTests() {
   tileTests();
   frameTests();
   logTests();
+  compareTests();
   return failures;
 }
 MITCAD_UNIT_TEST(camStockTests);

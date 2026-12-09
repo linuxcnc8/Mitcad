@@ -10,6 +10,8 @@
 // inside it and the toolpaths over it. And each shown setup's work zero
 // (mitcad#2762): its labelled axes over everything, never picked.
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -59,9 +61,20 @@ struct StockPalette {
   QColor thick;
   QColor gouge;
 
+  // The classes compared with the part (S6), by cam::StockClass.
+  std::array<QColor, cam::kStockClasses> classes;
+
   explicit StockPalette(bool dark)
       : stock(viewColor(ColorRole::CamStock, dark)), thin(viewColor(ColorRole::CamLeftThin, dark)),
-        thick(viewColor(ColorRole::CamLeftThick, dark)), gouge(viewColor(ColorRole::CamGouge, dark)) {}
+        thick(viewColor(ColorRole::CamLeftThick, dark)), gouge(viewColor(ColorRole::CamGouge, dark)),
+        classes{viewColor(ColorRole::CamStock, dark),        viewColor(ColorRole::CamCompareLeft, dark),
+                viewColor(ColorRole::CamCompareWithin, dark), viewColor(ColorRole::CamCompareOver, dark),
+                viewColor(ColorRole::CamCompareGouge, dark),  viewColor(ColorRole::CamCompareNotJudged, dark)} {}
+
+  Quantity_Color ofClass(float shade) const {
+    const int c = std::clamp(static_cast<int>(std::lround(shade)), 0, cam::kStockClasses - 1);
+    return stockColor(classes[static_cast<std::size_t>(c)]);
+  }
 
   Quantity_Color of(float shade) const {
     if (shade < 0.0f) {
@@ -100,6 +113,10 @@ protected:
       const std::size_t k = static_cast<std::size_t>(v) * 3;
       const gp_Pnt point(m_mesh.points[k], m_mesh.points[k + 1], m_mesh.points[k + 2]);
       const gp_Dir normal(m_mesh.normals[k], m_mesh.normals[k + 1], m_mesh.normals[k + 2]);
+      if (m_mesh.compared) {
+        triangles->AddVertex(point, normal, palette.ofClass(m_mesh.shades[static_cast<std::size_t>(v)]));
+        continue;
+      }
       const float shade = m_mesh.remaining ? m_mesh.shades[static_cast<std::size_t>(v)] : 0.0f;
       triangles->AddVertex(point, normal, palette.of(shade));
     }
@@ -214,7 +231,7 @@ void OcctViewer::showCamStockTile(std::size_t tile, const cam::StockMesh& mesh) 
     m_context->Remove(shown, false);
     shown.Nullify();
   }
-  m_camStockTileSizes[tile] = {mesh.vertices(), mesh.triangleCount(), mesh.remaining};
+  m_camStockTileSizes[tile] = {mesh.vertices(), mesh.triangleCount(), mesh.remaining, mesh.compared};
   if (!mesh.empty()) {
     // Over the bodies, as the toolpaths are: the part is inside the stock,
     // and the stock as cut is what Simulate shows.
@@ -238,17 +255,20 @@ void OcctViewer::camStockChanged() {
   int vertices = 0;
   int triangles = 0;
   bool remaining = false;
+  bool compared = false;
   for (const CamStockTileSize& size : m_camStockTileSizes) {
     vertices += size.vertices;
     triangles += size.triangles;
     remaining = remaining || (size.triangles > 0 && size.remaining);
+    compared = compared || (size.triangles > 0 && size.compared);
   }
   const QString logged = triangles == 0 ? QStringLiteral("CAM stock overlay: none")
                                         : QStringLiteral("CAM stock overlay: %1 vertices, %2 triangles, %3")
                                               .arg(vertices)
                                               .arg(triangles)
-                                              .arg(remaining ? QStringLiteral("by the material left")
-                                                             : QStringLiteral("plain"));
+                                              .arg(compared    ? QStringLiteral("compared with the part")
+                                                   : remaining ? QStringLiteral("by the material left")
+                                                               : QStringLiteral("plain"));
   if (logged != m_loggedCamStock) {
     m_loggedCamStock = logged;
     qDebug().noquote() << logged;

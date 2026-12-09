@@ -1887,6 +1887,12 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   the nodes'), null where there is no material, `judged`, `beyond_reach`.
   `sim_bench` times it: on a million nodes the whole comparison takes
   0.1-0.6 s, a frame of play 6-13 ms.
+  In the player: **Display ▸ Stock Color ▸ Comparison** (the default;
+  Thickness is the material left at the end as before, Plain one colour)
+  colours the stock by these classes at every place, live while it
+  plays (a wall in the class of the column it is the side of), with
+  **Leftover Stock** and **Tolerance** in the dock, the legend and the
+  report in words (app/COMMANDS.md).
 - **Places** are `done` (moves of the program cut, in operation order)
   and `fraction` of the next; the answer's `tip` is the tool's tip there
   (work coordinates). The app turns a time into a place with
