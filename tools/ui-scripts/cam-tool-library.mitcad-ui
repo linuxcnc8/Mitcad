@@ -312,3 +312,27 @@ wait-log '^CAM setup panel: machine router-2-2$'
 expect-no-log '^CAM default machine added'
 key Escape
 wait-log '^Command New Setup cancelled'
+
+# 11. The Libraries window's Tools tab does Machines and Tools' table jobs
+#     (ML2): the design's last machine (Router 2's copy) shown, its tools
+#     copied from the Tools menu to Router 2 of the design.
+mark
+command tools.cam_tool_library
+focus-dialog '^Libraries$'
+wait-log '^CAM libraries opened on tools$'
+focus-widget camToolLibraryTree
+key End
+wait-log '^CAM tool library shows: design  router-2-2, [0-9]+ tools$'
+focus-widget camToolLibraryTable
+key ctrl+a
+button '.*' camToolLibraryMachineTools
+popup 'Copy to Machine/Router 2 (grbl)'
+wait-log '^CAM tools to router-2 \(This design\): [0-9]+ tool\(s\), [0-9]+ renumbered, 0 left out$'
+# What was renumbered, said.
+focus-dialog '^Libraries$'
+button '^OK$'
+wait-log '^CAM tools copied: [0-9]+ tool\(s\) from router-2-2 to router-2 \(This design\)$'
+wait-idle
+focus-dialog '^Libraries$'
+key Escape
+wait-log '^CAM tool library closed$'

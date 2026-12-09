@@ -10,6 +10,9 @@
 #include <utility>
 
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QMimeData>
 #include <QDialogButtonBox>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -48,6 +51,11 @@
 namespace mitcad {
 
 using namespace cammachines;
+
+namespace {
+// Machines and Tools' copied tools on the clipboard (CamToolTable.cpp).
+QString toolsMime() { return QStringLiteral("application/x-mitcad-cam-tools"); }
+} // namespace
 
 namespace {
 
@@ -322,6 +330,13 @@ CamToolLibraryDialog::CamToolLibraryDialog(CamMachinesDialog::Host host, QWidget
   m_remove = button("camToolLibraryRemove", tr("Remove from Crib"), tr("Takes the selected tools out of the crib"));
   m_updateDesign = button("camToolLibraryUpdateDesign", tr("Update from Crib…"),
                           tr("Shows what changed in the crib and updates the design's tools when you agree"));
+  // The machine tool table's jobs (ML2: what Machines and Tools did).
+  m_machineTools = button("camToolLibraryMachineTools", tr("Tools"),
+                          tr("Duplicate, copy, paste, copy or move to another machine, renumber, import and export"));
+  m_machineToolsMenu = new QMenu(m_machineTools);
+  m_machineToolsMenu->setObjectName(QStringLiteral("camToolLibraryMachineToolsMenu"));
+  connect(m_machineToolsMenu, &QMenu::aboutToShow, this, [this] { fillMachineToolsMenu(m_machineToolsMenu); });
+  m_machineTools->setMenu(m_machineToolsMenu);
   buttons->addStretch(1);
   rightLayout->addLayout(buttons);
   m_status = new QLabel;
@@ -828,6 +843,7 @@ void CamToolLibraryDialog::updateButtons() {
     b->setVisible(crib);
   }
   m_updateDesign->setVisible(design);
+  m_machineTools->setVisible(crib || design);
   m_editTool->setEnabled(one);
   m_duplicateTool->setEnabled(any);
   m_deleteTool->setEnabled(any);
@@ -1415,6 +1431,15 @@ void CamToolLibraryDialog::copyTools() {
   if (items.isEmpty()) {
     return;
   }
+  // A crib's or a design machine's tools also as Machines and Tools copies
+  // them (the clipboard, with their numbers): pasted into any crib or
+  // design machine.
+  if (CamMachinesDialog* table = machineTable()) {
+    table->copyGiven();
+  } else if (QApplication::clipboard()->mimeData() != nullptr &&
+             QApplication::clipboard()->mimeData()->hasFormat(toolsMime())) {
+    QApplication::clipboard()->clear();
+  }
   m_copied = items;
   qInfo().noquote() << QStringLiteral("CAM tool library: copied %1 tool(s) from %2 %3")
                            .arg(items.size())
@@ -1424,6 +1449,15 @@ void CamToolLibraryDialog::copyTools() {
 }
 
 void CamToolLibraryDialog::pasteTools() {
+  // Tools a crib or design machine copied: into the crib or design machine
+  // shown, as Machines and Tools pastes them.
+  const QMimeData* clip = QApplication::clipboard()->mimeData();
+  if (clip != nullptr && clip->hasFormat(toolsMime())) {
+    if (CamMachinesDialog* table = machineTable()) {
+      table->pasteGiven();
+      return;
+    }
+  }
   if (m_copied.isEmpty()) {
     tell(tr("Copy tools first (Ctrl+C), then Paste them into a machine under This Design."));
     return;
@@ -1458,6 +1492,12 @@ void CamToolLibraryDialog::tableMenu(const QPoint& at) {
       into->addAction(name.isEmpty() ? id : name, this, [this, id, rows] { addToDesign(id, toolsForDesign(rows)); });
     }
     into->setEnabled(!rows.isEmpty() && !into->isEmpty());
+  }
+  if (m_shown.kind == QStringLiteral("crib") || m_shown.kind == QStringLiteral("design")) {
+    menu.addSeparator();
+    QMenu* more = menu.addMenu(tr("Tools"));
+    more->setObjectName(QStringLiteral("camToolLibraryMachineToolsSub"));
+    fillMachineToolsMenu(more);
   }
   menu.exec(m_table->viewport()->mapToGlobal(at));
 }
@@ -1956,6 +1996,39 @@ bool CamToolLibraryDialog::eventFilter(QObject* watched, QEvent* event) {
     const QTreeWidgetItem* over = m_tree->itemAt(drag->position().toPoint());
     const bool onCrib = drag->source() == m_table && m_shown.kind == QStringLiteral("library") && over != nullptr &&
                         over->data(0, kNodeKind).toString() == QStringLiteral("crib");
+    // A crib's or design machine's tools onto another crib (copied, moved
+    // with Shift), or moved with Shift onto a design machine (ML2).
+    const bool fromMachine = m_shown.kind == QStringLiteral("crib") || m_shown.kind == QStringLiteral("design");
+    const bool shift = (drag->modifiers() & Qt::ShiftModifier) != 0;
+    const QString overKind = over != nullptr ? over->data(0, kNodeKind).toString() : QString();
+    const bool overShown = over != nullptr && overKind == m_shown.kind &&
+                           over->data(0, kNodeId).toString() == m_shown.id &&
+                           over->data(0, kNodeLibrary).toString() == m_shown.library;
+    const bool transfer = drag->source() == m_table && fromMachine && !overShown &&
+                          (overKind == QStringLiteral("crib") || (overKind == QStringLiteral("design") && shift));
+    if (transfer && event->type() != QEvent::DragEnter) {
+      drag->setDropAction(shift ? Qt::MoveAction : Qt::CopyAction);
+      drag->accept();
+      if (event->type() == QEvent::Drop) {
+        const QString library = overKind == QStringLiteral("design") ? QString() : over->data(0, kNodeLibrary).toString();
+        const QString machine = over->data(0, kNodeId).toString();
+        const QList<int> numbers = selectedNumbers();
+        QMetaObject::invokeMethod(
+            this,
+            [this, library, machine, numbers, shift] {
+              if (CamMachinesDialog* table = machineTable()) {
+                table->actFor(m_shown.id, numbers);
+                qInfo().noquote() << QStringLiteral("CAM tool library: %1 %2 tool(s) to %3 %4")
+                                         .arg(shift ? QStringLiteral("move") : QStringLiteral("copy"))
+                                         .arg(numbers.size())
+                                         .arg(library.isEmpty() ? QStringLiteral("design") : library, machine);
+                table->transferTo(library, machine, shift);
+              }
+            },
+            Qt::QueuedConnection);
+      }
+      return true;
+    }
     // Any tools onto a machine of This Design (not the one shown).
     const bool onDesign = drag->source() == m_table && over != nullptr &&
                           over->data(0, kNodeKind).toString() == QStringLiteral("design") &&
@@ -2207,13 +2280,62 @@ void CamToolLibraryDialog::importTools() {
            .arg(QFileInfo(path).fileName(), text(entry, "name")));
 }
 
+QList<int> CamToolLibraryDialog::selectedNumbers() const {
+  QList<int> numbers;
+  for (int row : selectedRows()) {
+    numbers << m_rows.at(row).toObject().value(QStringLiteral("tool")).toObject().value(QStringLiteral("number")).toInt();
+  }
+  return numbers;
+}
+
+CamMachinesDialog* CamToolLibraryDialog::machineTable() {
+  const bool design = m_shown.kind == QStringLiteral("design");
+  if (!design && m_shown.kind != QStringLiteral("crib")) {
+    return nullptr;
+  }
+  CamMachinesDialog*& table = design ? m_designTable : m_cribTable;
+  if (table == nullptr) {
+    CamMachinesDialog::Host host = m_host;
+    host.library = design ? QString() : m_shown.library;
+    table = new CamMachinesDialog(host, this);
+    table->embedInLibraries();
+    table->hide();
+    // Its messages carry this window's title.
+    table->setWindowTitle(window()->windowTitle());
+    // What the table changed shows here at once.
+    connect(table, &CamMachinesDialog::toolsChanged, this, [this] { refresh(); });
+  } else if (!design) {
+    table->showLibrary(m_shown.library);
+  }
+  table->actFor(m_shown.id, selectedNumbers());
+  return table;
+}
+
+void CamToolLibraryDialog::fillMachineToolsMenu(QMenu* menu) {
+  menu->clear();
+  if (CamMachinesDialog* table = machineTable()) {
+    table->fillToolsMenu(menu);
+  }
+}
+
 void CamToolLibraryDialog::showCrib(const QString& library, const QString& machine) {
   m_shown = {QStringLiteral("crib"), library, machine};
   refresh();
 }
 
+void CamToolLibraryDialog::reject() {
+  if (m_embedded) {
+    if (auto* outer = qobject_cast<QDialog*>(window()); outer != nullptr && outer != this) {
+      outer->reject();
+    }
+    return;
+  }
+  QDialog::reject();
+}
+
 void CamToolLibraryDialog::embedInLibraries() {
   setWindowFlags(Qt::Widget);
+  m_embedded = true;
   for (QDialogButtonBox* box : findChildren<QDialogButtonBox*>(Qt::FindDirectChildrenOnly)) {
     box->hide();
   }

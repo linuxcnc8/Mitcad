@@ -695,8 +695,19 @@ void CamMachinesDialog::refresh() {
   showMachine();
 }
 
+void CamMachinesDialog::reject() {
+  if (m_embedded) {
+    if (auto* outer = qobject_cast<QDialog*>(window()); outer != nullptr && outer != this) {
+      outer->reject();
+    }
+    return;
+  }
+  QDialog::reject();
+}
+
 void CamMachinesDialog::embedInLibraries() {
   setWindowFlags(Qt::Widget);
+  m_embedded = true;
   // The tools are the Tools tab's.
   for (QWidget* w : std::initializer_list<QWidget*>{m_search, m_shapeFilter, m_count, m_tools, m_addTool, m_editTool,
                                                      m_deleteTool, m_moreTools}) {

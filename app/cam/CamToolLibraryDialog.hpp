@@ -67,10 +67,16 @@ public:
   // As the Libraries window's Tools tab: no Close button of its own.
   void embedInLibraries();
 
+public:
+  // Inside the Libraries window, Escape and Close close that window, not
+  // this tab.
+  void reject() override;
+
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+  bool m_embedded = false; // a tab of the Libraries window (embedInLibraries)
   // A node of the tree: `kind` "library" (a standard library), "crib" (a
   // library machine) or "design" (a machine of the design); empty for a
   // heading. `library` "user" or "project" (none for the design's).
@@ -133,6 +139,12 @@ private:
   void addToDesign(const QString& machine, const QJsonArray& items);
   void copyTools();
   void pasteTools();
+  // The machine shown (a crib or the design's) as Machines and Tools'
+  // table works on it, the selected tools given; none in a library view.
+  CamMachinesDialog* machineTable();
+  // The selected rows' tool numbers (crib, design).
+  QList<int> selectedNumbers() const;
+  void fillMachineToolsMenu(QMenu* menu);
   void tableMenu(const QPoint& at);
   // Tool cribs.
   void editCribTool();
@@ -207,6 +219,12 @@ private:
   QMenu* m_backMenu = nullptr;
   QPushButton* m_remove = nullptr;
   QPushButton* m_updateDesign = nullptr;
+  // Crib and design views (ML2): the machine tool table's jobs (Machines
+  // and Tools' table, kept hidden: `machineTable`) in a Tools menu.
+  QPushButton* m_machineTools = nullptr;
+  QMenu* m_machineToolsMenu = nullptr;
+  CamMachinesDialog* m_designTable = nullptr;
+  CamMachinesDialog* m_cribTable = nullptr;
   QLabel* m_status = nullptr;
 };
 
