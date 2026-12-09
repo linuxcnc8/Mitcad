@@ -195,6 +195,8 @@ fn finishing_program() -> (Program, Toolpath) {
             finishing_stepdowns: None,
             finish_at_final_depth: false,
             order_by_depth: false,
+            lead_out: None,
+            entry_points: Vec::new(),
         },
         &tool,
     )

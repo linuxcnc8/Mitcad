@@ -169,6 +169,8 @@ mod tests {
             finishing_stepdowns: None,
             finish_at_final_depth: false,
             order_by_depth: false,
+            lead_out: None,
+            entry_points: Vec::new(),
         };
         let mut program = Program::new("Plate", 15.0);
         for (name, path) in [

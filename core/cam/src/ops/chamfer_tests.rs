@@ -40,6 +40,8 @@ fn op(edges: Vec<ChamferEdge>, width: f64, tip_offset: f64) -> ChamferOp {
         clearance: 0.0,
         lead: None,
         extension: 0.0,
+        lead_out: None,
+        entry_points: Vec::new(),
     }
 }
 
@@ -232,6 +234,7 @@ fn an_open_edge_breaks_its_own_corners_but_not_a_neighbour_in_its_corner() {
     led.lead = Some(Lead {
         radius: 3.0,
         length: 0.0,
+        kind: crate::ops::contour::LeadKind::Arc,
     });
     let alone = sections(&led, &tool, &[(block.clone(), 0.0)]);
     let r = chamfer(&led, &tool, &alone);
@@ -331,4 +334,42 @@ fn json_defaults() {
     assert_eq!(o.tip_offset, 0.0);
     assert_eq!(o.clearance, 0.0);
     assert!(o.lead.is_none());
+}
+
+#[test]
+fn entry_positions_start_each_edge_loop_at_its_own_height() {
+    // LK5a: a point for each closed edge, each at its own height; a point
+    // by an open edge is not used.
+    let tool = mill(90.0, 0.0, 12.0);
+    let high = Contour::rectangle([0.0, 0.0], [10.0, 10.0]);
+    let low = Contour::circle([30.0, 5.0], 4.0);
+    let mut o = op(
+        vec![
+            edge(low, -5.0, Side::Inside),
+            edge(high, 0.0, Side::Outside),
+        ],
+        0.5,
+        0.2,
+    );
+    o.entry_points = vec![[5.0, -5.0], [30.0, 3.0]];
+    let p = chamfer(&o, &tool, &[]).unwrap();
+    // The tool centre 0.2 out from the edge: below the square's bottom
+    // side's middle, and inside the hole below its centre.
+    let high_start = at(&p, -0.7)[0];
+    assert!((high_start[0] - 5.0).abs() < 1e-6 && (high_start[1] + 0.2).abs() < 1e-6);
+    let low_start = at(&p, -5.7)[0];
+    assert!(
+        (low_start[0] - 30.0).abs() < 1e-6 && low_start[1] < 5.0,
+        "{low_start:?}"
+    );
+    assert!(unused_chamfer_entry_positions(&o).is_empty());
+    let mut open = op(
+        vec![edge(line([0.0, 0.0], [20.0, 0.0]), 0.0, Side::Outside)],
+        0.5,
+        0.2,
+    );
+    open.entry_points = vec![[10.0, -3.0]];
+    let unused = unused_chamfer_entry_positions(&open);
+    assert_eq!(unused.len(), 1);
+    assert!(unused[0].1.contains("open edge"));
 }

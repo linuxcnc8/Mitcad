@@ -65,6 +65,33 @@ pub struct ChamferOp {
     /// How far an open edge runs on past each end (mm).
     #[serde(default)]
     pub extension: f64,
+    /// The lead out when it differs from the lead in (LK5a, as a
+    /// contour's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_out: Option<Lead>,
+    /// Entry Positions (LK5a, as a contour's): each point for the closed
+    /// edge loop it is nearest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entry_points: Vec<[f64; 2]>,
+}
+
+/// The entry positions (LK5a) a 2D Chamfer does not use, each with why:
+/// one nearest an open edge (it starts at its end).
+pub fn unused_chamfer_entry_positions(op: &ChamferOp) -> Vec<([f64; 2], &'static str)> {
+    op.entry_points
+        .iter()
+        .filter_map(|&p| {
+            let nearest = op.edges.iter().min_by(|a, b| {
+                a.contour
+                    .distance_to(p)
+                    .total_cmp(&b.contour.distance_to(p))
+            })?;
+            (!nearest.contour.closed).then_some((
+                p,
+                "Entry position not used: an open edge starts at its end.",
+            ))
+        })
+        .collect()
 }
 
 /// The cone of a chamfer mill: its half angle (radians), its tip's radius
@@ -249,6 +276,23 @@ pub fn chamfer(op: &ChamferOp, tool: &Tool, part: &[PartLevel]) -> Result<Toolpa
             finishing_stepdowns: None,
             finish_at_final_depth: false,
             order_by_depth: false,
+            lead_out: op.lead_out,
+            // The points nearest an edge of this height.
+            entry_points: op
+                .entry_points
+                .iter()
+                .copied()
+                .filter(|&p| {
+                    op.edges
+                        .iter()
+                        .min_by(|a, b| {
+                            a.contour
+                                .distance_to(p)
+                                .total_cmp(&b.contour.distance_to(p))
+                        })
+                        .is_some_and(|e| (e.top - top).abs() < 1e-6)
+                })
+                .collect(),
         };
         let path = contour_with_part(&contour_op, &proxy, &[])?;
         if !part.is_empty() {

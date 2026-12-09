@@ -16,7 +16,9 @@ use crate::CamError;
 use crate::geom::POS_EPS;
 use crate::tool::{Cutting, Tool, ToolShape};
 
-pub use chamfer::{ChamferEdge, ChamferOp, chamfer, chamfer_check_heights};
+pub use chamfer::{
+    ChamferEdge, ChamferOp, chamfer, chamfer_check_heights, unused_chamfer_entry_positions,
+};
 pub use contour::{ContourOp, Side, contour};
 pub use drill::{DrillOp, drill};
 pub use face::{FaceOp, face};
@@ -31,7 +33,7 @@ pub mod rest;
 
 pub use adaptive::{Adaptive, adaptive_face, adaptive_pocket, engagement};
 pub use contour::ContourRamp;
-pub use contour::{Lead, TabLayout, Tabs};
+pub use contour::{Lead, LeadKind, TabLayout, Tabs, unused_entry_positions};
 // The leads and the extension checked against the part (mitcad#3079).
 pub use contour::{PART_TOLERANCE, PartLevel, contour_with_part};
 pub use entry::{Entry, EntryUsed};
