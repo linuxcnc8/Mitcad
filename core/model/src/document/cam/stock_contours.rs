@@ -289,11 +289,18 @@ fn stray(
                 .iter()
                 .any(|i| i.contains(q) || i.distance_to(q) < tolerance)
     };
-    if let Some(q) = part.standing(bottom).into_iter().find(|&q| inside(q, 1e-3)) {
+    // The outline's lines stand for curved walls within their tolerance,
+    // and the mesh's points for the faces within its deviation: a point
+    // of a curved wall can be that far inside the outline it bounds.
+    let off_mesh = 2.0 * CAM_SURFACE_DEVIATION + 1e-3;
+    if let Some(q) = part
+        .standing(bottom)
+        .into_iter()
+        .find(|&q| inside(q, off_mesh))
+    {
         return Some(q);
     }
     let (lo, hi) = region.outer.bounds()?;
-    let off_mesh = 2.0 * CAM_SURFACE_DEVIATION + 1e-3;
     let above = |p: [f64; 3]| {
         (p[2] > bottom + 1e-4 && inside([p[0], p[1]], off_mesh)).then_some([p[0], p[1]])
     };
@@ -500,8 +507,13 @@ fn extend(
                 (end, [-start[0], -start[1]])
             }
         };
-        for (p, d) in [(pa, da), (pb, db)] {
-            if d[0] * normal[0] + d[1] * normal[1] <= 1e-6 {
+        let (ea, eb) = (to_box(pa, da, far), to_box(pb, db, far));
+        // An extension turned back across the open side runs into the
+        // pocket, unless it never enters it: from an end on the stock's
+        // edge, Closest Boundary runs straight out of the stock whichever
+        // way the open side faces.
+        for (p, d, e) in [(pa, da, ea), (pb, db, eb)] {
+            if d[0] * normal[0] + d[1] * normal[1] <= 1e-6 && enters(outer, p, e) {
                 return Err(Refusal {
                     message: "An end of the open side's extension runs back into the pocket: \
                               try another Extension Method.",
@@ -509,7 +521,6 @@ fn extend(
                 });
             }
         }
-        let (ea, eb) = (to_box(pa, da, far), to_box(pb, db, far));
         // The extensions must not cross the walls.
         for (p, e) in [(pa, ea), (pb, eb)] {
             let steps = (chord(p, e) / 0.25).ceil().max(1.0) as usize;
@@ -550,6 +561,17 @@ fn extend(
         });
     }
     Ok(c)
+}
+
+/// Whether the extension from `p` (on the outline) to `e` passes inside
+/// the outline, past its first tenth of a millimetre.
+fn enters(outer: &Contour, p: [f64; 2], e: [f64; 2]) -> bool {
+    let steps = (chord(p, e) / 0.25).ceil().max(1.0) as usize;
+    (1..=steps).any(|k| {
+        let t = k as f64 / steps as f64;
+        let q = [p[0] + (e[0] - p[0]) * t, p[1] + (e[1] - p[1]) * t];
+        chord(q, p) > 0.1 && outer.contains(q) && outer.distance_to(q) > 1e-3
+    })
 }
 
 /// Why an open pocket's outline cannot be extended, in words, and the
@@ -654,3 +676,7 @@ fn box_corners_between(a: [f64; 2], b: [f64; 2], bx: [[f64; 2]; 2]) -> Vec<[f64;
     corners.sort_by(|x, y| x.0.total_cmp(&y.0));
     corners.into_iter().map(|(_, c)| c).collect()
 }
+
+#[cfg(test)]
+#[path = "stock_contours_tests.rs"]
+mod stock_contours_tests;

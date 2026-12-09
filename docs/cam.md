@@ -1003,8 +1003,13 @@ floor.
   finishing passes, finish feed and order by step as a pocket's.
   Refused besides: no boss nor wall at all, boss areas at different
   heights without a bottom, the part standing above the bottom inside
-  an open area but its islands (that place shown), an extension that
-  runs back into the pocket, crosses its walls or the other end's.
+  an open area but its islands (that place shown; a wall's point counts
+  only farther inside than the outline's and the mesh's tolerances, as a
+  curved wall's lines may stand that far off it), an extension that
+  runs back into the pocket (turned back across the open side and
+  entering it: from an end on the stock's edge, `closest_boundary` runs
+  straight out whichever way the open side faces), crosses its walls or
+  the other end's.
   Adaptive clearing clears the same areas from outside the stock in by
   its fronts (see "Adaptive clearing" below, GitHub #1110).
 
