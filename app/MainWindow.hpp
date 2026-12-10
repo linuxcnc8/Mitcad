@@ -4481,6 +4481,9 @@ private:
   // A new pattern's setup and operations for the Pattern panel's init
   // (patternCamOperations), taken and cleared there.
   QJsonObject m_camPatternStart;
+  // The same from the CAM operations selected in the Browser (New Pattern
+  // on the toolbar); empty when none can go in a new pattern.
+  QJsonObject camPatternSelection() const;
   QVector<QPair<QString, QString>> camRouterEdges() const;
   // Nest Parts… and Export Nest PDF… (mitcad#3362, cam/MainWindowCamNest.cpp,
   // app/COMMANDS.md "Nest Parts"): the parts laid out on stock sheets with

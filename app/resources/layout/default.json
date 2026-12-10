@@ -642,6 +642,7 @@
           "group": "SETUP",
           "entries": [
             {"command": "make.cam_setup", "button": true},
+            "make.cam_pattern",
             "make.cam_machines",
             {"command": "tools.cam_tool_library", "button": true},
             "make.cam_nest_parts",

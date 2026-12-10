@@ -4037,16 +4037,16 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
   def.inputs.append(valueInput(QStringLiteral("retract"), tr("Retract Height"), ValueKind::Length, QString())
                         .withAutoFromModel(worked("retract"))
                         .withAutoSource(source("retract"))
-                        .withTooltip(tr("Where the tool lifts between cuts, and rapids end before a cut unless a "
-                                        "Feed Height is set; empty: a little above the top")));
+                        .withTooltip(tr("Where the tool lifts between cuts (rapids end here without a Feed Height); "
+                                        "empty: just above the top")));
   // Feed Height (LK4a): rapid down to here, then feed; Drill keeps its
   // own (its retract is the cycle's R plane).
   if (!drill) {
     def.inputs.append(valueInput(QStringLiteral("feed_height"), tr("Feed Height"), ValueKind::Length, QString())
                           .withAutoFromModel(worked("feed_height"))
                           .withAutoSource(source("feed_height"))
-                          .withTooltip(tr("Rapids come down to here, then the tool feeds; between the top and the "
-                                          "Retract Height; empty: the Retract Height")));
+                          .withTooltip(tr("Rapids end here, then the tool feeds; between the top and the Retract Height; "
+                                          "empty: Retract Height")));
   }
   // The speeds and feeds calculator: the stock material it works out for
   // (the setup's when none is chosen) and Calculate…, which fills in the
@@ -4436,8 +4436,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     };
     def.inputs.append(choiceInput(QStringLiteral("drill_cycle"), tr("Cycle Type"), cycles, QStringLiteral("drill"))
                           .withHeading(tr("Drilling"))
-                          .withTooltip(tr("Auto: a spot drill spots; otherwise by the hole's depth: up to 1 x the "
-                                          "diameter in one go, up to 4 x chip breaking, deeper full retract")));
+                          .withTooltip(tr("Auto: spot drill spots; others by depth: 1 x dia. in one go, 4 x chip breaking, "
+                                          "deeper full retract")));
     def.inputs.append(valueInput(QStringLiteral("drill_dwell"), tr("Dwelling Period"), ValueKind::Unitless, QString())
                           .withVisible(cycleIs({"spot", "dwell"}))
                           .withTooltip(tr("Seconds at the bottom of each hole (G82); needed for Counterboring")));

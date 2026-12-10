@@ -18,7 +18,7 @@ fn linear(count: u32, spacing: f64) -> Pattern {
             count,
             spacing,
         },
-        order: PatternOrder::ByTool,
+        order: PatternOrder::ByOperation,
         skipped: Vec::new(),
         work_offsets: false,
     }
@@ -93,7 +93,7 @@ fn linear_and_grid_copies_are_numbered_row_by_row_and_skipped_by_number() {
             count2: 2,
             spacing2: 30.0,
         },
-        order: PatternOrder::ByPart,
+        order: PatternOrder::PreserveOrder,
         skipped: vec![2, 6],
         work_offsets: false,
     };
@@ -194,7 +194,7 @@ fn a_shifted_toolpath_moves_its_arcs_cycles_and_keeps_its_dwells() {
 }
 
 #[test]
-fn by_tool_cuts_each_member_on_every_copy_and_links_copies_at_the_safe_height() {
+fn by_operation_cuts_each_member_on_every_copy_and_links_copies_at_the_safe_height() {
     let members = [square("Contour 1", 1), square("Pocket 1", 2)];
     let ops = expand(&members, &linear(3, 50.0), 25.0, 1).unwrap();
     assert_eq!(
@@ -237,10 +237,10 @@ fn by_tool_cuts_each_member_on_every_copy_and_links_copies_at_the_safe_height() 
 }
 
 #[test]
-fn by_part_cuts_every_member_on_one_copy_before_the_next_and_skips() {
+fn preserve_order_cuts_every_member_on_one_copy_before_the_next_and_skips() {
     let members = [square("Contour 1", 1), square("Pocket 1", 2)];
     let mut p = linear(3, 50.0);
-    p.order = PatternOrder::ByPart;
+    p.order = PatternOrder::PreserveOrder;
     p.skipped = vec![2];
     let ops = expand(&members, &p, 25.0, 1).unwrap();
     assert_eq!(

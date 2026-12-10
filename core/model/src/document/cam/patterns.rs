@@ -272,7 +272,7 @@ impl<K: Kernel> Document<K> {
                 }
             }
             for id in ids {
-                // After the last of its copies (by part: the pattern's end).
+                // After the last of its copies (preserve order: the pattern's end).
                 let last = places
                     .iter()
                     .rposition(|p| p.id == id)

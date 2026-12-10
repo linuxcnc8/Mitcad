@@ -4,8 +4,10 @@
 // puts some of a mill setup's operations (Pattern… on their Browser rows) in
 // a new pattern, or edits a pattern (its Browser row's Edit). The copies go
 // along the setup's work X or Y, the spacing left empty the stock's size
-// plus 10 mm (shown in the empty field), cut by tool (each operation on every
-// copy before the next) unless By Part; a second direction makes a grid.
+// plus 10 mm (shown in the empty field), Order by Operation (each operation
+// on every copy before the next) unless Preserve Order (every operation on
+// a copy before the next copy); a second direction makes a grid.
+// New Pattern on the CNC tab's Setup group takes the operations selected in the Browser.
 // It picks nothing in the view. OK runs cam_setup_edit with the setup's
 // patterns, one undo step; the model refuses in words what cannot be cut.
 //
@@ -25,6 +27,8 @@
 
 #include "../commands/CommandSupport.hpp"
 #include "../framework/Command.hpp"
+#include "../browser/BrowserController.hpp"
+#include "../browser/BrowserPanel.hpp"
 #include "../framework/CommandRegistry.hpp"
 #include "CamPatterns.hpp"
 
@@ -33,8 +37,8 @@
 [[maybe_unused]] static const char* const kMainWindowCamPatternChoiceNames[] = {
     QT_TRANSLATE_NOOP("Choice", "Along X"),  QT_TRANSLATE_NOOP("Choice", "Along Y"),
     QT_TRANSLATE_NOOP("Choice", "Along −X"), QT_TRANSLATE_NOOP("Choice", "Along −Y"),
-    QT_TRANSLATE_NOOP("Choice", "As Set"),   QT_TRANSLATE_NOOP("Choice", "By Tool"),
-    QT_TRANSLATE_NOOP("Choice", "By Part"),
+    QT_TRANSLATE_NOOP("Choice", "As Set"),   QT_TRANSLATE_NOOP("Choice", "Order by Operation"),
+    QT_TRANSLATE_NOOP("Choice", "Preserve Order"),
 };
 
 namespace mitcad {
@@ -140,7 +144,7 @@ void loadSpacing(CommandState& state, const QString& id, const QJsonValue& value
 // (and the input it is about) when not complete.
 QJsonObject patternFields(const CommandState& state, QString* why, QString* input) {
   if (setupOf(state).isEmpty() || operationsOf(state).isEmpty()) {
-    *why = MainWindow::tr("Select operations of a milling setup in the Browser, then Pattern… in their menu.");
+    *why = MainWindow::tr("Select operations of a milling setup in the Browser (none in a pattern), then New Pattern.");
     return {};
   }
   QJsonObject pattern = editedOf(state);
@@ -195,8 +199,8 @@ QJsonObject patternFields(const CommandState& state, QString* why, QString* inpu
     }
   }
   pattern.insert(QStringLiteral("kind"), kind);
-  if (state.choice(QStringLiteral("order")) == QStringLiteral("by_part")) {
-    pattern.insert(QStringLiteral("order"), QStringLiteral("by_part"));
+  if (state.choice(QStringLiteral("order")) == QStringLiteral("preserve_order")) {
+    pattern.insert(QStringLiteral("order"), QStringLiteral("preserve_order"));
   } else {
     pattern.remove(QStringLiteral("order"));
   }
@@ -231,7 +235,7 @@ QJsonObject patternFields(const CommandState& state, QString* why, QString* inpu
 CommandDef MainWindow::camPatternCommand() {
   CommandDef def;
   def.id = QStringLiteral("make.cam_pattern");
-  def.name = tr("Pattern");
+  def.name = tr("New Pattern");
   def.icon = QStringLiteral("rectangular-pattern");
   def.tooltip = tr("Cuts operations again at more places: several parts from one program");
   def.keywords = {QStringLiteral("cam"),     QStringLiteral("cnc"),    QStringLiteral("toolpath"),
@@ -247,9 +251,14 @@ CommandDef MainWindow::camPatternCommand() {
             InputNote note;
             const QStringList names = operationNames(state);
             note.text = names.isEmpty()
-                            ? MainWindow::tr("Select operations of a milling setup in the Browser, then Pattern… in "
-                                             "their menu.")
+                            ? MainWindow::tr("Select operations of a milling setup in the Browser (none in a pattern), "
+                                             "then New Pattern.")
                             : names.join(QStringLiteral(", "));
+            // What is not in the pattern is cut
+            // once; said plainly, not a warning (the user, 2026-12-10).
+            if (!names.isEmpty()) {
+              note.notice = MainWindow::tr("Operations outside the pattern cut the first part only.");
+            }
             return note;
           },
           {}, tr("Operations")),
@@ -276,12 +285,12 @@ CommandDef MainWindow::camPatternCommand() {
             return autoSpacing(state, context, QStringLiteral("direction2"), "direction2");
           })
           .withVisible(shownWithSecond),
-      choiceInput(QStringLiteral("order"), tr("Order"),
-                  {{QStringLiteral("by_tool"), QStringLiteral("By Tool")},
-                   {QStringLiteral("by_part"), QStringLiteral("By Part")}},
-                  QStringLiteral("by_tool"))
+      choiceInput(QStringLiteral("order"), tr("Operation Order"),
+                  {{QStringLiteral("by_operation"), QStringLiteral("Order by Operation")},
+                   {QStringLiteral("preserve_order"), QStringLiteral("Preserve Order")}},
+                  QStringLiteral("by_operation"))
           .withHeading(tr("More"))
-          .withTooltip(tr("By Tool: each operation on all copies, fewest tool changes; By Part: a whole copy, then the next")),
+          .withTooltip(tr("By operation: each operation on all copies, then the next; Preserve: a whole copy, then the next")),
       textInput(QStringLiteral("skipped"), tr("Skipped Copies"))
           .withTooltip(tr("Copies not cut, by number (like 3, 5): numbered along Direction 1, row by row along "
                           "Direction 2")),
@@ -311,9 +320,10 @@ CommandDef MainWindow::camPatternCommand() {
       state.setText(QStringLiteral("count2"), QString::number(kind.value(QStringLiteral("count2")).toInt(2)));
       loadSpacing(state, QStringLiteral("spacing2"), kind.value(QStringLiteral("spacing2")), context);
     }
-    state.setChoice(QStringLiteral("order"), pattern.value(QStringLiteral("order")).toString() == QStringLiteral("by_part")
-                                                 ? QStringLiteral("by_part")
-                                                 : QStringLiteral("by_tool"));
+    state.setChoice(QStringLiteral("order"),
+                    pattern.value(QStringLiteral("order")).toString() == QStringLiteral("preserve_order")
+                        ? QStringLiteral("preserve_order")
+                        : QStringLiteral("by_operation"));
     state.setText(QStringLiteral("skipped"),
                   cam::skippedCopiesText(pattern.value(QStringLiteral("skipped")).toArray()));
     state.setChecked(QStringLiteral("work_offsets"), pattern.value(QStringLiteral("work_offsets")).toBool());
@@ -322,6 +332,11 @@ CommandDef MainWindow::camPatternCommand() {
   // operations patternCamOperations left; started any other way, none (the
   // panel says how).
   def.init = [this](CommandState& state, const CommandContext&) {
+    // From the toolbar or the search: the CAM operations selected in the
+    // Browser (one mill setup's, in its order).
+    if (m_camPatternStart.isEmpty()) {
+      m_camPatternStart = camPatternSelection();
+    }
     const QJsonObject place = m_camPatternStart;
     m_camPatternStart = QJsonObject();
     state.setObject(kSetup, place.value(QStringLiteral("setup")).toObject());
@@ -389,6 +404,43 @@ bool MainWindow::acceptCamPattern(const CommandState& state) {
                                 made.value(QStringLiteral("name")).toString(), str(setup, "name"),
                                 operationNames(state).join(QStringLiteral(", ")), cam::patternWords(made));
   return true;
+}
+
+QJsonObject MainWindow::camPatternSelection() const {
+  if (m_controller == nullptr || m_controller->browser() == nullptr) {
+    return {};
+  }
+  // The operations selected, those of the first one's setup.
+  QString setupId;
+  QList<int> picked;
+  for (const BrowserNode& node : m_controller->browser()->selectedNodes()) {
+    if (node.type != BrowserNode::Type::CamOperation) {
+      continue;
+    }
+    if (setupId.isEmpty()) {
+      setupId = node.camSetup;
+    }
+    if (node.camSetup == setupId) {
+      picked.append(node.uid.toInt());
+    }
+  }
+  const QJsonObject setup = m_snapshot.camSetup(setupId.toInt());
+  if (picked.isEmpty() || setup.isEmpty() || setup.value(QStringLiteral("turning")).toBool()) {
+    return {};
+  }
+  // In the setup's order; one already in a pattern: none (Edit Pattern…
+  // is that pattern's).
+  QJsonArray ids;
+  for (const QJsonValue& op : setup.value(QStringLiteral("operations")).toArray()) {
+    const int id = op.toObject().value(QStringLiteral("id")).toInt();
+    if (picked.contains(id)) {
+      if (cam::patternOfOperation(setup, id) >= 0) {
+        return {};
+      }
+      ids.append(id);
+    }
+  }
+  return {{QStringLiteral("setup"), setup}, {QStringLiteral("index"), -1}, {QStringLiteral("operations"), ids}};
 }
 
 void MainWindow::patternCamOperations(int setup, const QList<int>& operations) {

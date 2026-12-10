@@ -5979,7 +5979,7 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
     // crib changed: Setup 1 (T3)", or none.
     QStringList cribLogged;
     // The patterns' folders, for the UI tests (PT2): "Browser CAM
-    // patterns: Setup 1/Plates (3 copies, 50 mm apart along X, by tool)".
+    // patterns: Setup 1/Plates (3 copies, 50 mm apart along X, order by operation)".
     QStringList patternsLogged;
     const auto logError = [&](QTreeWidgetItem* item) {
       errorRows << QStringLiteral("%1 (%2)").arg(m_nodes.value(item).path, item->toolTip(kName));

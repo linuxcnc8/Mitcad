@@ -72,7 +72,7 @@ fn a_pattern_without_a_spacing_puts_its_copies_the_stock_and_10_mm_apart() {
 }
 
 #[test]
-fn the_post_writes_every_copy_by_tool_and_no_pattern_posts_as_before() {
+fn the_post_writes_every_copy_by_operation_and_no_pattern_posts_as_before() {
     let before = {
         let mut doc = machined();
         linuxcnc(&mut doc);
@@ -87,7 +87,7 @@ fn the_post_writes_every_copy_by_tool_and_no_pattern_posts_as_before() {
     ] {
         assert!(text.contains(name), "{name}: {text}");
     }
-    // By tool: each tool changed once.
+    // Order by operation: each tool changed once.
     assert_eq!(
         text.matches("M6").count(),
         before.matches("M6").count(),
@@ -150,7 +150,7 @@ fn the_simulation_cuts_every_copy_and_no_rapid_runs_into_a_copy() {
 
 #[test]
 fn the_timeline_and_the_findings_say_which_copy() {
-    let doc = patterned(json!({"order": "by_part", "skipped": [2]}));
+    let doc = patterned(json!({"order": "preserve_order", "skipped": [2]}));
     let timeline = query(&doc, json!({"query": "cam_timeline", "setup": 1}));
     let rows: Vec<(String, Value)> = timeline["operations"]
         .as_array()

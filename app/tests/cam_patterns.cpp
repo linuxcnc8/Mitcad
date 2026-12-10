@@ -62,16 +62,16 @@ int camPatternsTests() {
   // The Browser's words.
   const QJsonObject s = setup();
   const QJsonObject plates = s.value(QStringLiteral("patterns")).toArray().at(0).toObject();
-  CHECK(cam::patternWords(plates) == QStringLiteral("3 copies, 50 mm apart along X, by tool"));
+  CHECK(cam::patternWords(plates) == QStringLiteral("3 copies, 50 mm apart along X, order by operation"));
   QJsonObject grid = plates;
   grid.insert(QStringLiteral("kind"), QJsonObject{{QStringLiteral("type"), QStringLiteral("grid")},
                                                   {QStringLiteral("count"), 2},
                                                   {QStringLiteral("count2"), 3}});
   grid.insert(QStringLiteral("spacings"), QJsonArray{50.0, 40.5});
-  grid.insert(QStringLiteral("order"), QStringLiteral("by_part"));
+  grid.insert(QStringLiteral("order"), QStringLiteral("preserve_order"));
   grid.insert(QStringLiteral("skipped"), QJsonArray{3, 5});
   grid.insert(QStringLiteral("work_offsets"), true);
-  CHECK(cam::patternWords(grid) == QStringLiteral("2 × 3 copies, 50 mm along X and 40.5 mm along Y, by part, "
+  CHECK(cam::patternWords(grid) == QStringLiteral("2 × 3 copies, 50 mm along X and 40.5 mm along Y, preserve order, "
                                                   "copies 3, 5 skipped, a work offset each"));
 
   // Which pattern an operation is in; its operations in the setup's order.

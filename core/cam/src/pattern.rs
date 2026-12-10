@@ -59,12 +59,13 @@ pub enum PatternKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PatternOrder {
-    /// Each member on every copy before the next member (one tool change
-    /// per member).
+    /// Order by operation: each member on every copy before the next
+    /// member (one tool change per member).
     #[default]
-    ByTool,
-    /// Every member on one copy before the next copy.
-    ByPart,
+    ByOperation,
+    /// Preserve order: every member on one copy, in the setup's order,
+    /// before the next copy.
+    PreserveOrder,
 }
 
 /// A pattern of operations.
@@ -353,14 +354,14 @@ pub fn expand(
     let total = pattern.count();
     let mut order: Vec<(usize, PatternCopy)> = Vec::new();
     match pattern.order {
-        PatternOrder::ByTool => {
+        PatternOrder::ByOperation => {
             for m in 0..members.len() {
                 for c in &copies {
                     order.push((m, *c));
                 }
             }
         }
-        PatternOrder::ByPart => {
+        PatternOrder::PreserveOrder => {
             for c in &copies {
                 for m in 0..members.len() {
                     order.push((m, *c));

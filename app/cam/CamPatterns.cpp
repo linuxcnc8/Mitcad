@@ -131,8 +131,8 @@ QString patternWords(const QJsonObject& pattern) {
                tr("%1 apart along %2").arg(mm(spacings.at(0).toDouble()), patternDirectionWords(first));
     }
   }
-  const bool byPart = pattern.value(QStringLiteral("order")).toString() == QStringLiteral("by_part");
-  words += QStringLiteral(", ") + (byPart ? tr("by part") : tr("by tool"));
+  const bool preserve = pattern.value(QStringLiteral("order")).toString() == QStringLiteral("preserve_order");
+  words += QStringLiteral(", ") + (preserve ? tr("preserve order") : tr("order by operation"));
   const QJsonArray skipped = pattern.value(QStringLiteral("skipped")).toArray();
   if (skipped.size() == 1) {
     words += QStringLiteral(", ") + tr("copy %1 skipped").arg(skipped.at(0).toInt());

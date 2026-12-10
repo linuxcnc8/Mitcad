@@ -22431,8 +22431,9 @@ cut in its order; an operation is in one pattern only), `kind`
 [0, 1]), "count2", "spacing2"}` (directions not along each other; at most
 1000 a direction, 10 000 copies; a spacing more than zero, at most 100 m;
 left out: the stock's size along the direction plus 10 mm), `order`
-`by_tool` (default: each operation on every copy before the next, one tool
-change each) or `by_part`, `skipped` (copy numbers; copy 1 is the
+`by_operation` (default, Order by Operation: each operation on every copy
+before the next, one tool change each) or `preserve_order` (Preserve
+Order: every operation on one copy before the next copy), `skipped` (copy numbers; copy 1 is the
 operations as they are; copies are numbered along the first direction, row
 by row along the second), `suppressed`, `work_offsets`. Refused on a lathe
 and on a nest's sheet. A copy of a pattern's operation

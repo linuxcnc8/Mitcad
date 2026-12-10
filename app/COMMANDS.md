@@ -7324,8 +7324,8 @@ too (`featureIcon`).
 
 Right-click a number field, a choice (drop-down) or a tick box of a
 command panel › **Make Default** (D16): new features of that command
-(operations, setups, modelling features) start with it, in any design,
-in place of the built-in default; **Back to Built-in Default** (greyed
+(operations, setups, modeling features) start with it, in any design,
+in place of the built-in default; **Back to Built-in Default** (grayed
 when none is made) forgets it. A number keeps its expression (`3 mm`,
 `tool_d*0.4`); one that does not evaluate in the design at hand (a
 parameter it names is missing) is not used there. An empty CAM field
@@ -12805,8 +12805,8 @@ every program starts with the same notice as comments.
   (under an overhang)"); the point is where the mouse's ray meets the
   stock as drawn, asked of the model at most every 30 ms. **Frame Worst
   Leftover** (`camPlayerFrameLeftover`) and **Frame Worst Gouge**
-  (`camPlayerFrameGouge`), greyed when there is none: the view fitted
-  round that place with a cross on it in the gouge colour ("CAM player
+  (`camPlayerFrameGouge`), grayed when there is none: the view fitted
+  round that place with a cross on it in the gouge color ("CAM player
   framed the worst gouge: 0.3 at (x, y, z)"); the cross stays until
   Simulate closes or another place is framed.
   Keys while it
@@ -29955,31 +29955,38 @@ copy, nothing to generate again.
 
 - **Browser**: a pattern is a folder among its setup's operations, where
   its first operation stands, holding its operations; its tooltip says what
-  it does ("3 copies, 50 mm apart along X, by tool"), its model error
+  it does ("3 copies, 50 mm apart along X, order by operation"), its model error
   (red) or warning (copies closer than the stock is wide: the warning's
-  color), *Suppressed* (grey: its operations cut once, where they are).
+  color), *Suppressed* (gray: its operations cut once, where they are).
   Its menu: **Edit** (also a double-click), **Simulate**, **Simulate from
   Raw Stock**, **Post Process…** (its operations with every copy),
   **Suppress** / **Unsuppress**, **Rename**, **Delete** (the pattern only:
   its operations stay, cut once; the Delete key too, one undo step with
   the other rows).
-- An operation's menu: **Pattern…** on the operations selected in its
+- **New Pattern** (`make.cam_pattern`) on the CNC tab's Setup group: the CAM operations selected
+  in the Browser (the first one's setup; none when one is in a pattern or
+  the setup is a lathe's: the panel's note says to select some).
+- An operation's menu: **Add to New Pattern** on the operations selected in its
   setup (it alone when it is not selected), in the setup's order, when
-  none is in a pattern (greyed on a lathe setup); on an operation in a
+  none is in a pattern (grayed on a lathe setup); on an operation in a
   pattern **Edit Pattern…** and **Remove from Pattern** (the pattern's
-  first or last operation only: one in between would split it; greyed with
+  first or last operation only: one in between would split it; grayed with
   the reason otherwise).
-- **Pattern** panel (`make.cam_pattern`, `cam/MainWindowCamPattern.cpp`;
+- **New Pattern** panel (`make.cam_pattern`, `cam/MainWindowCamPattern.cpp`;
   `cam/CamPatterns.cpp` the Qt Core part): **Operations** (a note: their
-  names), **Name** (empty: Pattern), **Direction 1** (Along X, Along Y,
+  names, and in gray "Operations outside the pattern cut the first part
+  only.", no warning), **Name** (empty: Pattern), **Direction 1** (Along X, Along Y,
   Along −X, Along −Y of the setup's work; *As Set* for another direction
   set through the model's commands, kept), **Quantity** (2), **Spacing**
   (empty: the stock's size along it plus 10 mm, shown in the empty field),
   **Second Direction** (a grid: **Direction 2**, **Quantity 2**,
-  **Spacing 2**), and under *More* **Order** (By Tool, By Part),
+  **Spacing 2**), and under *More* **Operation Order** (**Order by
+  Operation**, each operation on every copy before the next, one tool
+  change each; **Preserve Order**, every operation on a copy before the
+  next copy),
   **Skipped Copies** (copy numbers like `3, 5`, numbered along Direction 1
   and row by row along Direction 2), **Work Offset per Copy**. Opened from
-  Pattern… it adds the pattern (Make Default applies), from Edit it changes
+  New Pattern or Add to New Pattern it adds the pattern (Make Default applies), from Edit it changes
   it; OK runs `cam_setup_edit` with the setup's `patterns`, one undo step;
   the model's refusal (operations not together, in another pattern, a rest
   machining whose operations are not in it, a lathe) is said in its words.

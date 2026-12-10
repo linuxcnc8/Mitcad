@@ -5368,7 +5368,8 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     // A program of its own (mitcad#2806).
     menu.add(QStringLiteral("cnc-post"), tr("Post Process…"),
              [this, node, chosen] { m_host.postCamOperations(node.camSetup.toInt(), chosen()); });
-    // Toolpath patterns (PT2): Pattern… on the chosen operations (in the
+    // Toolpath patterns (PT2): Add to New Pattern on the
+    // chosen operations (in the
     // setup's order), a new pattern of them; on one in a pattern, Edit
     // Pattern… and Remove from Pattern (its first or last operation only:
     // one in between would split it).
@@ -5399,7 +5400,7 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
                  stays);
       } else {
         const bool turning = setup.value(QStringLiteral("turning")).toBool();
-        menu.add(QStringLiteral("rectangular-pattern"), tr("Pattern…"),
+        menu.add(QStringLiteral("rectangular-pattern"), tr("Add to New Pattern"),
                  [this, node, chosen] {
                    // In the setup's order, as the pattern cuts them.
                    const QList<int> picked = chosen();

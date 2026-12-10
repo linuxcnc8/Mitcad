@@ -33,8 +33,8 @@ fn two() -> u32 {
     2
 }
 
-fn is_by_tool(order: &PatternOrder) -> bool {
-    *order == PatternOrder::ByTool
+fn is_by_operation(order: &PatternOrder) -> bool {
+    *order == PatternOrder::ByOperation
 }
 
 /// Where the copies are. A direction is in the setup's work X and Y (any
@@ -91,8 +91,10 @@ pub struct CamPattern {
     pub operations: Vec<u32>,
     #[serde(default)]
     pub kind: CamPatternKind,
-    /// By tool (each operation on every copy before the next) or by part.
-    #[serde(default, skip_serializing_if = "is_by_tool")]
+    /// Order by operation (each operation on every copy before the next,
+    /// the default) or preserve order (every operation on one copy before
+    /// the next copy).
+    #[serde(default, skip_serializing_if = "is_by_operation")]
     pub order: PatternOrder,
     /// Copies left out, by number (1: the operations as they are).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

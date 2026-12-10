@@ -24,8 +24,8 @@ QString patternDirectionWords(const QJsonArray& direction);
 
 // What a pattern (cam_setups' setup's `patterns` row, with its worked-out
 // `count`, `spacings`) does in words, for the Browser's tooltip and the
-// log: "3 copies, 50 mm apart along X, by tool", "2 × 3 copies, 50 mm along
-// X and 40 mm along Y, by part", then ", copy 3 skipped" and ", a work
+// log: "3 copies, 50 mm apart along X, order by operation", "2 × 3 copies,
+// 50 mm along X and 40 mm along Y, preserve order", then ", copy 3 skipped" and ", a work
 // offset each" when so. Without its worked-out values (its error), the
 // count it asks for.
 QString patternWords(const QJsonObject& pattern);
