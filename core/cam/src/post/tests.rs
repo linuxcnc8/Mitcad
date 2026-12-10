@@ -8,7 +8,7 @@ use crate::toolpath::Toolpath;
 
 /// Two operations: a circle cut with tool 1 and a hole with tool 2 under
 /// flood coolant.
-fn program() -> Program {
+pub(super) fn program() -> Program {
     let mut p = Program::new("Bracket", 15.0);
     p.operations.push(ProgramOp {
         name: "Contour 1".into(),
@@ -888,6 +888,9 @@ fn drill_tool() -> Tool {
 /// chips), between a 10 mm clearance and a 2 mm retract height.
 fn holes(peck: bool, chip_break: bool) -> Program {
     let op = crate::ops::DrillOp {
+        dwell: 0.0,
+        min_peck: 0.0,
+        peck_reduction: 0.0,
         points: vec![[30.0, 10.0], [10.0, 10.0]],
         depths: crate::ops::Depths {
             top: 0.0,
@@ -1397,6 +1400,9 @@ fn estlcam_cuts_a_whole_turn_as_two_half_turns() {
 /// deep.
 fn drilling(name: &str, points: Vec<[f64; 2]>, peck: bool, chip_break: bool) -> ProgramOp {
     let op = crate::ops::DrillOp {
+        dwell: 0.0,
+        min_peck: 0.0,
+        peck_reduction: 0.0,
         points,
         depths: crate::ops::Depths {
             top: 0.0,

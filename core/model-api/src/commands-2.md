@@ -22168,7 +22168,9 @@ step that recomputes nothing (none when nothing changes).
   every setup.
 - **Operations:** `kind` `{"type": "facing"}`, `{"type": "contour",
   "side": "outside" | "inside" | "on"}`, `{"type": "pocket"}`, `{"type":
-  "drill", "peck", "chip_break", "canned_cycle"}`, `{"type": "adaptive",
+  "drill", "peck", "chip_break", "canned_cycle", "cycle", "dwell",
+  "peck_reduction", "min_peck", "tip_through", "break_through"}` (H2a
+  drilling cycles below), `{"type": "adaptive",
   "max_engagement" | "optimal_load", "transition_type", "min_cutting_radius", "no_engagement_feed", "lift_height"}` (mitcad#2824), `{"type":
   "rest", "from_tool", "source"}` (`source` below), `{"type": "chamfer_2d", "side": "outside" |
   "inside", "width", "tip_offset", "clearance"}` (2D Chamfer: lengths, the Chamfer Width more
@@ -22387,6 +22389,31 @@ to the engine's contour, pocket and rest as they are, a helix without a
 controller's canned cycle); whether cycles are written at all is the
 setup's `post.canned_cycles` (off by default). Probing the work zero
 (`probe_work_zero`, MillenniumOS' G6600) is passed to the post settings.
+
+**Drilling cycles (H2a).** `cycle` (Cycle Type) picks the cycle; left
+out, `peck` and `chip_break` decide as before (old designs post
+identically). `drill`: in one go (G81). `spot`: in one go, with `dwell`
+when given (G81 / G82). `dwell` (Counterboring): G82, refused without a
+`dwell` ("Counterboring dwells at the bottom: give it a Dwelling
+Period."). `peck`: full retract (G83). `chip_break`: partial retract (G73).
+`auto`: a spot drill tool spots; otherwise by depth over diameter, up to
+1 in one go, up to 4 chip breaking, deeper full retract;
+`cam_operation_auto` gives its choice as `drill_cycle`. `dwell` is in
+seconds (a dwell with pecks is refused); without canned cycles (or on a
+controller without G82) it is written as the dialect's dwell (`G4`) after
+each hole's bottom. `peck_reduction` and `min_peck` (pecking cycles):
+each peck after the first is that much shorter, never shorter than the
+minimum (nor 0.05 mm); the pecks then differ, so they are written as
+moves, never as a canned cycle. `tip_through` (Drill Tip Through Bottom)
+lowers the bottom by the drill's point length (`D / 2 / tan(point angle /
+2)`; tools without a point angle: none) plus `break_through`. On a lathe
+only the cycles `peck` / `chip_break` already say are allowed. Code:
+`core/cam/src/ops/drill.rs` (`reduced_levels`, dwells),
+`core/cam/src/toolpath.rs` (`CycleKind::Dwell`, `Toolpath.dwells`),
+`core/cam/src/post/mod.rs` (`cycle_words`, dwells in the write loop),
+`core/model/src/document/cam.rs` (Drill arm, `drill_point_length`).
+Tests: `core/cam/src/post/drill_cycle_tests.rs`,
+`core/model-tests/cam/src/drill_cycle_h2a_tests.rs`.
 
 Code: `core/model/src/cam/` (types, outlines, machine library),
 `core/model/src/document/cam.rs`, `core/model-api/src/cam.rs`. Tests:

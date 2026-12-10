@@ -124,6 +124,11 @@ impl PostProcessor for HaasClassic {
     fn dwell(&self, out: &mut Output, seconds: f64) {
         out.line(format!("G4 P{}", pointed(out.seconds(seconds))));
     }
+    /// With a point, as its G4: seconds (without one the control reads
+    /// milliseconds).
+    fn cycle_dwell(&self, out: &Output, seconds: f64) -> String {
+        pointed(out.seconds(seconds))
+    }
     fn park(&self, out: &mut Output, at: P3) {
         out.line(format!("G53 G0 Z{}", out.len(at[2])));
         out.line(format!("G53 G0 X{}", out.len(at[0])));

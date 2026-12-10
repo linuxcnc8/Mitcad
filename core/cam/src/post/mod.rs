@@ -29,6 +29,10 @@ mod tests;
 mod haas_tests;
 
 #[cfg(test)]
+mod drill_cycle_tests;
+#[cfg(test)]
+mod manual_tests;
+#[cfg(test)]
 mod preload_tests;
 
 use std::collections::VecDeque;
@@ -303,6 +307,11 @@ pub trait PostProcessor {
         Ok(())
     }
     /// A pause of `seconds`.
+    /// A drilling cycle's dwell word's number (G82 `P`, H2a): seconds, as
+    /// the dwell writes them.
+    fn cycle_dwell(&self, out: &Output, seconds: f64) -> String {
+        out.seconds(seconds)
+    }
     fn dwell(&self, out: &mut Output, seconds: f64) {
         out.line(format!("G4 P{}", out.seconds(seconds)));
     }
@@ -859,7 +868,12 @@ fn fill(
 }
 
 /// The words of a drilling cycle at a hole.
-fn cycle_words(out: &Output, c: &DrillCycle, hole: [f64; 2]) -> String {
+fn cycle_words(
+    out: &Output,
+    c: &DrillCycle,
+    hole: [f64; 2],
+    dialect: &dyn PostProcessor,
+) -> String {
     let mut s = format!(
         "{} X{} Y{} Z{} R{}",
         c.kind.code(),
@@ -868,8 +882,10 @@ fn cycle_words(out: &Output, c: &DrillCycle, hole: [f64; 2]) -> String {
         out.len(c.bottom),
         out.len(c.retract)
     );
-    if c.kind != CycleKind::Drill {
-        s.push_str(&format!(" Q{}", out.len(c.peck)));
+    match c.kind {
+        CycleKind::Drill => {}
+        CycleKind::Dwell => s.push_str(&format!(" P{}", dialect.cycle_dwell(out, c.dwell))),
+        CycleKind::Peck | CycleKind::ChipBreak => s.push_str(&format!(" Q{}", out.len(c.peck))),
     }
     s.push_str(&format!(" F{}", out.feed(c.feed)));
     s
@@ -884,11 +900,15 @@ fn cycle_lines(
     moves: &[Move],
     style: CycleStyle,
     out: &Output,
+    dialect: &dyn PostProcessor,
 ) -> Option<(Vec<Vec<String>>, P3)> {
     let near = |a: P3, b: P3| (0..3).all(|k| (a[k] - b[k]).abs() <= 1e-9);
     let peck_ok = match c.kind {
         CycleKind::Drill => true,
         CycleKind::Peck | CycleKind::ChipBreak => c.peck.is_finite() && c.peck > 0.0,
+        // G82 (H2a) where the controller writes modal cycles; a per-hole
+        // controller's own cycles are not known to dwell: the moves.
+        CycleKind::Dwell => c.dwell.is_finite() && c.dwell > 0.0 && style == CycleStyle::Modal,
     };
     if style == CycleStyle::None
         || c.holes.is_empty()
@@ -910,7 +930,7 @@ fn cycle_lines(
         return None;
     }
     if style == CycleStyle::PerHole {
-        return per_hole_lines(c, span, out, near).map(|l| (l, end));
+        return per_hole_lines(c, span, out, near, dialect).map(|l| (l, end));
     }
     let mut lines: Vec<Vec<String>> = vec![Vec::new(); span.len()];
     let mut from = 0;
@@ -924,10 +944,10 @@ fn cycle_lines(
         let prev = c.holes[k.saturating_sub(1)];
         let diagonal = k > 0 && (0..2).all(|a| out.len(h[a]) != out.len(prev[a]));
         lines[j] = match out.reposition_feed() {
-            _ if k == 0 => vec![format!("G98 {}", cycle_words(out, c, *h))],
+            _ if k == 0 => vec![format!("G98 {}", cycle_words(out, c, *h, dialect))],
             Some(feed) if diagonal => vec![
                 format!("G1 {across} F{}", out.feed(feed)),
-                format!("G98 {}", cycle_words(out, c, *h)),
+                format!("G98 {}", cycle_words(out, c, *h, dialect)),
             ],
             _ => vec![across],
         };
@@ -952,6 +972,7 @@ fn per_hole_lines(
     span: &[Move],
     out: &Output,
     near: impl Fn(P3, P3) -> bool,
+    dialect: &dyn PostProcessor,
 ) -> Option<Vec<Vec<String>>> {
     let mut lines: Vec<Vec<String>> = vec![Vec::new(); span.len()];
     let mut k = 0;
@@ -985,7 +1006,7 @@ fn per_hole_lines(
             if !across {
                 return None;
             }
-            lines[i] = vec![cycle_words(out, c, *h)];
+            lines[i] = vec![cycle_words(out, c, *h, dialect)];
             drilled = true;
         }
     }
@@ -1341,14 +1362,23 @@ fn write(
             coolant = op.coolant;
         }
         let moves = &op.toolpath.moves;
+        // Moves a canned cycle stands for (to this index): their dwells
+        // are the cycle's own word (H2a).
+        let mut in_cycle = 0;
         for (i, m) in moves.iter().enumerate() {
             if style != CycleStyle::None
                 && let Some(c) = op.toolpath.cycles.iter().find(|c| c.first == i)
-                && let Some((lines, end)) = cycle_lines(c, moves, style, &out)
+                && let Some((lines, end)) = cycle_lines(c, moves, style, &out, dialect)
             {
                 out.replace_next(lines, end, c.feed);
+                in_cycle = c.first + c.count;
             }
             out.motion(m, arcs, settings.arc_tolerance)?;
+            if i >= in_cycle {
+                for d in op.toolpath.dwells.iter().filter(|d| d.after == i) {
+                    dialect.dwell(&mut out, d.seconds);
+                }
+            }
         }
     }
     let end = program.operations.len();

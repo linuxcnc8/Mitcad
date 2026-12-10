@@ -110,6 +110,7 @@ fn op(name: &str, tool: &Tool, rpm: f64, coolant: Coolant, toolpath: Toolpath) -
 
 fn moves(moves: Vec<Move>) -> Toolpath {
     Toolpath {
+        dwells: Vec::new(),
         moves,
         cycles: vec![],
     }
@@ -263,6 +264,9 @@ fn plate() -> Program {
     .unwrap();
     let holes = ops::drill(
         &DrillOp {
+            dwell: 0.0,
+            min_peck: 0.0,
+            peck_reduction: 0.0,
             points: vec![[48.0, 10.0], [48.0, 30.0]],
             depths: Depths {
                 top: 0.0,
@@ -385,6 +389,9 @@ fn plate_of_many_ways() -> Program {
     let drill = |points: Vec<[f64; 2]>, peck: bool| {
         ops::drill(
             &DrillOp {
+                dwell: 0.0,
+                min_peck: 0.0,
+                peck_reduction: 0.0,
                 points,
                 depths: Depths {
                     top: 0.0,

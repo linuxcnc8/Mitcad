@@ -1190,7 +1190,12 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   if (contour || chamfer) {
     kind.insert(QStringLiteral("side"), state.choice(QStringLiteral("side")));
   } else if (drill) {
-    kind.insert(QStringLiteral("peck"), state.checked(QStringLiteral("peck")));
+    // Cycle Type (H2a); the old peck / chip_break written to match, so the
+    // design still drills the same way where `cycle` isn't read.
+    const QString cycle = state.choice(QStringLiteral("drill_cycle"));
+    kind.insert(QStringLiteral("cycle"), cycle);
+    kind.insert(QStringLiteral("peck"), cycle == QStringLiteral("peck") || cycle == QStringLiteral("chip_break"));
+    kind.insert(QStringLiteral("chip_break"), cycle == QStringLiteral("chip_break"));
     kind.insert(QStringLiteral("canned_cycle"), state.checked(QStringLiteral("canned")));
   } else if (type == QStringLiteral("rest")) {
     // What it works from (mitcad#2821): the bigger tool, or the stock as
@@ -1277,6 +1282,33 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     }
     return v;
   };
+  // The drilling cycle's values (H2a), each only for the cycles that use
+  // it.
+  if (drill) {
+    QJsonObject drillKind = op.value(QStringLiteral("kind")).toObject();
+    const QString cycle = state.choice(QStringLiteral("drill_cycle"));
+    const bool dwells = cycle == QStringLiteral("spot") || cycle == QStringLiteral("dwell");
+    const bool pecks = cycle == QStringLiteral("peck") || cycle == QStringLiteral("chip_break") ||
+                       cycle == QStringLiteral("auto");
+    for (const auto& [id, key, valueKind, label, shown] :
+         {std::tuple{"drill_dwell", "dwell", ValueKind::Unitless, MainWindow::tr("Dwelling Period"), dwells},
+          std::tuple{"peck_reduction", "peck_reduction", ValueKind::Length, MainWindow::tr("Pecking Depth Reduction"),
+                     pecks},
+          std::tuple{"min_peck", "min_peck", ValueKind::Length, MainWindow::tr("Minimum Pecking Depth"), pecks}}) {
+      const QJsonValue v = shown ? value(id, valueKind, label) : QJsonValue();
+      if (!v.isNull()) {
+        drillKind.insert(QLatin1String(key), v);
+      }
+    }
+    if (state.checked(QStringLiteral("tip_through"))) {
+      drillKind.insert(QStringLiteral("tip_through"), true);
+      const QJsonValue v = value("break_through", ValueKind::Length, MainWindow::tr("Break-Through Depth"));
+      if (!v.isNull()) {
+        drillKind.insert(QStringLiteral("break_through"), v);
+      }
+    }
+    op.insert(QStringLiteral("kind"), drillKind);
+  }
   // An object of the values given; an edit sends it whole (its empty
   // values back to their defaults).
   const auto group = [&](const char* key, std::initializer_list<std::pair<const char*, std::pair<ValueKind, QString>>> fields) {
@@ -4384,9 +4416,44 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     }
   }
   if (drill) {
-    def.inputs.append(checkInput(QStringLiteral("peck"), tr("Peck Drilling"))
+    // Cycle Type (H2a). An old design opens with the
+    // cycle its Peck / Chip Break mean.
+    const QList<QPair<QString, QString>> cycles{
+        {QStringLiteral("auto"), tr("Auto")},
+        {QStringLiteral("drill"), tr("Drilling - Rapid Out")},
+        {QStringLiteral("spot"), tr("Spot Drilling")},
+        {QStringLiteral("dwell"), tr("Counterboring - Dwell and Rapid Out")},
+        {QStringLiteral("chip_break"), tr("Chip Breaking - Partial Retract")},
+        {QStringLiteral("peck"), tr("Deep Drilling - Full Retract")}};
+    const auto cycleIs = [](std::initializer_list<const char*> ids) {
+      QStringList list;
+      for (const char* id : ids) {
+        list << QLatin1String(id);
+      }
+      return [list](const CommandState& state) { return list.contains(state.choice(QStringLiteral("drill_cycle"))); };
+    };
+    def.inputs.append(choiceInput(QStringLiteral("drill_cycle"), tr("Cycle Type"), cycles, QStringLiteral("drill"))
                           .withHeading(tr("Drilling"))
-                          .withTooltip(tr("Back out to clear the chips after each step down")));
+                          .withTooltip(tr("Auto: a spot drill spots; otherwise by the hole's depth: up to 1 x the "
+                                          "diameter in one go, up to 4 x chip breaking, deeper full retract")));
+    def.inputs.append(valueInput(QStringLiteral("drill_dwell"), tr("Dwelling Period"), ValueKind::Unitless, QString())
+                          .withVisible(cycleIs({"spot", "dwell"}))
+                          .withTooltip(tr("Seconds at the bottom of each hole (G82); needed for Counterboring")));
+    def.inputs.append(valueInput(QStringLiteral("peck_reduction"), tr("Pecking Depth Reduction"), ValueKind::Length,
+                                 QString())
+                          .withVisible(cycleIs({"auto", "peck", "chip_break"}))
+                          .withTooltip(tr("Each peck after the first this much shorter; the pecks are then written "
+                                          "as moves, not as a cycle")));
+    def.inputs.append(valueInput(QStringLiteral("min_peck"), tr("Minimum Pecking Depth"), ValueKind::Length, QString())
+                          .withVisible(cycleIs({"auto", "peck", "chip_break"}))
+                          .withTooltip(tr("The reduced pecks never get shorter than this")));
+    def.inputs.append(checkInput(QStringLiteral("tip_through"), tr("Drill Tip Through Bottom"))
+                          .withTooltip(tr("Goes deeper by the drill's point length, so the full diameter comes "
+                                          "through the bottom")));
+    def.inputs.append(valueInput(QStringLiteral("break_through"), tr("Break-Through Depth"), ValueKind::Length,
+                                 QString())
+                          .withVisible(checked("tip_through"))
+                          .withTooltip(tr("How much further below the bottom the full diameter goes")));
     def.inputs.append(checkInput(QStringLiteral("canned"), tr("Canned Cycle"))
                           .withTooltip(tr("Writes the controller's drilling cycle where its G-code has one")));
   }
@@ -4486,7 +4553,25 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                  ValueKind::Length, context);
     loadCamValue(state, QStringLiteral("chamfer_clearance"), kind.value(QStringLiteral("clearance")),
                  ValueKind::Length, context);
-    state.setChecked(QStringLiteral("peck"), kind.value(QStringLiteral("peck")).toBool());
+    // Cycle Type (H2a): the saved one, else what Peck / Chip Break mean.
+    {
+      QString cycle = str(kind, "cycle");
+      if (cycle.isEmpty()) {
+        cycle = !kind.value(QStringLiteral("peck")).toBool()        ? QStringLiteral("drill")
+                : kind.value(QStringLiteral("chip_break")).toBool() ? QStringLiteral("chip_break")
+                                                                    : QStringLiteral("peck");
+      }
+      state.setChoice(QStringLiteral("drill_cycle"), cycle);
+      loadCamValue(state, QStringLiteral("drill_dwell"), kind.value(QStringLiteral("dwell")), ValueKind::Unitless,
+                   context);
+      loadCamValue(state, QStringLiteral("peck_reduction"), kind.value(QStringLiteral("peck_reduction")),
+                   ValueKind::Length, context);
+      loadCamValue(state, QStringLiteral("min_peck"), kind.value(QStringLiteral("min_peck")), ValueKind::Length,
+                   context);
+      state.setChecked(QStringLiteral("tip_through"), kind.value(QStringLiteral("tip_through")).toBool());
+      loadCamValue(state, QStringLiteral("break_through"), kind.value(QStringLiteral("break_through")),
+                   ValueKind::Length, context);
+    }
     state.setChecked(QStringLiteral("canned"), kind.value(QStringLiteral("canned_cycle")).toBool());
     // A rest machining's source (mitcad#2821); none written: the bigger
     // tool, as saved before.

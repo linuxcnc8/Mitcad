@@ -810,6 +810,7 @@ impl<K: Kernel> Document<K> {
         }
         (
             Toolpath {
+                dwells: Vec::new(),
                 moves,
                 cycles: Vec::new(),
             },

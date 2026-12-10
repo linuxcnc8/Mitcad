@@ -155,6 +155,7 @@ fn a_ball_end_along_a_line_leaves_a_groove_of_its_profile() {
         "Groove",
         tool,
         Toolpath {
+            dwells: Vec::new(),
             moves: vec![
                 rapid(-5.0, 10.0, 5.0),
                 line(-5.0, 10.0, -2.0),
@@ -211,6 +212,7 @@ fn a_v_bit_plunge_leaves_a_cone() {
         "Chamfer",
         tool,
         Toolpath {
+            dwells: Vec::new(),
             moves: vec![
                 rapid(20.0, 20.0, 5.0),
                 line(20.0, 20.0, -3.0),
@@ -266,6 +268,7 @@ fn a_rapid_through_the_stock_is_reported() {
         "Pocket 1",
         Tool::flat_end_mill(1, 6.0),
         Toolpath {
+            dwells: Vec::new(),
             moves: vec![
                 rapid(20.0, 30.0, 5.0),
                 line(20.0, 30.0, -2.0),
@@ -315,6 +318,7 @@ fn two_pockets(own: bool) -> Program {
             "Pocket 1",
             Tool::flat_end_mill(1, 6.0),
             Toolpath {
+                dwells: Vec::new(),
                 moves: first,
                 cycles: vec![],
             },
@@ -323,6 +327,7 @@ fn two_pockets(own: bool) -> Program {
             "Pocket 2",
             Tool::flat_end_mill(2, 4.0),
             Toolpath {
+                dwells: Vec::new(),
                 moves: second,
                 cycles: vec![],
             },
@@ -392,6 +397,7 @@ fn the_simulation_stops_at_the_place_asked() {
         "Slot",
         Tool::flat_end_mill(1, 6.0),
         Toolpath {
+            dwells: Vec::new(),
             moves: vec![
                 rapid(10.0, 10.0, 5.0),
                 line(10.0, 10.0, -1.0),
@@ -500,6 +506,7 @@ fn a_cut_into_the_part_is_a_gouge() {
         "Slot",
         tool,
         Toolpath {
+            dwells: Vec::new(),
             moves: vec![
                 rapid(-5.0, 15.0, 5.0),
                 line(-5.0, 15.0, -2.0),

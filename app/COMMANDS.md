@@ -12536,7 +12536,7 @@ every program starts with the same notice as comments.
   Step Down as typed or worked out) and Ramp Feedrate (empty: the
   feed as typed or worked out); the model's `contour_ramp`, cleared by
   an edit while unticked; a Ramping Angle not more than 0° or not less
-  than 90° is refused at the field), Peck Drilling and Canned Cycle (Drill). The 3-axis
+  than 90° is refused at the field), Cycle Type (Drill, H2a: Auto, Drilling - Rapid Out, Spot Drilling, Counterboring - Dwell and Rapid Out, Chip Breaking - Partial Retract, Deep Drilling - Full Retract; an old drilling opens with what its Peck / Chip Break meant, and OK writes both), Dwelling Period (seconds; Spot and Counterboring), Pecking Depth Reduction and Minimum Pecking Depth (Auto and the pecking cycles), Drill Tip Through Bottom with Break-Through Depth, and Canned Cycle (Drill). The 3-axis
   operations (3D Roughing, Raster Finishing, Waterline Finishing; the
   model's `roughing_3d`, `raster_finish`, `waterline_finish`) pick
   **Bodies** (each a `body` input in its occurrence; none: the setup's

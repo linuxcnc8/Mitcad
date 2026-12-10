@@ -1103,6 +1103,9 @@ const HOLES: [P3; 3] = [[10.0, 10.0, -9.0], [30.0, 25.0, -9.0], [30.0, 40.0, -9.
 /// the cycle.
 fn holes(peck: bool, chip_break: bool) -> Program {
     let drill = DrillOp {
+        dwell: 0.0,
+        min_peck: 0.0,
+        peck_reduction: 0.0,
         points: HOLES.iter().map(|h| [h[0], h[1]]).collect(),
         depths: Depths {
             top: 0.0,

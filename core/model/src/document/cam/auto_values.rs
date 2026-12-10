@@ -117,6 +117,25 @@ impl<K: Kernel> Document<K> {
                 },
             );
             if let Some(bottom) = self.cam_auto_bottom_entry(setup, op, &sf, top) {
+                // The cycle Auto takes (H2a): by the tool and the hole's
+                // depth (the bottom as given or worked out).
+                if let (OperationKind::Drill { .. }, Some(tool)) = (&op.kind, tool) {
+                    let low = length(&op.depths.bottom)
+                        .ok()
+                        .flatten()
+                        .or_else(|| bottom.get("value").and_then(Value::as_f64));
+                    if let Some(low) = low {
+                        let auto = crate::cam::DrillCycleType::auto(
+                            matches!(tool.shape, crate::cam::ToolKind::SpotDrill { .. }),
+                            top - low,
+                            tool.diameter,
+                        );
+                        values.insert(
+                            "drill_cycle".into(),
+                            json!({"value": auto.word(), "source": "auto"}),
+                        );
+                    }
+                }
                 values.insert("bottom".into(), bottom);
             }
         }

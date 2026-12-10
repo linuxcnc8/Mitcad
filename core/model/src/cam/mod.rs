@@ -2124,6 +2124,26 @@ pub enum OperationKind {
         chip_break: bool,
         #[serde(default = "allowed")]
         canned_cycle: bool,
+        /// Cycle Type (H2a); left out: `peck` and `chip_break` decide, as
+        /// before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cycle: Option<DrillCycleType>,
+        /// Dwelling Period at the bottom (seconds; Spot Drilling and
+        /// Counterboring).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dwell: Option<CamValue>,
+        /// Pecking Depth Reduction and Minimum Pecking Depth (pecking
+        /// cycles).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peck_reduction: Option<CamValue>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_peck: Option<CamValue>,
+        /// Drill Tip Through Bottom: the bottom lowered by the drill's
+        /// point length plus `break_through` (Break-Through Depth).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tip_through: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        break_through: Option<CamValue>,
     },
     /// Constant-engagement clearing of a region: the tool's arc in the
     /// material at most `max_engagement` (degrees, more than 0 and less
@@ -2356,6 +2376,59 @@ impl RestSource {
 
 fn outside() -> Side {
     Side::Outside
+}
+
+/// A drilling operation's Cycle Type (H2a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrillCycleType {
+    /// By the tool and the hole: a spot drill spots; else by depth over
+    /// diameter, to 1 in one go, to 4 chip breaking, deeper full retract.
+    Auto,
+    /// Drilling: in one go (G81).
+    Drill,
+    /// Spot Drilling: in one go, with the dwell when one is given (G81 /
+    /// G82).
+    Spot,
+    /// Counterboring: in one go with a dwell at the bottom (G82).
+    Dwell,
+    /// Deep Drilling, full retract after each peck (G83).
+    Peck,
+    /// Chip Breaking, partial retract (G73).
+    ChipBreak,
+}
+
+impl DrillCycleType {
+    /// Auto's choice for a tool (a spot drill when `spot`) and a hole
+    /// `depth` deep of `diameter`.
+    pub fn auto(spot: bool, depth: f64, diameter: f64) -> DrillCycleType {
+        if spot {
+            return DrillCycleType::Spot;
+        }
+        let ratio = if diameter > 0.0 {
+            depth / diameter
+        } else {
+            0.0
+        };
+        if ratio <= 1.0 + 1e-9 {
+            DrillCycleType::Drill
+        } else if ratio <= 4.0 + 1e-9 {
+            DrillCycleType::ChipBreak
+        } else {
+            DrillCycleType::Peck
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            DrillCycleType::Auto => "auto",
+            DrillCycleType::Drill => "drill",
+            DrillCycleType::Spot => "spot",
+            DrillCycleType::Dwell => "dwell",
+            DrillCycleType::Peck => "peck",
+            DrillCycleType::ChipBreak => "chip_break",
+        }
+    }
 }
 
 fn allowed() -> bool {

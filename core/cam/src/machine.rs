@@ -627,6 +627,9 @@ mod tests {
         let mut tool = Tool::flat_end_mill(1, 3.0);
         tool.shape = ToolShape::Drill { point_angle: 118.0 };
         let drill_op = DrillOp {
+            dwell: 0.0,
+            min_peck: 0.0,
+            peck_reduction: 0.0,
             points,
             depths: Depths {
                 top: 0.0,

@@ -378,7 +378,11 @@ impl LiveOp {
         };
         LiveOp {
             side,
-            path: Toolpath { moves, cycles },
+            path: Toolpath {
+                dwells: Vec::new(),
+                moves,
+                cycles,
+            },
             ..self.clone()
         }
     }

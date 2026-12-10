@@ -303,6 +303,7 @@ pub fn chamfer(op: &ChamferOp, tool: &Tool, part: &[PartLevel]) -> Result<Toolpa
         moves.extend(path.moves);
     }
     Ok(Toolpath {
+        dwells: Vec::new(),
         moves,
         cycles: Vec::new(),
     })

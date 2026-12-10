@@ -35,6 +35,7 @@ use crate::cam::{
     CamState, CamToolInput, CamValue, Entry, LATHE_AXES, MAX_OPERATIONS, MAX_SETUPS, MachineOrigin,
     OperationKind, SetupRef, Stock, StockPoint, ValueKind, WcsOrigin, check_operation, check_setup,
 };
+use crate::cam::{DrillCycleType, ToolKind};
 // Rest machining from earlier operations' cut (mitcad#2821).
 use crate::cam::RestSource;
 use crate::features::OccurrencePath;
@@ -2134,6 +2135,12 @@ impl<K: Kernel> Document<K> {
                 peck,
                 chip_break,
                 canned_cycle,
+                cycle,
+                dwell,
+                peck_reduction,
+                min_peck,
+                tip_through,
+                break_through,
             } => {
                 if outlines.points.is_empty() {
                     return Err(
@@ -2141,15 +2148,85 @@ impl<K: Kernel> Document<K> {
                             .to_owned(),
                     );
                 }
-                let bottom = resolve_bottom(&|| self.cam_drill_bottom(op, sf, top))?;
-                run::<DrillOp>(
-                    json!({"points": outlines.points, "depths": depths(bottom),
-                           "heights": heights, "peck": peck, "chip_break": chip_break,
-                           "canned_cycle": canned_cycle,
-                           "cutting": cutting}),
-                    &extra,
-                    |o| engine::ops::drill(o, &engine_tool),
-                )?
+                let mut bottom = resolve_bottom(&|| self.cam_drill_bottom(op, sf, top))?;
+                // H2a: the cycle and its values (docs/cam.md, "Drilling
+                // cycles"); none set, as before.
+                // A cycle that only says what peck / chip_break say (the
+                // app writes both) is no new thing on a lathe.
+                let same_as_flags = match cycle {
+                    None => true,
+                    Some(DrillCycleType::Drill) => !*peck,
+                    Some(DrillCycleType::Peck) => *peck && !*chip_break,
+                    Some(DrillCycleType::ChipBreak) => *peck && *chip_break,
+                    Some(_) => false,
+                };
+                let h2a = !same_as_flags
+                    || dwell.is_some()
+                    || peck_reduction.is_some()
+                    || min_peck.is_some()
+                    || *tip_through
+                    || break_through.is_some();
+                if h2a && self.cam_on_lathe(setup) {
+                    return Err("Cycle Type, the dwell, the pecking depth reduction and Drill Tip Through Bottom are for mills; on a lathe drill with Peck and Chip Break.".to_owned());
+                }
+                if *tip_through {
+                    bottom -= drill_point_length(tool)
+                        + non_negative(
+                            self.cam_value(break_through, Length)?,
+                            "The break-through depth",
+                        )?;
+                }
+                let kind = match cycle {
+                    None => None,
+                    Some(DrillCycleType::Auto) => Some(DrillCycleType::auto(
+                        matches!(tool.shape, ToolKind::SpotDrill { .. }),
+                        top - bottom,
+                        tool.diameter,
+                    )),
+                    Some(other) => Some(*other),
+                };
+                let dwell_s = non_negative(self.cam_value(dwell, Number)?, "The dwelling period")?;
+                let (peck, chip_break, dwell_s) = match kind {
+                    None => (*peck, *chip_break, 0.0),
+                    Some(DrillCycleType::Peck) => (true, false, 0.0),
+                    Some(DrillCycleType::ChipBreak) => (true, true, 0.0),
+                    Some(DrillCycleType::Dwell) if dwell_s <= 0.0 => {
+                        return Err(
+                            "Counterboring dwells at the bottom: give it a Dwelling Period."
+                                .to_owned(),
+                        );
+                    }
+                    Some(DrillCycleType::Dwell | DrillCycleType::Spot) => (false, false, dwell_s),
+                    Some(DrillCycleType::Drill | DrillCycleType::Auto) => (false, false, 0.0),
+                };
+                let (reduction, minimum) = if peck {
+                    (
+                        non_negative(
+                            self.cam_value(peck_reduction, Length)?,
+                            "The pecking depth reduction",
+                        )?,
+                        non_negative(
+                            self.cam_value(min_peck, Length)?,
+                            "The minimum pecking depth",
+                        )?,
+                    )
+                } else {
+                    (0.0, 0.0)
+                };
+                let mut drill = json!({"points": outlines.points, "depths": depths(bottom),
+                       "heights": heights, "peck": peck, "chip_break": chip_break,
+                       "canned_cycle": canned_cycle,
+                       "cutting": cutting});
+                for (key, value) in [
+                    ("dwell", dwell_s),
+                    ("peck_reduction", reduction),
+                    ("min_peck", minimum),
+                ] {
+                    if value > 0.0 {
+                        drill[key] = json!(value);
+                    }
+                }
+                run::<DrillOp>(drill, &extra, |o| engine::ops::drill(o, &engine_tool))?
             }
             // A Router Edge's cut with its own bit (mitcad#2604, step 7):
             // from its face down to its depth, the step down the
@@ -4238,5 +4315,28 @@ impl<K: Kernel> Document<K> {
             version,
         });
         self.commit_cam(cam, "Save CAM Machine", (path, version))
+    }
+}
+
+/// A drill's point length (H2a, Drill Tip Through Bottom): from its point
+/// angle, `D / 2 / tan(angle / 2)`; a tool without a point angle (or a
+/// flat one) has none.
+fn drill_point_length(tool: &crate::cam::CamTool) -> f64 {
+    let angle = match tool.shape {
+        ToolKind::Drill { point_angle } | ToolKind::SpotDrill { point_angle } => point_angle,
+        _ => return 0.0,
+    };
+    if !(angle > 0.0 && angle < 180.0) {
+        return 0.0;
+    }
+    tool.diameter / 2.0 / (angle.to_radians() / 2.0).tan()
+}
+
+/// A value that must not be below zero (none: zero), refused in words.
+fn non_negative(value: Option<f64>, what: &str) -> Result<f64, String> {
+    match value {
+        None => Ok(0.0),
+        Some(v) if v.is_finite() && v >= 0.0 => Ok(v),
+        Some(_) => Err(format!("{what} must be zero or more.")),
     }
 }

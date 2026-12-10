@@ -130,6 +130,9 @@ fn drill_tool() -> Tool {
 /// cut with the same tool at another feed than the cycle's.
 fn holes() -> Program {
     let op = crate::ops::DrillOp {
+        dwell: 0.0,
+        min_peck: 0.0,
+        peck_reduction: 0.0,
         points: vec![[10.0, 10.0], [30.0, 25.0], [30.0, 40.0]],
         depths: crate::ops::Depths {
             top: 0.0,
