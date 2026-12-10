@@ -280,7 +280,7 @@ fn cut_levels(
                 heights.clearance
             };
             b.retract_to(start, hop);
-            b.rapid([start[0], start[1], heights.retract]);
+            b.rapid([start[0], start[1], heights.approach()]);
             enter(&mut b, entry, p, top, z, cutting.plunge_feed, space);
             p.cut(&mut b, z, z, cutting.feed);
             entered = true;
@@ -496,6 +496,7 @@ mod tests {
             heights: Heights {
                 clearance: 10.0,
                 retract: 2.0,
+                feed: None,
             },
             stock_to_leave: 0.0,
             cutting: Cutting {
@@ -597,6 +598,7 @@ mod tests {
         Heights {
             clearance: 10.0,
             retract: 2.0,
+            feed: None,
         }
     }
 

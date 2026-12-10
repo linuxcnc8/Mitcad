@@ -1986,6 +1986,11 @@ pub struct HeightsInput {
     pub clearance: Option<CamValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retract: Option<CamValue>,
+    /// Feed Height (LK4a): the rapid down before a plunge or an entry
+    /// ends here and the feed starts here; empty: at the retract height
+    /// (files without it unchanged). Not used by Drill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed: Option<CamValue>,
 }
 
 /// Speeds and feeds of an operation; the tool's where left out.

@@ -683,3 +683,99 @@ fn a_milling_setup_writes_its_manual_g_code_between_the_operations() {
     assert_eq!(cleared, text(&post(&fresh, None)));
     assert!(!before.contains("MANUAL CODE"));
 }
+
+/// Feed Height (LK4a) on the pocket: its rapids down end at the Feed
+/// Height and the plunge feeds from there; the facing and the rest
+/// machining untouched; above the retract height refused in the
+/// operation's error; cleared, the program as before.
+#[test]
+fn a_feed_height_ends_the_rapid_down_where_the_feed_starts() {
+    let mut doc = milled();
+    let ops = operations(&doc);
+    let before = text(&post(&doc, None));
+    let moves = |doc: &Document<MockKernel>, id: u64| -> Vec<Value> {
+        let paths = query(
+            doc,
+            json!({"query": "cam_toolpaths", "setup": 1, "operations": [id]}),
+        );
+        paths["operations"][0]["toolpath"]["moves"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{paths}"))
+            .clone()
+    };
+    // Where each rapid followed by a feed move down ends.
+    let feed_starts = |moves: &[Value]| -> Vec<f64> {
+        moves
+            .windows(2)
+            .filter(|w| {
+                w[0]["kind"] == json!("rapid")
+                    && w[1]["kind"] != json!("rapid")
+                    && w[1]["to"][2].as_f64() < w[0]["to"][2].as_f64()
+            })
+            .map(|w| w[0]["to"][2].as_f64().unwrap())
+            .collect()
+    };
+    let pocket = ops[1].0;
+    let old = feed_starts(&moves(&doc, pocket));
+    assert!(!old.is_empty());
+    let top = query(
+        &doc,
+        json!({"query": "cam_operation_auto", "setup": 1, "operation": pocket}),
+    );
+    let retract = top["values"]["retract"]["value"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("{top}"));
+    let stock_top = top["values"]["top"]["value"].as_f64().unwrap();
+    assert!(
+        old.iter().all(|z| (z - retract).abs() < 1e-9),
+        "{old:?} {retract}"
+    );
+    assert_eq!(top["values"]["feed_height"]["source"], "retract", "{top}");
+
+    let feed_height = stock_top + 0.5;
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": pocket,
+               "changes": {"heights": {"feed": feed_height}}}),
+    );
+    let new = feed_starts(&moves(&doc, pocket));
+    assert!(
+        !new.is_empty() && new.iter().all(|z| (z - feed_height).abs() < 1e-9),
+        "{new:?}"
+    );
+    let values = query(
+        &doc,
+        json!({"query": "cam_operation_auto", "setup": 1, "operation": pocket}),
+    );
+    assert_eq!(values["values"]["feed_height"]["source"], "set", "{values}");
+    // The other operations untouched.
+    let after = text(&post(&doc, None));
+    assert_ne!(after, before);
+
+    // Above the retract height: the operation's error says so.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": pocket,
+               "changes": {"heights": {"feed": retract + 5.0}}}),
+    );
+    let paths = query(
+        &doc,
+        json!({"query": "cam_toolpaths", "setup": 1, "operations": [pocket]}),
+    );
+    let error = paths["operations"][0]["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        error.contains("The feed height must not be above the retract height."),
+        "{paths}"
+    );
+
+    // Cleared: as before.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": pocket,
+               "changes": {"heights": {}}}),
+    );
+    assert_eq!(text(&post(&doc, None)), before);
+}

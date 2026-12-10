@@ -23078,7 +23078,8 @@ sources of their empty values:
 
 - `top`: `stock_top`. `clearance`: `safe_height` (the setup's).
   `retract`: `above_top` with `above` (2 mm over the top), or `clearance`
-  when that is lower.
+  when that is lower. `feed_height` (LK4a): `retract` (the Retract
+  Height's value) when not set.
 - `bottom`: `bodies_top` (Facing: the top of the bodies, when it is below
   the top); `picked_floor`, `stock_cutout` or `legacy_stock_bottom`
   (Contour); `blind_hole` or `legacy_stock_bottom` (Drill); `picks`
@@ -45674,3 +45675,21 @@ takes it back; `link: true` refused. A board inserted with options of its
 own and a joint on its body, replaced by the same `.kicad_pcb` in another
 folder: its options, its name and the joint kept, matched by name, the link
 on the new path and up to date; `link: false` refused).
+
+## CAM: Feed Height (LK4a)
+
+An operation's `heights.feed` (`cam_operation_add`, `cam_operation_edit`;
+a value or an expression in millimetres, work Z): the rapid down before
+a plunge or an entry (a helix, a ramp, a lead) ends there and the plunge
+feed starts there; the lifts between passes stay at the Retract Height.
+Left out: at the Retract Height, as before (old designs and their
+programs unchanged). It must be between the Top and the Retract Height
+("The feed height must not be below the top.", "The feed height must not
+be above the retract height.", in the operation's error). Facing,
+Contour, 2D Chamfer, Pocket, Adaptive Clearing, Rest Machining, 3D
+Roughing, Raster and Waterline Finishing use it (an Adaptive's Ramp
+Clearance Height no higher than it); Drill does not (its retract height is
+the cycle's R plane), nor the lathe's operations. `cam_operation_auto`
+gives `feed_height`. Tests: `core/cam/src/ops/feed_height_tests.rs`,
+`core/model-tests/cam/src/post_selection_2806_tests.rs`
+(`a_feed_height_ends_the_rapid_down_where_the_feed_starts`).

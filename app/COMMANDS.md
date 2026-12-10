@@ -12493,7 +12493,9 @@ every program starts with the same notice as comments.
   (`InputDef::autoFromModel`, logged `Panel Contour placeholder bottom:
   Auto (-4 mm)`), or `Auto` alone while the picks give none; a saved
   Contour or Drill of before the depth came from the picks shows its stock
-  bottom and offers Use Picks to Resolve Bottom, mitcad#2792), Heights (Clearance Height, Retract Height), Feeds and
+  bottom and offers Use Picks to Resolve Bottom, mitcad#2792), Heights (Clearance Height, Retract Height, Feed Height:
+  LK4a, rapids come down to it and the feed starts there, empty: the Retract Height, Auto: the retract height; not on
+  Drill), Feeds and
   Speeds (Spindle Speed (rpm), Feed per Minute, Plunge Feed per Minute),
   Stepover (Facing and Pocket; Adaptive Clearing and Rest Machining have
   none, and an edit clears one an older design saved with them, which

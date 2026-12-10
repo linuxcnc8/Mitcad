@@ -139,6 +139,7 @@ fn holes() -> Program {
         heights: crate::ops::Heights {
             clearance: 10.0,
             retract: 2.0,
+            feed: None,
         },
         peck: false,
         chip_break: false,

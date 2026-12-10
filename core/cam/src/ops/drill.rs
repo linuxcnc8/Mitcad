@@ -162,6 +162,7 @@ mod tests {
             heights: Heights {
                 clearance: 10.0,
                 retract: 2.0,
+                feed: None,
             },
             peck,
             chip_break: false,

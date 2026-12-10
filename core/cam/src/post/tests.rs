@@ -897,6 +897,7 @@ fn holes(peck: bool, chip_break: bool) -> Program {
         heights: crate::ops::Heights {
             clearance: 10.0,
             retract: 2.0,
+            feed: None,
         },
         peck,
         chip_break,
@@ -1405,6 +1406,7 @@ fn drilling(name: &str, points: Vec<[f64; 2]>, peck: bool, chip_break: bool) -> 
         heights: crate::ops::Heights {
             clearance: 15.0,
             retract: 2.0,
+            feed: None,
         },
         peck,
         chip_break,

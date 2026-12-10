@@ -186,6 +186,7 @@ fn plate() -> Program {
     let heights = Heights {
         clearance: 10.0,
         retract: 2.0,
+        feed: None,
     };
     let face = ops::face(
         &FaceOp {
@@ -302,6 +303,7 @@ fn plate_of_many_ways() -> Program {
     let heights = Heights {
         clearance: 10.0,
         retract: 2.0,
+        feed: None,
     };
     let face = ops::face(
         &FaceOp {
@@ -476,6 +478,7 @@ fn ramped_down_the_contour() -> Program {
                 heights: Heights {
                     clearance: 10.0,
                     retract: 2.0,
+                    feed: None,
                 },
                 stock_to_leave: 0.0,
                 cutting: cutting(18000.0, 1000.0, 300.0),

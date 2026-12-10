@@ -90,6 +90,7 @@ impl<K: Kernel> Document<K> {
                 top,
                 clearance,
                 retract,
+                feed,
             } = levels;
             let set = |given: bool, value: f64, source: &str| {
                 entry(value, if given { "set" } else { source })
@@ -107,6 +108,14 @@ impl<K: Kernel> Document<K> {
                 entry(retract, "clearance")
             };
             values.insert("retract".into(), retract_entry);
+            // Feed Height (LK4a): the retract height when not set.
+            values.insert(
+                "feed_height".into(),
+                match feed {
+                    Some(f) => entry(f, "set"),
+                    None => entry(retract, "retract"),
+                },
+            );
             if let Some(bottom) = self.cam_auto_bottom_entry(setup, op, &sf, top) {
                 values.insert("bottom".into(), bottom);
             }

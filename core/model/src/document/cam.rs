@@ -488,6 +488,8 @@ struct OpLevels {
     /// Its Retract Height; 2 mm above the top, at most the clearance,
     /// when empty.
     retract: f64,
+    /// Its Feed Height (LK4a); the retract height when empty (none).
+    feed: Option<f64>,
 }
 
 /// How far above the top rapids end when Retract Height is empty (mm).
@@ -1593,10 +1595,12 @@ impl<K: Kernel> Document<K> {
         let retract = self
             .cam_value(&op.heights.retract, ValueKind::Length)?
             .unwrap_or((top + RETRACT_ABOVE_TOP).min(clearance));
+        let feed = self.cam_value(&op.heights.feed, ValueKind::Length)?;
         Ok(OpLevels {
             top,
             clearance,
             retract,
+            feed,
         })
     }
 
@@ -1658,6 +1662,7 @@ impl<K: Kernel> Document<K> {
             top,
             clearance,
             retract,
+            feed: feed_height,
         } = self.cam_op_levels(op, sf)?;
         let stepover = self.cam_value(&op.stepover, Length)?;
         let stock_to_leave = self.cam_value(&op.stock_to_leave, Length)?.unwrap_or(0.0);
@@ -1665,7 +1670,14 @@ impl<K: Kernel> Document<K> {
             .cam_value(&op.depths.step_down, Length)?
             .unwrap_or_else(|| default_step_down(&op.kind, tool).value);
         let bottom_given = self.cam_value(&op.depths.bottom, Length)?;
-        let heights = json!({"clearance": clearance, "retract": retract});
+        let mut heights = json!({"clearance": clearance, "retract": retract});
+        // Feed Height (LK4a), not for Drill (its retract is the cycle's R
+        // plane): only when set, so that the engine's input is as before.
+        if let Some(f) = feed_height
+            && !matches!(op.kind, OperationKind::Drill { .. })
+        {
+            heights["feed"] = json!(f);
+        }
         let cutting = json!({"spindle_rpm": rpm, "feed": feed, "plunge_feed": plunge});
         let depths = |bottom: f64| json!({"top": top, "bottom": bottom, "step_down": step_down});
         // Axial (floor) Stock to Leave: the bottom raised by it; left out,

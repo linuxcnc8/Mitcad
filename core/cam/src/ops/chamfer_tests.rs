@@ -29,6 +29,7 @@ fn op(edges: Vec<ChamferEdge>, width: f64, tip_offset: f64) -> ChamferOp {
         heights: Heights {
             clearance: 10.0,
             retract: 2.0,
+            feed: None,
         },
         cutting: Cutting {
             spindle_rpm: 8000.0,

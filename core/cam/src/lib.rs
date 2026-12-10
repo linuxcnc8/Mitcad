@@ -124,6 +124,7 @@ mod tests {
         let heights = Heights {
             clearance: 10.0,
             retract: 2.0,
+            feed: None,
         };
         let pocket = PocketOp {
             region: Region::new(

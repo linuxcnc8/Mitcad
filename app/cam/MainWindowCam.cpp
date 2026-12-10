@@ -1318,6 +1318,15 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   }
   group("heights", {{"clearance", {ValueKind::Length, MainWindow::tr("Clearance Height")}},
                     {"retract", {ValueKind::Length, MainWindow::tr("Retract Height")}}});
+  // Feed Height (LK4a; not Drill's): sent as heights.feed when given.
+  if (!drill) {
+    const QJsonValue feedHeight = value("feed_height", ValueKind::Length, MainWindow::tr("Feed Height"));
+    if (!feedHeight.isNull()) {
+      QJsonObject heights = op.value(QStringLiteral("heights")).toObject();
+      heights.insert(QStringLiteral("feed"), feedHeight);
+      op.insert(QStringLiteral("heights"), heights);
+    }
+  }
   group("cutting", {{"spindle_rpm", {ValueKind::Unitless, MainWindow::tr("Spindle Speed (rpm)")}},
                     {"feed", {ValueKind::Length, MainWindow::tr("Feed per Minute")}},
                     {"plunge_feed", {ValueKind::Length, MainWindow::tr("Plunge Feed per Minute")}}});
@@ -1978,6 +1987,9 @@ QString camAutoSource(const QJsonObject& entry, const CommandContext& context) {
   }
   if (source == QStringLiteral("clearance")) {
     return MainWindow::tr("Auto: the clearance height");
+  }
+  if (source == QStringLiteral("retract")) {
+    return MainWindow::tr("Auto: the retract height");
   }
   if (source == QStringLiteral("picks")) {
     return MainWindow::tr("Auto: the depth of the picks");
@@ -3991,7 +4003,17 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
   def.inputs.append(valueInput(QStringLiteral("retract"), tr("Retract Height"), ValueKind::Length, QString())
                         .withAutoFromModel(worked("retract"))
                         .withAutoSource(source("retract"))
-                        .withTooltip(tr("Where rapids end before a cut; empty: a little above the top")));
+                        .withTooltip(tr("Where the tool lifts between cuts, and rapids end before a cut unless a "
+                                        "Feed Height is set; empty: a little above the top")));
+  // Feed Height (LK4a): rapid down to here, then feed; Drill keeps its
+  // own (its retract is the cycle's R plane).
+  if (!drill) {
+    def.inputs.append(valueInput(QStringLiteral("feed_height"), tr("Feed Height"), ValueKind::Length, QString())
+                          .withAutoFromModel(worked("feed_height"))
+                          .withAutoSource(source("feed_height"))
+                          .withTooltip(tr("Rapids come down to here, then the tool feeds; between the top and the "
+                                          "Retract Height; empty: the Retract Height")));
+  }
   // The speeds and feeds calculator: the stock material it works out for
   // (the setup's when none is chosen) and Calculate…, which fills in the
   // speeds below and the stepover and step down.
@@ -4493,6 +4515,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     loadCamValue(state, QStringLiteral("step_down"), depths.value(QStringLiteral("step_down")), ValueKind::Length, context);
     loadCamValue(state, QStringLiteral("clearance"), heights.value(QStringLiteral("clearance")), ValueKind::Length, context);
     loadCamValue(state, QStringLiteral("retract"), heights.value(QStringLiteral("retract")), ValueKind::Length, context);
+    loadCamValue(state, QStringLiteral("feed_height"), heights.value(QStringLiteral("feed")), ValueKind::Length, context);
     loadCamValue(state, QStringLiteral("spindle_rpm"), cutting.value(QStringLiteral("spindle_rpm")), ValueKind::Unitless,
                  context);
     loadCamValue(state, QStringLiteral("feed"), cutting.value(QStringLiteral("feed")), ValueKind::Length, context);
