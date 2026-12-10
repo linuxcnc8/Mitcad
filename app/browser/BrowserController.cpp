@@ -62,6 +62,7 @@
 #include "../files/Libraries.hpp"
 #include "../files/LibraryDialogs.hpp"
 #include "../cam/CamManualCode.hpp"
+#include "../cam/CamPatterns.hpp"
 #include "../library/PartOptions.hpp"
 #include "../sketch/ProjectionIcons.hpp"
 #include "DocumentHost.hpp"
@@ -1913,6 +1914,17 @@ void BrowserController::rename(const BrowserNode& node, const QString& name) {
     command = cmd("cam_operation_edit", {{QStringLiteral("operation"), node.uid.toInt()},
                                          {QStringLiteral("changes"), QJsonObject{{QStringLiteral("name"), name}}}});
     break;
+  case BrowserNode::Type::CamPattern: { // PT2: one edit of its setup's patterns
+    const QJsonObject setup = m_snapshot.camSetup(node.camSetup.toInt());
+    const int index = node.uid.section(QLatin1Char(':'), 1).toInt();
+    QJsonObject pattern = setup.value(QStringLiteral("patterns")).toArray().at(index).toObject();
+    pattern.insert(QStringLiteral("name"), name);
+    command = cmd("cam_setup_edit",
+                  {{QStringLiteral("setup"), node.camSetup.toInt()},
+                   {QStringLiteral("changes"),
+                    QJsonObject{{QStringLiteral("patterns"), cam::patternsWith(setup, index, pattern)}}}});
+    break;
+  }
   // A folder of bodies or of components (mitcad#2103): refused when the
   // component has a folder of that name.
   case BrowserNode::Type::BodyFolder:
@@ -2098,6 +2110,9 @@ void BrowserController::browserDoubleClicked(const BrowserNode& node) {
   case BrowserNode::Type::CamPointsProfile: // mitcad#2767: Points Profile on it
     m_host.editCamPointsProfile(node.camSetup.toInt(), node.uid.section(QLatin1Char(':'), 1).toInt());
     break;
+  case BrowserNode::Type::CamPattern: // PT2: Pattern on it
+    m_host.editCamPattern(node.camSetup.toInt(), node.uid.section(QLatin1Char(':'), 1).toInt());
+    break;
   default:
     break;
   }
@@ -2223,6 +2238,11 @@ void BrowserController::deleteNodes(const QVector<BrowserNode>& allNodes) {
   QStringList latheNames;
   // The operations deleted, by setup id, in the order they go.
   QMap<int, QVector<int>> operationsGone;
+  // Toolpath patterns deleted (PT2), by setup id: their places in its
+  // `patterns`, taken out by one edit of the setup before any operation
+  // goes; their operations stay, cut once.
+  QMap<int, QVector<int>> patternsGone;
+  QStringList patternNames;
   for (const BrowserNode& node : nodes) {
     if (node.type == BrowserNode::Type::CamSetup) {
       camSetups << node.uid;
@@ -2341,6 +2361,19 @@ void BrowserController::deleteNodes(const QVector<BrowserNode>& allNodes) {
       }
       continue;
     }
+    case BrowserNode::Type::CamPattern: { // PT2: one edit of its setup, below
+      bool known = false;
+      const int pattern = node.uid.section(QLatin1Char(':'), 1).toInt(&known);
+      if (camSetups.contains(node.camSetup) || !known) {
+        continue;
+      }
+      QVector<int>& gone = patternsGone[node.camSetup.toInt()];
+      if (!gone.contains(pattern)) {
+        gone.append(pattern);
+        patternNames.append(tr("pattern %1 (its operations stay)").arg(node.name));
+      }
+      continue;
+    }
     case BrowserNode::Type::CamPointsProfile: { // mitcad#2817: with the blocks, one edit of its setup
       bool known = false;
       const int profile = node.uid.section(QLatin1Char(':'), 1).toInt(&known);
@@ -2395,6 +2428,28 @@ void BrowserController::deleteNodes(const QVector<BrowserNode>& allNodes) {
     }
     commands = first;
     names = latheNames + names;
+  }
+  if (!patternsGone.isEmpty()) {
+    // Each setup's patterns out by one cam_setup_edit, first: an operation
+    // deleted with its pattern is in no pattern by then.
+    QJsonArray first;
+    for (auto it = patternsGone.cbegin(); it != patternsGone.cend(); ++it) {
+      QJsonObject setup = m_snapshot.camSetup(it.key());
+      QVector<int> places = it.value();
+      std::sort(places.begin(), places.end(), std::greater<int>());
+      for (const int place : std::as_const(places)) {
+        setup.insert(QStringLiteral("patterns"), cam::patternsWithout(setup, place));
+      }
+      first.append(cmd("cam_setup_edit", {{QStringLiteral("setup"), it.key()},
+                                          {QStringLiteral("changes"),
+                                           QJsonObject{{QStringLiteral("patterns"),
+                                                        setup.value(QStringLiteral("patterns")).toArray()}}}}));
+    }
+    for (const QJsonValue& command : std::as_const(commands)) {
+      first.append(command);
+    }
+    commands = first;
+    names = patternNames + names;
   }
   if (!bodies.isEmpty() && features.isEmpty() && commands.isEmpty() && skipped.isEmpty()) {
     deleteBodies(bodyItems); // Delete Body's undo step and log
@@ -5224,6 +5279,41 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("delete"), tr("Delete"), [this, node] { deleteNode(node); });
     break;
   }
+  // A mill setup's toolpath pattern (PT2): Edit opens Pattern on it;
+  // Simulate and Post Process… take its operations (with every copy);
+  // Suppress cuts them once, where they are; Rename; Delete takes the
+  // pattern away, its operations stay.
+  case BrowserNode::Type::CamPattern: {
+    const int setup = node.camSetup.toInt();
+    const int index = node.uid.section(QLatin1Char(':'), 1).toInt();
+    const QJsonObject about = m_snapshot.camSetup(setup).value(QStringLiteral("patterns")).toArray().at(index).toObject();
+    const bool suppressed = about.value(QStringLiteral("suppressed")).toBool();
+    const QList<int> members = cam::patternOperations(m_snapshot.camSetup(setup), index);
+    menu.add(QStringLiteral("edit"), tr("Edit"), [this, setup, index] { m_host.editCamPattern(setup, index); });
+    menu.add(QStringLiteral("cnc-simulate"), tr("Simulate"),
+             [this, setup, members] { m_host.simulateCamOperations(setup, members, false); });
+    menu.add(QStringLiteral("cnc-simulate"), tr("Simulate from Raw Stock"),
+             [this, setup, members] { m_host.simulateCamOperations(setup, members, true); });
+    menu.add(QStringLiteral("cnc-post"), tr("Post Process…"),
+             [this, setup, members] { m_host.postCamOperations(setup, members); });
+    menu.add(QStringLiteral("suppress"), suppressed ? tr("Unsuppress") : tr("Suppress"),
+             [this, node, setup, index, suppressed] {
+               if (canChange() &&
+                   m_host.runModelCommand(cmd(
+                       "cam_setup_edit",
+                       {{QStringLiteral("setup"), setup},
+                        {QStringLiteral("changes"),
+                         QJsonObject{{QStringLiteral("patterns"),
+                                      cam::patternsSuppressed(m_snapshot.camSetup(setup), index, !suppressed)}}}}))) {
+                 qDebug().noquote() << QStringLiteral("CAM pattern %1 %2").arg(
+                     node.name, suppressed ? QStringLiteral("unsuppressed") : QStringLiteral("suppressed"));
+               }
+             });
+    menu.separator();
+    renameEntry();
+    menu.add(QStringLiteral("delete"), tr("Delete"), [this, node] { deleteNode(node); });
+    break;
+  }
   // A lathe setup's points profile (mitcad#2767): Edit opens Points
   // Profile on it (Save as a New Profile there copies it); its eye's Show
   // or Hide; Delete takes it out of the setup with the other selected
@@ -5278,6 +5368,54 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     // A program of its own (mitcad#2806).
     menu.add(QStringLiteral("cnc-post"), tr("Post Process…"),
              [this, node, chosen] { m_host.postCamOperations(node.camSetup.toInt(), chosen()); });
+    // Toolpath patterns (PT2): Pattern… on the chosen operations (in the
+    // setup's order), a new pattern of them; on one in a pattern, Edit
+    // Pattern… and Remove from Pattern (its first or last operation only:
+    // one in between would split it).
+    {
+      const QJsonObject setup = m_snapshot.camSetup(node.camSetup.toInt());
+      const int inPattern = cam::patternOfOperation(setup, id);
+      if (inPattern >= 0) {
+        const int setupId = node.camSetup.toInt();
+        menu.add(QStringLiteral("rectangular-pattern"), tr("Edit Pattern…"),
+                 [this, setupId, inPattern] { m_host.editCamPattern(setupId, inPattern); });
+        const QString stays = cam::canLeavePattern(setup, id)
+                                  ? QString()
+                                  : cam::patternOperations(setup, inPattern).size() == 1
+                                        ? tr("It is the pattern's only operation: Delete the pattern instead")
+                                        : tr("Only the pattern's first or last operation can leave it");
+        menu.add(QStringLiteral("rectangular-pattern"), tr("Remove from Pattern"),
+                 [this, node, id] {
+                   const QJsonObject current = m_snapshot.camSetup(node.camSetup.toInt());
+                   if (canChange() &&
+                       m_host.runModelCommand(cmd(
+                           "cam_setup_edit",
+                           {{QStringLiteral("setup"), node.camSetup.toInt()},
+                            {QStringLiteral("changes"),
+                             QJsonObject{{QStringLiteral("patterns"), cam::patternsWithoutOperation(current, id)}}}}))) {
+                     qDebug().noquote() << QStringLiteral("CAM operation %1 out of its pattern").arg(node.name);
+                   }
+                 },
+                 stays);
+      } else {
+        const bool turning = setup.value(QStringLiteral("turning")).toBool();
+        menu.add(QStringLiteral("rectangular-pattern"), tr("Pattern…"),
+                 [this, node, chosen] {
+                   // In the setup's order, as the pattern cuts them.
+                   const QList<int> picked = chosen();
+                   QList<int> ordered;
+                   for (const QJsonValue& op :
+                        m_snapshot.camSetup(node.camSetup.toInt()).value(QStringLiteral("operations")).toArray()) {
+                     const int opId = op.toObject().value(QStringLiteral("id")).toInt();
+                     if (picked.contains(opId)) {
+                       ordered.append(opId);
+                     }
+                   }
+                   m_host.patternCamOperations(node.camSetup.toInt(), ordered);
+                 },
+                 turning ? tr("A lathe setup has no patterns") : QString());
+      }
+    }
     menu.add(QStringLiteral("suppress"), suppressed ? tr("Unsuppress") : tr("Suppress"), [this, node, suppressed] {
       if (canChange() &&
           m_host.runModelCommand(cmd("cam_operation_edit",

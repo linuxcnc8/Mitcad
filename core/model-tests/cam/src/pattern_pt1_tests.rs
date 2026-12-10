@@ -348,3 +348,18 @@ fn a_rest_machining_in_a_pattern_needs_what_it_follows_in_the_pattern_too() {
     let text = post_text(&doc);
     assert!(text.contains("(Rest 1, copy 2 of 2)"), "{text}");
 }
+
+#[test]
+fn copies_closer_than_the_stock_is_wide_are_a_warning_only() {
+    let doc = patterned(json!({}));
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    assert!(setups["setups"][0]["patterns"][0].get("warning").is_none());
+    // 20 mm apart, the stock 40 mm along X: overlapping, still posted.
+    let doc = patterned(json!({"kind": {"type": "linear", "count": 3, "spacing": "20 mm"}}));
+    let setups = query(&doc, json!({"query": "cam_setups"}));
+    let warning = setups["setups"][0]["patterns"][0]["warning"]
+        .as_str()
+        .unwrap_or("");
+    assert!(warning.contains("their stock overlaps"), "{setups}");
+    assert!(post_text(&doc).contains("(Drill 1, copy 3 of 3)"));
+}

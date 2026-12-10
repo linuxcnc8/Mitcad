@@ -22459,7 +22459,8 @@ operation's last copy. A rest machining in a pattern is refused (post, simulatio
 unless the operations it follows are in the same pattern (its copies
 would come down into stock never cut). `cam_setups` gives each pattern's `count`,
 `spacings` (worked out) and `copies` (`{number, shift}` as cut) or its
-`error`; `cam_simulate` / `cam_playback` / `cam_timeline` rows and places,
+`error`, and a `warning` when copies stand closer than the stock's size
+(their stock overlaps; not refused); `cam_simulate` / `cam_playback` / `cam_timeline` rows and places,
 and the machine and run-alone findings, carry `copy` for a pattern's
 operations (a place may name one: `until: {operation, move, copy}`).
 Without patterns everything is as before. Code: `core/cam/src/pattern.rs`,

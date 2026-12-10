@@ -66,6 +66,7 @@
 #include "../view/OriginPlaneNames.hpp"
 #include "../framework/UiSizes.hpp"
 #include "../cam/CamManualCode.hpp"
+#include "../cam/CamPatterns.hpp"
 #include "../commands/SurfaceAnalysis.hpp"
 
 namespace mitcad {
@@ -4013,6 +4014,8 @@ QString BrowserPanel::keyOf(const BrowserNode& node) const {
     return QStringLiteral("cam-manual:") + node.uid;
   case BrowserNode::Type::CamPointsProfile: // mitcad#2767
     return QStringLiteral("cam-profile:") + node.uid;
+  case BrowserNode::Type::CamPattern: // PT2: by its place in its setup's patterns
+    return QStringLiteral("cam-pattern:") + node.uid;
   case BrowserNode::Type::BodyFolder: // mitcad#1802
     return QStringLiteral("body-folder:") + node.uid + at;
   case BrowserNode::Type::SketchCurve: // mitcad#1978: under each of its sketch's rows
@@ -4280,6 +4283,7 @@ QTreeWidgetItem* BrowserPanel::addRow(QTreeWidgetItem* parent, const BrowserNode
                          node.type == BrowserNode::Type::Decal || // mitcad#2244
                          node.type == BrowserNode::Type::SketchBlock ||
                          node.type == BrowserNode::Type::CamSetup || node.type == BrowserNode::Type::CamOperation ||
+                         node.type == BrowserNode::Type::CamPattern || // PT2
                          // A folder of bodies or of components (mitcad#2103).
                          node.type == BrowserNode::Type::BodyFolder ||
                          node.type == BrowserNode::Type::ComponentFolder ||
@@ -4315,6 +4319,7 @@ QTreeWidgetItem* BrowserPanel::addRow(QTreeWidgetItem* parent, const BrowserNode
                     node.type == BrowserNode::Type::Measurements || node.type == BrowserNode::Type::Drawings ||
                     node.type == BrowserNode::Type::ImageReferences || node.type == BrowserNode::Type::Features ||
                     node.type == BrowserNode::Type::CamFolder || node.type == BrowserNode::Type::CamSetup ||
+                    node.type == BrowserNode::Type::CamPattern || // PT2: its operations in sight
                     node.type == BrowserNode::Type::SelectionSets || node.type == BrowserNode::Type::PointClouds ||
                     node.type == BrowserNode::Type::Decals || node.type == BrowserNode::Type::ExplodeViews ||
                     node.type == BrowserNode::Type::ConstructionSet || // mitcad#2514: its new items in sight
@@ -5973,6 +5978,9 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
     // The setups marked for a changed crib, for the UI tests: "Browser CAM
     // crib changed: Setup 1 (T3)", or none.
     QStringList cribLogged;
+    // The patterns' folders, for the UI tests (PT2): "Browser CAM
+    // patterns: Setup 1/Plates (3 copies, 50 mm apart along X, by tool)".
+    QStringList patternsLogged;
     const auto logError = [&](QTreeWidgetItem* item) {
       errorRows << QStringLiteral("%1 (%2)").arg(m_nodes.value(item).path, item->toolTip(kName));
     };
@@ -6031,7 +6039,7 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
       // tooltip.
       const QJsonArray manual = mitcad::cam::manualHolder(setup).value(QStringLiteral("manual_code")).toArray();
       const QVector<int> manualPlaces = mitcad::cam::manualPlacesInOrder(setup);
-      const auto addManual = [&](int after) {
+      const auto addManual = [&](int after, QTreeWidgetItem* parent) {
         for (int b = 0; b < manualPlaces.size(); ++b) {
           if (manualPlaces.at(b) != after) {
             continue;
@@ -6045,14 +6053,62 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
             block.name = tr("Manual G-code");
           }
           block.camSetup = row.uid;
-          addRow(setupItem, block, QStringLiteral("cnc-post"),
+          addRow(parent, block, QStringLiteral("cnc-post"),
                  tr("%1: manual G-code, written as it is; neither simulated nor read back").arg(block.name));
           states << QStringLiteral("%1 manual").arg(block.name);
         }
       };
-      addManual(0);
+      addManual(0, setupItem);
+      // Its toolpath patterns (PT1-PT2): a folder where a pattern's first
+      // operation stands, its operations under it.
+      const QJsonArray patterns = setup.value(QStringLiteral("patterns")).toArray();
+      QHash<int, int> patternOf;
+      for (int p = 0; p < patterns.size(); ++p) {
+        for (const QJsonValue& member : patterns.at(p).toObject().value(QStringLiteral("operations")).toArray()) {
+          patternOf.insert(member.toInt(), p);
+        }
+      }
+      int openPattern = -1;
+      QTreeWidgetItem* patternItem = nullptr;
       for (int at = 0; at < operations.size(); ++at) {
         const QJsonObject operation = operations.at(at).toObject();
+        const int pattern = patternOf.value(operation.value(QStringLiteral("id")).toInt(), -1);
+        if (pattern >= 0 && pattern != openPattern) {
+          openPattern = pattern;
+          const QJsonObject about = patterns.at(pattern).toObject();
+          BrowserNode folderRow;
+          folderRow.type = BrowserNode::Type::CamPattern;
+          folderRow.component = rootNode.uid;
+          folderRow.uid = QStringLiteral("%1:%2").arg(row.uid).arg(pattern);
+          folderRow.name = about.value(QStringLiteral("name")).toString();
+          folderRow.camSetup = row.uid;
+          const QString patternError = mitcad::modelMessage(about.value(QStringLiteral("error")).toString());
+          const QString warning = mitcad::modelMessage(about.value(QStringLiteral("warning")).toString());
+          const bool patternSuppressed = about.value(QStringLiteral("suppressed")).toBool();
+          const QString words = mitcad::cam::patternWords(about);
+          QString patternTip = QStringLiteral("%1: %2").arg(folderRow.name, patternError.isEmpty() ? words : patternError);
+          if (!warning.isEmpty()) {
+            patternTip += QStringLiteral("\n") + warning;
+          }
+          if (patternSuppressed) {
+            patternTip += QStringLiteral("\n") + tr("Suppressed: its operations are cut once, where they are");
+          }
+          patternItem = addRow(setupItem, folderRow, QStringLiteral("rectangular-pattern"), patternTip);
+          if (!patternError.isEmpty()) {
+            setNameRole(patternItem, ColorRole::ErrorText);
+            logError(patternItem);
+          } else if (patternSuppressed) {
+            setNameRole(patternItem, ColorRole::TextHidden);
+          } else if (!warning.isEmpty()) {
+            setNameRole(patternItem, ColorRole::WarningText);
+          }
+          patternsLogged << QStringLiteral("%1/%2 (%3)").arg(row.name, folderRow.name,
+                                                             patternSuppressed ? QStringLiteral("suppressed") : words);
+        } else if (pattern < 0) {
+          openPattern = -1;
+          patternItem = nullptr;
+        }
+        QTreeWidgetItem* opParent = patternItem != nullptr ? patternItem : setupItem;
         BrowserNode op;
         op.type = BrowserNode::Type::CamOperation;
         op.component = rootNode.uid;
@@ -6092,7 +6148,7 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
                                              "from Crib… on its setup.")
                                               .arg(opTool);
         }
-        QTreeWidgetItem* opItem = addRow(setupItem, op, icon, opTip);
+        QTreeWidgetItem* opItem = addRow(opParent, op, icon, opTip);
         if (suppressed) {
           setNameRole(opItem, ColorRole::TextHidden);
         } else if (!problem.isEmpty() || failed) {
@@ -6109,7 +6165,7 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
         const QString shownState = op.visible ? op.camState : op.camState + QStringLiteral(" hidden");
         states << (reason.isEmpty() ? QStringLiteral("%1 %2").arg(op.name, shownState)
                                     : QStringLiteral("%1 %2 (%3)").arg(op.name, shownState, reason));
-        addManual(at + 1);
+        addManual(at + 1, opParent);
       }
       logged << QStringLiteral("%1 [%2]").arg(row.name, states.join(QStringLiteral(", ")));
       // A lathe setup's points profiles (mitcad#2767), after its
@@ -6144,6 +6200,14 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
     if (line != m_loggedCam) {
       m_loggedCam = line;
       qDebug().noquote() << line;
+    }
+    // The patterns in a line of their own once there are some (PT2).
+    const QString patternsLine = QStringLiteral("Browser CAM patterns: %1")
+                                     .arg(patternsLogged.isEmpty() ? QStringLiteral("none")
+                                                                   : patternsLogged.join(QStringLiteral("; ")));
+    if (patternsLine != m_loggedCamPatterns && (!patternsLogged.isEmpty() || !m_loggedCamPatterns.isEmpty())) {
+      m_loggedCamPatterns = patternsLine;
+      qDebug().noquote() << patternsLine;
     }
     // The profiles in a line of their own, for UI tests (mitcad#2767).
     const QString profilesLine = QStringLiteral("Browser CAM points profiles: %1")

@@ -2640,6 +2640,8 @@ target_sources(mitcad PRIVATE
   cam/CamToolLibraryDialog.hpp
   cam/CamManualCode.cpp
   cam/CamManualCode.hpp
+  cam/CamPatterns.cpp
+  cam/CamPatterns.hpp
   cam/CamPlayback.cpp
   cam/CamPlayback.hpp
   cam/CamToolSolid.cpp
@@ -2668,6 +2670,8 @@ target_sources(mitcad PRIVATE cam/CamToolFit.cpp cam/CamToolFit.hpp)
 # Router Edge milling (mitcad#2604, step 7): the CNC group's panel that mills
 # a Router Edge's cut with its own router bit.
 target_sources(mitcad PRIVATE cam/MainWindowCamRouter.cpp)
+# Toolpath patterns (PT2): the Pattern panel on a mill setup's operations.
+target_sources(mitcad PRIVATE cam/MainWindowCamPattern.cpp)
 # Machines and Tools…' libraries edited in place and its tool table
 # (mitcad#2839, app/COMMANDS.md "The CNC group"): search, sort, several
 # tools copied, moved, renumbered and edited at once, tool files.

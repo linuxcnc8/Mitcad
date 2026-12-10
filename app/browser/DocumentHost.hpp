@@ -392,6 +392,12 @@ public:
   // the raw stock (`raw`).
   virtual void simulateCamOperations(int /*setup*/, const QList<int>& /*operations*/, bool /*raw*/) {}
   virtual void setCurrentCamOperation(int /*operation*/) {}
+  // Toolpath patterns (PT2, cam/MainWindowCamPattern.cpp): Pattern on some
+  // of a mill setup's operations (their Browser rows, in the setup's
+  // order), a new pattern; a pattern (its place from 0 in the setup's
+  // `patterns`) edited in its panel.
+  virtual void patternCamOperations(int /*setup*/, const QList<int>& /*operations*/) {}
+  virtual void editCamPattern(int /*setup*/, int /*pattern*/) {}
 
   // Forms (mitcad#1757, MainWindowForm.cpp): whether a body carries a
   // control cage kept from an import (an `.f3d` Form body's), and that cage

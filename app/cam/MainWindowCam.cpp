@@ -2813,6 +2813,8 @@ void MainWindow::registerCamCommands() {
   registerCamTurningCommands();
   // Router Edge milling (mitcad#2604, step 7, cam/MainWindowCamRouter.cpp).
   m_registry->add(camRouterEdgeCommand());
+  // Toolpath patterns (PT2, cam/MainWindowCamPattern.cpp).
+  m_registry->add(camPatternCommand());
   // Nest Parts… and Export Nest PDF… (mitcad#3362, cam/MainWindowCamNest.cpp).
   registerCamNestCommands();
   const auto action = [](const char* id, const QString& name, const char* icon, const QString& tooltip,
@@ -5159,6 +5161,8 @@ void MainWindow::followCam() {
 void MainWindow::updateCamToolpaths() {
   m_camLines.clear();
   m_camProfileLines.clear();
+  m_camCopyLines.clear();
+  int copiesDrawn = 0;
   int operations = 0;
   int moves = 0;
   m_camWorkZeros.clear();
@@ -5260,6 +5264,40 @@ void MainWindow::updateCamToolpaths() {
                                     .arg(str(profile, "name"), QString::fromUtf8(e.what()));
       }
     }
+    // Its toolpath patterns' copies (PT2): each operation's shifts (work X,
+    // Y, the setup's frame) to its copies but the first, its pattern not
+    // suppressed.
+    QHash<int, QVector<cam::Point3>> copyShifts;
+    const cam::WorkFrame setupFrame = cam::WorkFrame::of(setup.value(QStringLiteral("work")).toObject());
+    for (const QJsonValue& entry : setup.value(QStringLiteral("patterns")).toArray()) {
+      const QJsonObject pattern = entry.toObject();
+      if (pattern.value(QStringLiteral("suppressed")).toBool() || !setupFrame.valid) {
+        continue;
+      }
+      QVector<cam::Point3> shifts;
+      for (const QJsonValue& copy : pattern.value(QStringLiteral("copies")).toArray()) {
+        const QJsonArray shift = copy.toObject().value(QStringLiteral("shift")).toArray();
+        if (copy.toObject().value(QStringLiteral("number")).toInt() == 1 || shift.size() < 2) {
+          continue;
+        }
+        shifts.append(setupFrame.directionToModel({shift.at(0).toDouble(), shift.at(1).toDouble(), 0.0}));
+      }
+      for (const QJsonValue& member : pattern.value(QStringLiteral("operations")).toArray()) {
+        copyShifts.insert(member.toInt(), shifts);
+      }
+    }
+    const auto addCopies = [&](const cam::PathLines& lines, const QVector<cam::Point3>& shifts) {
+      for (const cam::Point3& d : shifts) {
+        for (const std::vector<float>* part : {&lines.feeds, &lines.entries, &lines.ramps}) {
+          for (std::size_t k = 0; k + 2 < part->size(); k += 3) {
+            m_camCopyLines.push_back(part->at(k) + static_cast<float>(d[0]));
+            m_camCopyLines.push_back(part->at(k + 1) + static_cast<float>(d[1]));
+            m_camCopyLines.push_back(part->at(k + 2) + static_cast<float>(d[2]));
+          }
+        }
+        ++copiesDrawn;
+      }
+    };
     // Its operations' toolpaths as the last Generate made them (S4b, user
     // 2026-12-08: toolpaths come only from Generate, not from OK or opening
     // a file): the lines kept by the fingerprint Generate recorded. Up to
@@ -5299,12 +5337,16 @@ void MainWindow::updateCamToolpaths() {
         qDebug().noquote() << QStringLiteral("CAM toolpath %1%2")
                                   .arg(cam::pathLinesLog(str(op, "name"), lines.lines),
                                        lines.stale ? QStringLiteral(" (out of date: as last generated)") : QString());
+        addCopies(lines.lines, copyShifts.value(idOf(op)));
         m_camLines.push_back(std::move(lines));
         break;
       }
     }
   }
   qInfo().noquote() << QStringLiteral("CAM toolpaths drawn: %1 operation(s), %2 moves").arg(operations).arg(moves);
+  if (copiesDrawn > 0) {
+    qInfo().noquote() << QStringLiteral("CAM pattern copies drawn: %1").arg(copiesDrawn);
+  }
   // Generated operations whose toolpaths this session has not computed
   // (S4b): said once when there come to be some, as the Browser calls them
   // up to date.
@@ -5403,6 +5445,8 @@ void MainWindow::drawCamScene() {
   }
   // The shown points profiles, faint (mitcad#2767).
   append(group(Look::Profile), m_camProfileLines);
+  // The toolpath patterns' copies, faint too (PT2).
+  append(group(Look::Profile), m_camCopyLines);
   // The Points Profile panel's contour, as the current operation's.
   append(group(Look::Current), m_camPointsPreview.feeds);
   append(group(Look::Current), m_camPointsPreview.entries);

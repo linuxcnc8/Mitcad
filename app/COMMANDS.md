@@ -29945,6 +29945,65 @@ to date, one edited from its Browser row); `app.unit`'s command layout
 (its place in the 2D Milling group). The Windows and macOS UI tests come
 with a later step of mitcad#2604.
 
+## Toolpath patterns (PT2)
+
+A mill setup's **toolpath pattern** (the model's `patterns`, commands-2.md
+*CAM: toolpath patterns (PT1)*) cuts a run of its operations again at more
+places: several parts from one program. The copies are made only when the
+program is (post, Simulate, the checks): an edited operation changes every
+copy, nothing to generate again.
+
+- **Browser**: a pattern is a folder among its setup's operations, where
+  its first operation stands, holding its operations; its tooltip says what
+  it does ("3 copies, 50 mm apart along X, by tool"), its model error
+  (red) or warning (copies closer than the stock is wide: the warning's
+  color), *Suppressed* (grey: its operations cut once, where they are).
+  Its menu: **Edit** (also a double-click), **Simulate**, **Simulate from
+  Raw Stock**, **Post Process…** (its operations with every copy),
+  **Suppress** / **Unsuppress**, **Rename**, **Delete** (the pattern only:
+  its operations stay, cut once; the Delete key too, one undo step with
+  the other rows).
+- An operation's menu: **Pattern…** on the operations selected in its
+  setup (it alone when it is not selected), in the setup's order, when
+  none is in a pattern (greyed on a lathe setup); on an operation in a
+  pattern **Edit Pattern…** and **Remove from Pattern** (the pattern's
+  first or last operation only: one in between would split it; greyed with
+  the reason otherwise).
+- **Pattern** panel (`make.cam_pattern`, `cam/MainWindowCamPattern.cpp`;
+  `cam/CamPatterns.cpp` the Qt Core part): **Operations** (a note: their
+  names), **Name** (empty: Pattern), **Direction 1** (Along X, Along Y,
+  Along −X, Along −Y of the setup's work; *As Set* for another direction
+  set through the model's commands, kept), **Quantity** (2), **Spacing**
+  (empty: the stock's size along it plus 10 mm, shown in the empty field),
+  **Second Direction** (a grid: **Direction 2**, **Quantity 2**,
+  **Spacing 2**), and under *More* **Order** (By Tool, By Part),
+  **Skipped Copies** (copy numbers like `3, 5`, numbered along Direction 1
+  and row by row along Direction 2), **Work Offset per Copy**. Opened from
+  Pattern… it adds the pattern (Make Default applies), from Edit it changes
+  it; OK runs `cam_setup_edit` with the setup's `patterns`, one undo step;
+  the model's refusal (operations not together, in another pattern, a rest
+  machining whose operations are not in it, a lathe) is said in its words.
+  Started from the command search without operations, its note says to
+  select them in the Browser.
+- **View**: each pattern operation's cuts drawn again, faint (as points
+  profiles), at every copy but the first (its pattern not suppressed).
+  The player (Simulate) cuts every copy on a stock of all of them; its
+  rows name the copies ("Contour 1, copy 2 of 3").
+
+Logged for UI tests: `Browser CAM patterns: <setup>/<pattern> (<words>)`
+(once there are some), `CAM pattern panel: new in <setup> (<operations>)`
+or `CAM pattern panel: <name> in <setup> (<operations>)`, `CAM pattern
+added: …` / `CAM pattern edited: <name> in <setup> (<operations>):
+<words>`, `CAM pattern refused: <model's message>`, `CAM pattern copies
+drawn: <n>`, `CAM operation <name> out of its pattern`, `CAM pattern
+<name> suppressed` / `unsuppressed`.
+
+**Tests**: `app.unit`'s `tests/cam_patterns.cpp` (the Browser's words,
+the directions, Skipped Copies, the setup's patterns as cam_setup_edit
+takes them, an operation out of its pattern); the model's in
+`core/model-tests/cam/src/pattern_pt1_tests.rs`. A Linux UI test comes
+once the app is built with it.
+
 ## Editing the Bill of Materials (mitcad#3538)
 
 Build › Output › Bill of Materials (`build.parts_list`,

@@ -3885,6 +3885,40 @@ impl<K: Kernel> Document<K> {
                                     json!([spacing, spacing2])
                                 }
                             };
+                            // Copies closer than the stock's size: their
+                            // stock overlaps (a warning, not refused).
+                            let steps = match engine_pattern.kind {
+                                engine::pattern::PatternKind::Linear {
+                                    direction,
+                                    count,
+                                    spacing,
+                                } => vec![(direction, count, spacing)],
+                                engine::pattern::PatternKind::Grid {
+                                    direction,
+                                    count,
+                                    spacing,
+                                    direction2,
+                                    count2,
+                                    spacing2,
+                                } => vec![
+                                    (direction, count, spacing),
+                                    (direction2, count2, spacing2),
+                                ],
+                            };
+                            let overlaps = steps.iter().any(|&(direction, count, spacing)| {
+                                let size = crate::cam::pattern::auto_spacing(
+                                    direction,
+                                    sf.stock_min,
+                                    sf.stock_max,
+                                ) - crate::cam::pattern::AUTO_GAP;
+                                count > 1 && spacing < size - 1e-6
+                            });
+                            if overlaps {
+                                row["warning"] = json!(
+                                    "The copies are closer than the stock is wide: their stock overlaps. \
+                                     Make the spacing at least the stock's size."
+                                );
+                            }
                             json!(copies)
                         }
                         Err(e) => {

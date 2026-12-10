@@ -4475,6 +4475,12 @@ private:
   // Edges (uid, name) its panel offers.
   CommandDef camRouterEdgeCommand();
   bool acceptCamRouterEdge(const CommandState& state);
+  // Toolpath patterns (PT2, cam/MainWindowCamPattern.cpp).
+  CommandDef camPatternCommand();
+  bool acceptCamPattern(const CommandState& state);
+  // A new pattern's setup and operations for the Pattern panel's init
+  // (patternCamOperations), taken and cleared there.
+  QJsonObject m_camPatternStart;
   QVector<QPair<QString, QString>> camRouterEdges() const;
   // Nest Parts… and Export Nest PDF… (mitcad#3362, cam/MainWindowCamNest.cpp,
   // app/COMMANDS.md "Nest Parts"): the parts laid out on stock sheets with
@@ -4555,6 +4561,8 @@ private:
   void postCamOperations(int setup, const QList<int>& operations) override;
   void simulateCamOperations(int setup, const QList<int>& operations, bool raw) override;
   void setCurrentCamOperation(int operation) override;
+  void patternCamOperations(int setup, const QList<int>& operations) override;
+  void editCamPattern(int setup, int pattern) override;
   // Generate: cam_generate of a setup (0: every one), its result per
   // operation logged ("CAM generate Setup 1: Contour 1 up_to_date, 40
   // moves, …"), failures and the machine check's findings in words.
@@ -4821,6 +4829,9 @@ private:
   // The shown lathe setups' shown points profiles, drawn faint
   // (Look::Profile, mitcad#2767; updateCamToolpaths).
   std::vector<float> m_camProfileLines;
+  // The toolpath patterns' copies (PT2): their operations' cuts again at
+  // each copy but the first, drawn faint as the points profiles.
+  std::vector<float> m_camCopyLines;
   std::vector<cam::PlaybackPoint> m_camPlayback;
   std::vector<CamPlaybackOperation> m_camPlaybackOperations;
   cam::Point3 m_camPlaybackAxis{0.0, 0.0, 1.0};
