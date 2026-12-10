@@ -1675,6 +1675,11 @@ pub struct CamSetup {
     /// What a setup on a lathe adds (mitcad#1869).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lathe: Option<LatheSetup>,
+    /// A mill setup's blocks of manual G-code (PT4), as a lathe setup's
+    /// (`LatheSetup::manual_code`, which a lathe setup keeps them in), in
+    /// their order. Written only when there are some.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_code: Vec<ManualCode>,
     /// The sheet of a nest it machines (mitcad#3362): its bodies are the
     /// copies on the sheet and its stock the sheet's box (see
     /// [`nest`]); `bodies` and `stock` are not used then.
@@ -1830,6 +1835,15 @@ impl ManualCode {
 }
 
 impl CamSetup {
+    /// Its manual G-code blocks (mitcad#2506, PT4): a lathe setup's, then
+    /// a mill setup's own.
+    pub fn manual_blocks(&self) -> impl Iterator<Item = &ManualCode> {
+        self.lathe
+            .iter()
+            .flat_map(|l| &l.manual_code)
+            .chain(&self.manual_code)
+    }
+
     /// Keeps the manual blocks in their place when an operation leaves the
     /// setup (mitcad#2506): those after it follow the operation before it,
     /// or come first.
@@ -1841,11 +1855,10 @@ impl CamSetup {
             .checked_sub(1)
             .and_then(|i| self.operations.get(i))
             .map(|o| o.id);
-        if let Some(lathe) = &mut self.lathe {
-            for block in &mut lathe.manual_code {
-                if block.after == Some(gone) {
-                    block.after = before;
-                }
+        let lathe = self.lathe.iter_mut().flat_map(|l| &mut l.manual_code);
+        for block in lathe.chain(&mut self.manual_code) {
+            if block.after == Some(gone) {
+                block.after = before;
             }
         }
     }
@@ -3450,7 +3463,7 @@ pub fn check_setup(setup: &CamSetup) -> Result<(), String> {
     }
     // Manual G-code (mitcad#2506); what the controller takes is checked
     // when the program is written.
-    let manual = setup.lathe.as_ref().map_or(&[][..], |l| &l.manual_code[..]);
+    let manual: Vec<&ManualCode> = setup.manual_blocks().collect();
     if manual.len() > MAX_MANUAL_BLOCKS {
         return Err(format!(
             "A setup has at most {MAX_MANUAL_BLOCKS} blocks of manual G-code."
@@ -3779,6 +3792,10 @@ pub struct CamSetupInput {
     /// The stock's material; null clears it.
     #[serde(default, deserialize_with = "double")]
     pub stock_material: Option<Option<WorkMaterial>>,
+    /// A mill setup's manual G-code blocks (PT4), all of them; [] clears
+    /// them.
+    #[serde(default)]
+    pub manual_code: Option<Vec<ManualCode>>,
 }
 
 impl CamSetupInput {
@@ -3835,6 +3852,9 @@ impl CamSetupInput {
         }
         if let Some(material) = self.stock_material {
             setup.stock_material = material;
+        }
+        if let Some(manual) = self.manual_code {
+            setup.manual_code = manual;
         }
     }
 }

@@ -2506,16 +2506,45 @@ impl<K: Kernel> Document<K> {
         let sf = run.frame.as_ref().map_err(Clone::clone)?;
         let mut program = Program::new(&setup.name, sf.safe_z);
         program.work_offset = setup.work_offset;
+        // Where each operation's end is in the program: the operations
+        // written by then (a suppressed one where it would be).
+        let mut written_after: Vec<(u32, usize)> = Vec::new();
         for computed in &run.operations {
             match &computed.result {
                 None => {}
                 Some(Ok(op)) => program.operations.push(op.program.clone()),
                 Some(Err(e)) => return Err(format!("{}: {e}", computed.name)),
             }
+            written_after.push((computed.id, program.operations.len()));
         }
         if program.operations.is_empty() {
             return Err("The setup has no operations to write.".to_owned());
         }
+        // A mill setup's manual G-code (PT4), as a lathe setup's.
+        for block in &setup.manual_code {
+            let at = match block.after {
+                None => 0,
+                Some(after) => match written_after.iter().find(|(id, _)| *id == after) {
+                    Some(&(_, at)) => at,
+                    // Some of the setup's operations posted: a block after
+                    // one left out is left out with it.
+                    None if setup.operations.iter().any(|o| o.id == after) => continue,
+                    None => {
+                        return Err(format!(
+                            "The manual G-code {} follows an operation the setup does not have.",
+                            block.name
+                        ));
+                    }
+                },
+            };
+            program.manual.push(engine::turning::ManualBlock {
+                name: block.name.clone(),
+                at,
+                lines: block.lines(),
+            });
+        }
+        // In the order they are written: by place, the setup's order at one.
+        program.manual.sort_by_key(|b| b.at);
         Ok(program)
     }
 
@@ -2700,7 +2729,7 @@ impl<K: Kernel> Document<K> {
         }
         // Each manual G-code block after an operation of the setup
         // (mitcad#2506).
-        for block in setup.lathe.iter().flat_map(|l| &l.manual_code) {
+        for block in setup.manual_blocks() {
             if let Some(after) = block.after
                 && !setup.operations.iter().any(|o| o.id == after)
             {
@@ -3159,6 +3188,7 @@ impl<K: Kernel> Document<K> {
             operations: Vec::new(),
             lathe: None,
             nest: None,
+            manual_code: Vec::new(),
         }
     }
 

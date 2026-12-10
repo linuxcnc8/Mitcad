@@ -18775,6 +18775,22 @@ mitcad/Mitcad#713); the design in [docs/cam.md](../../../docs/cam.md),
   parting off or after the first operation on the sub-spindle."
 - **`cam_simulate`** and the lathe check do not see the blocks' moves.
 
+**Mill setups (PT4):** the same blocks in the setup's own `manual_code`
+(`cam_setup_edit` `changes.manual_code`, the whole list; [] clears it),
+with the same refusals and the same place rules. `cam_post` writes each
+before its place with the spindle off (`M5`), the coolant off (`M9`) and
+a rapid to the safe Z; its lines between the same fencing comments; after
+it the post's modes and work offset again (its header's lines, `G17 G90
+G94 G40 G49 G80`, `G21`, `G64 P…`, `G54` on LinuxCNC), and the next
+operation from its tool change (`T… M6`, `G43`, the spindle, the coolant,
+the first move with every axis). Written by the LinuxCNC (LinuxCNC's
+rules), Haas, Mach3, Mach4, grbl, grblHAL, Carvera, Carvera Air and
+RepRapFirmware posts (Fanuc's rules); Estlcam, MillenniumOS and posts of
+your own refuse a program with blocks ("Estlcam does not write manual
+G-code here: take the manual blocks out, or post for another
+controller."). Neither the simulation nor the machine check sees their
+moves. A mill setup without blocks posts byte-identical.
+
 The setup panel (**New Setup**, `app/COMMANDS.md`) edits every block in
 its order (**Manual G-code**: **Name**, **After**, **G-code** per row,
 moved up and down and removed), and the Browser lists each block after

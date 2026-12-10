@@ -32,6 +32,11 @@ impl PostProcessor for Mach3 {
     fn id(&self) -> &'static str {
         "mach3"
     }
+    /// Manual G-code (PT4): its header holds only the modes and the work
+    /// offset, written again after a block.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        Some(crate::turning::Control::Fanuc)
+    }
     fn label(&self) -> &'static str {
         "Mach3"
     }
@@ -60,6 +65,11 @@ impl PostProcessor for Mach3 {
 impl PostProcessor for Mach4 {
     fn id(&self) -> &'static str {
         "mach4"
+    }
+    /// Manual G-code (PT4): its header holds only the modes and the work
+    /// offset, written again after a block.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        Some(crate::turning::Control::Fanuc)
     }
     fn label(&self) -> &'static str {
         "Mach4"

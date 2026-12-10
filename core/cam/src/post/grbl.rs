@@ -50,6 +50,11 @@ impl PostProcessor for Grbl {
     fn id(&self) -> &'static str {
         "grbl"
     }
+    /// Manual G-code (PT4): its header holds only the modes and the work
+    /// offset, written again after a block.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        Some(crate::turning::Control::Fanuc)
+    }
     fn label(&self) -> &'static str {
         "grbl"
     }
@@ -107,6 +112,11 @@ impl PostProcessor for Grbl {
 impl PostProcessor for GrblHal {
     fn id(&self) -> &'static str {
         "grblhal"
+    }
+    /// Manual G-code (PT4): its header holds only the modes and the work
+    /// offset, written again after a block.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        Some(crate::turning::Control::Fanuc)
     }
     fn label(&self) -> &'static str {
         "grblHAL"

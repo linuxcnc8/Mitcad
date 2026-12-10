@@ -15023,7 +15023,10 @@ an axis; the design's Z through the bodies when none).
   the part, or shorter than the part and the stock in front of its face,
   is refused in words in the setup's work ("The bar (30 mm) is thinner
   than the part (40 mm).").
-- **New Setup** on a lathe shows the list **Manual G-code** (mitcad#2506,
+- **New Setup** shows the list **Manual G-code** (mitcad#2506; on a mill
+  too since PT4, sent as the setup's own `manual_code`, [] on an edit
+  clears it; the Browser lists, drags and deletes a mill setup's blocks
+  the same way,
   `cam/CamManualCode.cpp`): a row per block of the setup in its order,
   *Block 1*, *Block 2* …, each with *Name* (empty: the model's default,
   Manual G-code), *After* (*Program start* or one of the edited setup's

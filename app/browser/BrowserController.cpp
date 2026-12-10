@@ -2385,7 +2385,7 @@ void BrowserController::deleteNodes(const QVector<BrowserNode>& allNodes) {
           cam::latheWithout(setup, it->blocks, it->profiles, afterOperations ? gone : QVector<int>{});
       (afterOperations ? last : first)
           .append(cmd("cam_setup_edit", {{QStringLiteral("setup"), it.key()},
-                                         {QStringLiteral("changes"), QJsonObject{{QStringLiteral("lathe"), lathe}}}}));
+                                         {QStringLiteral("changes"), cam::manualChanges(setup, lathe)}}));
     }
     for (const QJsonValue& command : std::as_const(commands)) {
       first.append(command);
@@ -2475,8 +2475,7 @@ void BrowserController::moveCamManualCode(const BrowserNode& node, const Browser
     return;
   }
   const QJsonArray commands{cmd("cam_setup_edit", {{QStringLiteral("setup"), setupId},
-                                                   {QStringLiteral("changes"),
-                                                    QJsonObject{{QStringLiteral("lathe"), lathe}}}})};
+                                                   {QStringLiteral("changes"), cam::manualChanges(setup, lathe)}})};
   if (!m_host.runNamedModelCommands(commands, tr("Move %1").arg(node.name))) {
     return;
   }

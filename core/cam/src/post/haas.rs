@@ -56,6 +56,11 @@ impl PostProcessor for HaasClassic {
     fn id(&self) -> &'static str {
         "haas_pre_ngc"
     }
+    /// Manual G-code (PT4): its header holds only the modes and the work
+    /// offset, written again after a block.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        Some(crate::turning::Control::Fanuc)
+    }
     fn label(&self) -> &'static str {
         "Haas pre-NGC"
     }

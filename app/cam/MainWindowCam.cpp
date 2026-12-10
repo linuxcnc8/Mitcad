@@ -635,13 +635,14 @@ bool machineHasSub(const CommandState& state) {
       .toBool();
 }
 
-// Manual G-code in a lathe setup (mitcad#2506, cam/CamManualCode.hpp):
+// Manual G-code in a setup (mitcad#2506; a mill setup's too, PT4;
+// cam/CamManualCode.hpp):
 // whether the setup panel shows its blocks' note, and the places a block
 // may follow, from the whole panel's state (a row's choice is asked in its
 // row's): the program's start, then the edited setup's operations in their
 // order (none for a new setup).
 bool hasManual(const CommandState& state) {
-  return onLatheMachine(state) && state.rows(cam::manualList()) > 0;
+  return state.rows(cam::manualList()) > 0;
 }
 
 Choices manualPlacesOf(const CommandState& row) {
@@ -1130,8 +1131,16 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
       latheValues.insert(QStringLiteral("manual_code"), manual);
     }
     setup.insert(QStringLiteral("lathe"), latheValues);
-  } else if (edit) {
-    setup.insert(QStringLiteral("lathe"), QJsonValue(QJsonValue::Null));
+  } else {
+    if (edit) {
+      setup.insert(QStringLiteral("lathe"), QJsonValue(QJsonValue::Null));
+    }
+    // A mill setup's manual G-code (PT4): the setup's own list, all of
+    // it ([] on an edit clears it).
+    const QJsonArray manual = cam::manualCodeOf(state, why, input);
+    if (edit || !manual.isEmpty()) {
+      setup.insert(QStringLiteral("manual_code"), manual);
+    }
   }
   if (!why->isEmpty()) {
     return {};
@@ -3166,16 +3175,17 @@ CommandDef MainWindow::camSetupCommand() {
                      .withTooltip(tr("Written line by line as it is, neither simulated nor read back"))},
                 tr("Add Manual G-code"), tr("Block %1"), 0)
           .withOrderedRows()
-          .withTooltip(tr("G-code of your own between the operations, such as pulling the bar after parting off"))
-          .withVisible(onLathe),
+          .withTooltip(tr("G-code of your own between the operations, such as a stop to move a clamp, or "
+                          "pulling the bar after parting off on a lathe")),
       noteInput(
           QStringLiteral("manual_note"),
           [](const CommandState&) {
             InputNote note;
             note.text = MainWindow::tr(
                 "Manual code: not simulated, not read back. Before it the program stops the coolant and the "
-                "spindle and takes the tool to its change position; after it the program sets the modes, the "
-                "work offset, the next tool and its spindle again.");
+                "spindle and takes the tool clear (to its change position on a lathe, to the safe height on a "
+                "mill); after it the program sets the modes, the work offset, the next tool and its spindle "
+                "again.");
             return note;
           },
           [](int, const CommandState&, const CommandContext&) {})
@@ -3314,7 +3324,8 @@ CommandDef MainWindow::camSetupCommand() {
     state.setChecked(QStringLiteral("spun_target"), lathe.value(QStringLiteral("spun_target")).toBool());
     state.setChecked(QStringLiteral("reverse_z"), lathe.value(QStringLiteral("reverse_z")).toBool());
     // Every block of manual G-code as a row, in order (mitcad#2506).
-    cam::loadManualCode(state, lathe.value(QStringLiteral("manual_code")).toArray());
+    // A mill setup's own (PT4).
+    cam::loadManualCode(state, cam::manualHolder(setup).value(QStringLiteral("manual_code")).toArray());
   };
   def.build = [](const CommandState& state, const CommandContext&) -> Built {
     QString why;

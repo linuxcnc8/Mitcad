@@ -2898,6 +2898,16 @@ program is posted again without editing the file. The API in
 [commands.md](../core/model-api/src/commands.md), "CAM: manual G-code in
 a lathe setup".
 
+On a mill (PT4) the same blocks are the setup's own `manual_code`: a stop
+to move a clamp or turn the part over, a probing macro, a pallet or
+air-blast code. The post writes each before its place with the spindle
+and the coolant off and the tool up at the safe height, fenced by the
+same comments; after it the header's modes and the work offset again,
+and the next operation from its tool change. The LinuxCNC, Haas, Mach,
+grbl, grblHAL, Carvera and RepRapFirmware posts write them; Estlcam,
+MillenniumOS and posts of your own refuse a program with blocks in
+words. A setup without blocks posts byte-identical.
+
 - **Kept with the setup:** `lathe.manual_code`, blocks of `name`, `after`
   (the operation's id; the program's start when left out) and `text`. A
   block goes with its operation when the operation is moved within the

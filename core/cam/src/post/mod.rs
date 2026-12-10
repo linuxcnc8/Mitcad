@@ -240,6 +240,18 @@ pub trait PostProcessor {
     fn start(&self, _out: &mut Output) {}
     /// The modes and the work offset, after the program's comments.
     fn header(&self, out: &mut Output, job: &Job) -> Result<(), CamError>;
+    /// Manual G-code (PT4): the control whose rules its lines keep
+    /// ([`crate::turning::post::manual_refusal`]); none: this post writes
+    /// none, and a program with some is refused in words.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        None
+    }
+    /// The modes and the work offset again after a manual block (nothing
+    /// it did is assumed): the header's, which with every post that
+    /// writes manual G-code holds only those.
+    fn modes(&self, out: &mut Output, job: &Job) -> Result<(), CamError> {
+        self.header(out, job)
+    }
     /// The end of the program, after the spindle is stopped and the tool
     /// is up.
     fn footer(&self, out: &mut Output, job: &Job);
@@ -1070,6 +1082,57 @@ pub fn post_with_lines(
     })
 }
 
+/// Writes a manual block (PT4): before it the spindle and the coolant off
+/// and the tool at the safe Z; its lines as they are between the
+/// `MANUAL CODE BEGIN` and `END` comments (written even when comments are
+/// off); after it the modes and the work offset again, and nothing it did
+/// is assumed: the next operation starts with its tool change, its spindle,
+/// its coolant and a first move with every axis.
+fn write_manual(
+    out: &mut Output,
+    dialect: &dyn PostProcessor,
+    job: &Job,
+    block: &crate::turning::ManualBlock,
+) -> Result<(), CamError> {
+    let control = dialect.manual_control().ok_or_else(|| {
+        CamError::new(format!(
+            "{} does not write manual G-code here.",
+            dialect.label()
+        ))
+    })?;
+    let lines: Vec<&str> = block
+        .lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    for (k, line) in lines.iter().enumerate() {
+        if let Some(why) = crate::turning::post::manual_refusal(line, control) {
+            return Err(CamError::new(format!(
+                "The manual G-code {} cannot be written for {}: its line {} has {why}.",
+                block.name,
+                dialect.label(),
+                k + 1
+            )));
+        }
+    }
+    dialect.spindle_off(out);
+    dialect.coolant(out, Coolant::Off)?;
+    out.rapid_z(job.program.safe_z);
+    out.notice(&format!(
+        "{}: {}, not simulated or read back",
+        crate::turning::MANUAL_BEGIN,
+        block.name
+    ));
+    for line in lines {
+        out.line(line);
+    }
+    out.notice(crate::turning::MANUAL_END);
+    out.forget_position();
+    dialect.modes(out, job)?;
+    Ok(())
+}
+
 /// Writes the program into an [`Output`].
 fn write(
     program: &Program,
@@ -1132,10 +1195,31 @@ fn write(
     }
     dialect.header(&mut out, &job)?;
     dialect.retract_before_first_tool(&mut out, program.safe_z);
+    if !program.manual.is_empty() && dialect.manual_control().is_none() {
+        return Err(CamError::new(format!(
+            "{} does not write manual G-code here: take the manual blocks out, or post for another controller.",
+            dialect.label()
+        )));
+    }
     let mut tool: Option<&Tool> = None;
     let mut spindle: Option<(f64, SpindleDirection)> = None;
     let mut coolant = Coolant::Off;
+    // A tool was put in the spindle: the next change is no first one,
+    // also after a manual block (which forgets the tool).
+    let mut changed = false;
+    // Right after a manual block: the modes written again cancel the
+    // length offset (G49), so no Z move until the next tool's offset is
+    // on: the tool was at the safe Z before the block, and where the block
+    // left it is the block's own.
+    let mut after_manual = false;
     for (index, op) in program.operations.iter().enumerate() {
+        for block in program.manual.iter().filter(|b| b.at == index) {
+            write_manual(&mut out, dialect, &job, block)?;
+            tool = None;
+            spindle = None;
+            coolant = Coolant::Off;
+            after_manual = true;
+        }
         out.comment(&op.name);
         let mut change_lines = None;
         if tool.is_none_or(|t| t.number != op.tool.number) {
@@ -1148,15 +1232,17 @@ fn write(
             }
             if tool.is_some() {
                 out.rapid_z(program.safe_z);
-            } else {
+            } else if !after_manual {
                 dialect.retract_before_first_tool(&mut out, program.safe_z);
             }
+            after_manual = false;
             let change = ToolChange {
                 tool: &op.tool,
                 previous: tool,
-                first: tool.is_none(),
+                first: !changed,
                 manual: false,
             };
+            changed = true;
             let unload_from = out.lines.len();
             let mut load_from = unload_from;
             let mut by_program = false;
@@ -1265,13 +1351,24 @@ fn write(
             out.motion(m, arcs, settings.arc_tolerance)?;
         }
     }
+    let end = program.operations.len();
+    for block in program.manual.iter().filter(|b| b.at == end) {
+        write_manual(&mut out, dialect, &job, block)?;
+        spindle = None;
+        coolant = Coolant::Off;
+        after_manual = true;
+    }
     if spindle.is_some() {
         dialect.spindle_off(&mut out);
     }
     if coolant != Coolant::Off {
         dialect.coolant(&mut out, Coolant::Off)?;
     }
-    out.rapid_z(program.safe_z);
+    // Not after a manual block: without the length offset a G0 Z to the
+    // safe height could take the tip down by the tool's length.
+    if !after_manual {
+        out.rapid_z(program.safe_z);
+    }
     if let Some(at) = machine.and_then(|m| m.park) {
         dialect.park(&mut out, at);
     }

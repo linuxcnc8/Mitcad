@@ -60,6 +60,13 @@ pub struct Program {
     /// and the end go here.
     pub safe_z: f64,
     pub operations: Vec<ProgramOp>,
+    /// Blocks of manual G-code (PT4, as a lathe program's,
+    /// [`crate::turning::ManualBlock`]): each written as it is before the
+    /// operation `at` (after the last at the operations' count), in their
+    /// order at one place. Written only when there are some, so that a
+    /// program without them keeps its fingerprint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual: Vec<crate::turning::ManualBlock>,
 }
 
 impl Program {
@@ -69,6 +76,7 @@ impl Program {
             work_offset: 1,
             safe_z,
             operations: Vec::new(),
+            manual: Vec::new(),
         }
     }
 
@@ -130,6 +138,20 @@ impl Program {
                 return Err(CamError::new(format!(
                     "Tool {} is a different tool in {} than before; give it its own number.",
                     t.number, name
+                )));
+            }
+        }
+        for block in &self.manual {
+            if block.at > self.operations.len() {
+                return Err(CamError::new(format!(
+                    "The manual G-code {} is after the program's end.",
+                    block.name
+                )));
+            }
+            if block.lines.iter().all(|l| l.trim().is_empty()) {
+                return Err(CamError::new(format!(
+                    "The manual G-code {} has no code.",
+                    block.name
                 )));
             }
         }

@@ -6025,11 +6025,11 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
         setNameRole(setupItem, ColorRole::TextHidden);
       }
       QStringList states;
-      // A lathe setup's blocks of manual G-code (mitcad#2506) among its
-      // operations where the program writes them, after the operation each
-      // follows (or first), as manual code in their tooltip.
-      const QJsonArray manual =
-          setup.value(QStringLiteral("lathe")).toObject().value(QStringLiteral("manual_code")).toArray();
+      // A setup's blocks of manual G-code (mitcad#2506; a mill setup's
+      // too, PT4) among its operations where the program writes them, after
+      // the operation each follows (or first), as manual code in their
+      // tooltip.
+      const QJsonArray manual = mitcad::cam::manualHolder(setup).value(QStringLiteral("manual_code")).toArray();
       const QVector<int> manualPlaces = mitcad::cam::manualPlacesInOrder(setup);
       const auto addManual = [&](int after) {
         for (int b = 0; b < manualPlaces.size(); ++b) {

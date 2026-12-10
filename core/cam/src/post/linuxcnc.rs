@@ -18,6 +18,11 @@ impl PostProcessor for LinuxCnc {
     fn id(&self) -> &'static str {
         "linuxcnc"
     }
+    /// Manual G-code (PT4): its header holds only the modes and the work
+    /// offset, written again after a block.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        Some(crate::turning::Control::LinuxCnc)
+    }
     fn label(&self) -> &'static str {
         "LinuxCNC"
     }

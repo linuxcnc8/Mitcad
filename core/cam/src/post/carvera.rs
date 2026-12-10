@@ -107,6 +107,11 @@ impl PostProcessor for Carvera {
     fn id(&self) -> &'static str {
         "carvera"
     }
+    /// Manual G-code (PT4): its header holds only the modes and the work
+    /// offset, written again after a block.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        Some(crate::turning::Control::Fanuc)
+    }
     fn label(&self) -> &'static str {
         "Makera Carvera"
     }
@@ -159,6 +164,11 @@ impl PostProcessor for Carvera {
 impl PostProcessor for CarveraAir {
     fn id(&self) -> &'static str {
         "carvera_air"
+    }
+    /// Manual G-code (PT4): its header holds only the modes and the work
+    /// offset, written again after a block.
+    fn manual_control(&self) -> Option<crate::turning::Control> {
+        Some(crate::turning::Control::Fanuc)
     }
     fn label(&self) -> &'static str {
         "Makera Carvera Air"
