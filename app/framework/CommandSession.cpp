@@ -46,6 +46,7 @@
 #include "Numbers.hpp"
 #include "ParameterField.hpp"
 #include "PreviewBodies.hpp"
+#include "PanelDefaults.hpp"
 #include "RememberedValues.hpp"
 #include "NoticeLevel.hpp"
 #include "NoticePlaces.hpp"
@@ -488,6 +489,33 @@ void CommandSession::setDefaults(const InputDef& input, const QString& key) {
         initial = input.sameLengthDefault ? sameLengthText(initial, m_host.lengthUnit())
                                           : defaultLengthText(initial, m_host.lengthUnit());
       }
+      // Make Default (D16): a new feature starts at the made default, when
+      // it evaluates in this design, in place of the built-in one.
+      const bool madeDefaults = input.makeDefault && key == input.id && !isEditing() && m_analysis.isEmpty() &&
+                                panelDefaultsUsed();
+      if (madeDefaults && input.type == InputDef::Type::Value) {
+        const QString made = madeDefault(m_def.id, input.id);
+        bool evaluates = false;
+        if (!made.isEmpty()) {
+          try {
+            const QJsonObject answer =
+                m_host.queryObject({{QStringLiteral("query"), QStringLiteral("evaluate")},
+                                    {QStringLiteral("expression"), made},
+                                    {QStringLiteral("kind"), kindKey(input.valueKind)}});
+            evaluates = std::isfinite(
+                answer.value(QStringLiteral("value")).toDouble(std::numeric_limits<double>::quiet_NaN()));
+          } catch (const std::exception&) {
+            evaluates = false;
+          }
+        }
+        if (evaluates) {
+          qDebug().noquote() << QStringLiteral("Panel %1 %2: made default %3").arg(m_def.name, input.id, made);
+          initial = made;
+        } else if (!made.isEmpty()) {
+          qDebug().noquote() << QStringLiteral("Panel %1 %2: made default %3 does not evaluate here, %4 instead")
+                                    .arg(m_def.name, input.id, made, initial);
+        }
+      }
       // Preferences › General › Default distance (mitcad#3245): a new
       // feature's independent distance starts at it, ahead of a remembered
       // value; Off, or below what the field takes, keeps the field's start.
@@ -563,6 +591,19 @@ void CommandSession::setDefaults(const InputDef& input, const QString& key) {
   case InputDef::Type::Choice:
     if (!m_state.hasChoice(key)) {
       QString initial = input.defaultChoice;
+      if (input.makeDefault && key == input.id && m_seedingChoices && !isEditing() && m_analysis.isEmpty() &&
+          panelDefaultsUsed()) {
+        // Make Default (D16): the made option, when the choice offers it.
+        const QString made = madeDefault(m_def.id, input.id);
+        bool offered = false;
+        for (const QPair<QString, QString>& option : input.choicesIn(m_state)) {
+          offered = offered || option.first == made;
+        }
+        if (offered) {
+          qDebug().noquote() << QStringLiteral("Panel %1 %2: made default %3").arg(m_def.name, input.id, made);
+          initial = made;
+        }
+      }
       if (input.remembered && m_seedingChoices && !isEditing() && m_analysis.isEmpty() && panelValuesRemembered()) {
         // A new feature's panel starts with the option chosen on the last
         // OK (mitcad#1868: Flange's Measured and Position), when the choice
@@ -591,6 +632,15 @@ void CommandSession::setDefaults(const InputDef& input, const QString& key) {
       // A default read now (mitcad#3836: a preference's).
       bool initial =
           input.type == InputDef::Type::Check && input.defaultCheckedNow ? input.defaultCheckedNow() : input.defaultChecked;
+      if (input.type == InputDef::Type::Check && input.makeDefault && key == input.id && m_seedingChoices &&
+          !isEditing() && m_analysis.isEmpty() && panelDefaultsUsed()) {
+        // Make Default (D16): "on" or "off" as made.
+        const QString made = madeDefault(m_def.id, input.id);
+        if (made == rememberedCheckText(true) || made == rememberedCheckText(false)) {
+          qDebug().noquote() << QStringLiteral("Panel %1 %2: made default %3").arg(m_def.name, input.id, made);
+          initial = made == rememberedCheckText(true);
+        }
+      }
       if (input.type == InputDef::Type::Check && input.remembered && m_seedingChoices && !isEditing() &&
           m_analysis.isEmpty() && panelValuesRemembered()) {
         // A new feature's panel starts with the check as it was on the

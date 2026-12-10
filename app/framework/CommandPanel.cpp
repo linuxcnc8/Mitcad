@@ -16,6 +16,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QMenu>
+#include <QSettings>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialogButtonBox>
@@ -81,7 +83,9 @@
 #include "ModelMessages.hpp"
 #include "NoteRow.hpp"
 #include "PanelTree.hpp"
+#include "PanelDefaults.hpp"
 #include "ParameterField.hpp"
+#include "RememberedValues.hpp"
 #include "PickerComboBox.hpp"
 #include "PreferenceLinks.hpp"
 #include "ResultRows.hpp"
@@ -1913,6 +1917,9 @@ CommandPanel::Row* CommandPanel::createRow(const InputDef& input, const QString&
       const Row* owner = list.isEmpty() ? nullptr : m_byKey.value(list);
       const bool gridCell = owner != nullptr && owner->input->gridRows;
       suggest.steps = suggest.steps && !gridCell;
+      if (input.makeDefault && key == input.id) {
+        suggest.extendMenu = [this, key](QMenu* menu) { addDefaultActions(menu, key); };
+      }
       ParameterField::attach(row.edit, suggest);
       if (gridCell) {
         compactGridCell(row.edit);
@@ -2135,6 +2142,14 @@ CommandPanel::Row* CommandPanel::createRow(const InputDef& input, const QString&
     // No keyboard focus: choosing leaves it in the value field, where the
     // typed value goes.
     row.combo->setFocusPolicy(Qt::NoFocus);
+    if (input.makeDefault && key == input.id) {
+      // Right-click › Make Default (D16).
+      row.combo->setContextMenuPolicy(Qt::CustomContextMenu);
+      QComboBox* combo = row.combo;
+      connect(combo, &QWidget::customContextMenuRequested, this, [this, key, combo](const QPoint& at) {
+        showDefaultMenu(key, combo->mapToGlobal(at));
+      });
+    }
     fitChoiceHeight(row.combo);
     row.combo->setToolTip(input.tooltip);
     if (input.choiceImage) {
@@ -2229,6 +2244,12 @@ CommandPanel::Row* CommandPanel::createRow(const InputDef& input, const QString&
     check->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     connect(check, &QCheckBox::clicked, this, [this, key](bool on) { emit checkChanged(key, on); });
     row.check = check;
+    if (input.type == InputDef::Type::Check && input.makeDefault && key == input.id) {
+      // Right-click › Make Default (D16).
+      check->setContextMenuPolicy(Qt::CustomContextMenu);
+      connect(check, &QWidget::customContextMenuRequested, this,
+              [this, key, check](const QPoint& at) { showDefaultMenu(key, check->mapToGlobal(at)); });
+    }
     field = check;
     break;
   }
@@ -4910,6 +4931,65 @@ bool CommandPanel::insertIntoValue(const QString& key, const QString& text) {
   qDebug().noquote() << QStringLiteral("Panel %1 input %2: inserted %3, now %4").arg(m_def.name, key, text, now);
   emit textEdited(key, now);
   return true;
+}
+
+// Make Default (D16, framework/PanelDefaults.hpp): the input's value as
+// it is now kept as where the command's new features start; Back to
+// Built-in Default forgets it. A value keeps its expression, a choice its
+// option id, a check "on" or "off". An input that remembers its last OK
+// forgets that too, so the next panel shows the made default.
+void CommandPanel::addDefaultActions(QMenu* menu, const QString& key) {
+  const InputDef* input = nullptr;
+  for (const InputDef& candidate : m_def.inputs) {
+    if (candidate.id == key) {
+      input = &candidate;
+    }
+  }
+  if (input == nullptr) {
+    return;
+  }
+  const QString command = m_def.id;
+  const QString label = input->label;
+  const InputDef::Type type = input->type;
+  const bool remembered = input->remembered;
+  QAction* make = menu->addAction(tr("Make Default"));
+  make->setObjectName(QStringLiteral("make_default_") + key);
+  connect(make, &QAction::triggered, this, [this, command, key, label, type, remembered] {
+    const Row* row = m_byKey.value(key);
+    if (row == nullptr) {
+      return;
+    }
+    QString text;
+    if (type == InputDef::Type::Choice && row->combo != nullptr) {
+      text = row->combo->currentData().toString();
+    } else if (type == InputDef::Type::Check && row->check != nullptr) {
+      text = rememberedCheckText(row->check->isChecked());
+    } else if (row->edit != nullptr) {
+      text = rememberedText(row->edit->text(), QString());
+    } else {
+      return;
+    }
+    makeDefault(command, key, text);
+    if (remembered) {
+      QSettings().remove(rememberedValueKey(command, key));
+    }
+    qDebug().noquote() << (text.isEmpty() ? QStringLiteral("Make Default %1 %2: back to the built-in default")
+                                                .arg(m_def.name, label)
+                                          : QStringLiteral("Make Default %1 %2: %3").arg(m_def.name, label, text));
+  });
+  QAction* back = menu->addAction(tr("Back to Built-in Default"));
+  back->setObjectName(QStringLiteral("built_in_default_") + key);
+  back->setEnabled(!madeDefault(command, key).isEmpty());
+  connect(back, &QAction::triggered, this, [this, command, key, label] {
+    clearMadeDefault(command, key);
+    qDebug().noquote() << QStringLiteral("Make Default %1 %2: back to the built-in default").arg(m_def.name, label);
+  });
+}
+
+void CommandPanel::showDefaultMenu(const QString& key, const QPoint& global) {
+  QMenu menu(this);
+  addDefaultActions(&menu, key);
+  execMenu(&menu, global);
 }
 
 } // namespace mitcad

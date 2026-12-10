@@ -3648,7 +3648,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
   };
 
   def.inputs = {
-      choiceInput(QStringLiteral("setup"), tr("Setup"), {}, QString())
+      choiceInput(QStringLiteral("setup"), tr("Setup"), {}, QString()).withoutMakeDefault()
           .withChoices([](const CommandState& state) { return setupChoices(camData(state)); })
           .withOnChange(recheckTool)
           .withTooltip(tr("The setup the operation belongs to")),
@@ -3849,7 +3849,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     def.inputs.append(flipped);
   }
   // The tools the operation's generator takes (mitcad#2590); Drill any.
-  InputDef toolInput = choiceInput(QStringLiteral("tool"), tr("Tool"), {}, QString())
+  InputDef toolInput = choiceInput(QStringLiteral("tool"), tr("Tool"), {}, QString()).withoutMakeDefault()
                            .withChoices([type](const CommandState& state) { return operationToolChoices(state, type); })
                            .withTooltip(drill ? tr("A tool of the setup's machine")
                                               : tr("A tool of the setup's machine that this operation cuts with"));

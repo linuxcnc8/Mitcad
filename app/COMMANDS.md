@@ -7320,6 +7320,28 @@ too (`featureIcon`).
   command on a pocket's body picked in the browser, OK, the body's volume
   with four diagonal reliefs, `Dogbone1` in the timeline.
 
+## Make Default
+
+Right-click a number field, a choice (drop-down) or a tick box of a
+command panel › **Make Default** (D16): new features of that command
+(operations, setups, modelling features) start with it, in any design,
+in place of the built-in default; **Back to Built-in Default** (greyed
+when none is made) forgets it. A number keeps its expression (`3 mm`,
+`tool_d*0.4`); one that does not evaluate in the design at hand (a
+parameter it names is missing) is not used there. An empty CAM field
+(Auto) made default clears it. Editing a feature shows what it has; old
+designs and their programs are unchanged (nothing is saved in the
+design). Not offered on CAM's Setup and Tool choices
+(`InputDef::withoutMakeDefault`, the command picks them), nor on a
+list's rows or choices shown as buttons. An input that also remembers
+its last OK forgets that on Make Default, so the next panel shows the
+made default. Kept in the local settings
+(`panel-defaults/<command id>/<input id>`, apart from the remembered
+values); `MITCAD_PANEL_DEFAULTS=0` (set by the UI test libraries) turns
+them off. Code: `framework/PanelDefaults.*`,
+`CommandSession::setDefaults`, `CommandPanel::addDefaultActions`,
+`ParameterFieldOptions::extendMenu`. Tests: `tests/panel_defaults.cpp`.
+
 ## Remembered values
 
 A value input marked `withRemembered()` (`InputDef::remembered`,

@@ -2199,6 +2199,7 @@ target_sources(mitcad PRIVATE sketch/PaletteCreateTools.cpp sketch/PaletteCreate
 # "Remembered values"): a new Fillet or Chamfer starts with the sizes of
 # the last OK, kept in the local settings.
 target_sources(mitcad PRIVATE framework/RememberedValues.cpp framework/RememberedValues.hpp)
+target_sources(mitcad PRIVATE framework/PanelDefaults.cpp framework/PanelDefaults.hpp)
 # The Configuration panel (mitcad#1020, app/COMMANDS.md "The left column"):
 # the Configuration bar in a left panel of its own between Projects and the
 # browser, a Floating card or a Docked dock.

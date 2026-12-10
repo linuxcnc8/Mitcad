@@ -691,6 +691,10 @@ struct InputDef {
   // For a list's input, the first row's value is kept. Editing a feature
   // and Cancel keep nothing.
   bool remembered = false;
+  // Value, choice or check: offers right-click › Make Default (D16,
+  // framework/PanelDefaults.hpp) unless false (CAM's Setup and Tool: the
+  // command picks them from the design).
+  bool makeDefault = true;
   // Value: the field that gets the keyboard when the panel hands it to
   // the values (mitcad#338), in place of the first visible one, while it
   // is shown (mitcad#2098: Flange's Length before its Angle). The rows keep
@@ -1131,6 +1135,10 @@ struct InputDef {
   }
   InputDef& withRemembered() {
     remembered = true;
+    return *this;
+  }
+  InputDef& withoutMakeDefault() {
+    makeDefault = false;
     return *this;
   }
   InputDef& withChosenByClick() {
