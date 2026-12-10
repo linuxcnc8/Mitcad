@@ -164,6 +164,13 @@
     QT_TRANSLATE_NOOP("Choice", "Hardwood"),
     QT_TRANSLATE_NOOP("Choice", "MDF"),
     QT_TRANSLATE_NOOP("Choice", "Plywood"),
+    // Drill's Cycle Type.
+    QT_TRANSLATE_NOOP("Choice", "Auto"),
+    QT_TRANSLATE_NOOP("Choice", "Drilling - Rapid Out"),
+    QT_TRANSLATE_NOOP("Choice", "Spot Drilling"),
+    QT_TRANSLATE_NOOP("Choice", "Counterboring - Dwell and Rapid Out"),
+    QT_TRANSLATE_NOOP("Choice", "Chip Breaking - Partial Retract"),
+    QT_TRANSLATE_NOOP("Choice", "Deep Drilling - Full Retract"),
 };
 
 namespace mitcad {
@@ -3221,8 +3228,7 @@ CommandDef MainWindow::camSetupCommand() {
                      .withTooltip(tr("Written line by line as it is, neither simulated nor read back"))},
                 tr("Add Manual G-code"), tr("Block %1"), 0)
           .withOrderedRows()
-          .withTooltip(tr("G-code of your own between the operations, such as a stop to move a clamp, or "
-                          "pulling the bar after parting off on a lathe")),
+          .withTooltip(tr("G-code of your own between operations: a stop to move a clamp, a bar pull on a lathe")),
       noteInput(
           QStringLiteral("manual_note"),
           [](const CommandState&) {
@@ -4421,12 +4427,12 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     // Cycle Type (H2a). An old design opens with the
     // cycle its Peck / Chip Break mean.
     const QList<QPair<QString, QString>> cycles{
-        {QStringLiteral("auto"), tr("Auto")},
-        {QStringLiteral("drill"), tr("Drilling - Rapid Out")},
-        {QStringLiteral("spot"), tr("Spot Drilling")},
-        {QStringLiteral("dwell"), tr("Counterboring - Dwell and Rapid Out")},
-        {QStringLiteral("chip_break"), tr("Chip Breaking - Partial Retract")},
-        {QStringLiteral("peck"), tr("Deep Drilling - Full Retract")}};
+        {QStringLiteral("auto"), QStringLiteral("Auto")},
+        {QStringLiteral("drill"), QStringLiteral("Drilling - Rapid Out")},
+        {QStringLiteral("spot"), QStringLiteral("Spot Drilling")},
+        {QStringLiteral("dwell"), QStringLiteral("Counterboring - Dwell and Rapid Out")},
+        {QStringLiteral("chip_break"), QStringLiteral("Chip Breaking - Partial Retract")},
+        {QStringLiteral("peck"), QStringLiteral("Deep Drilling - Full Retract")}};
     const auto cycleIs = [](std::initializer_list<const char*> ids) {
       QStringList list;
       for (const char* id : ids) {
