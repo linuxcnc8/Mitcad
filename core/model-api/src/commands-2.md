@@ -22419,6 +22419,54 @@ Code: `core/model/src/cam/` (types, outlines, machine library),
 `core/model/src/document/cam.rs`, `core/model-api/src/cam.rs`. Tests:
 `core/model-tests/cam`, `core/model/src/cam/outline.rs`.
 
+## CAM: toolpath patterns (PT1)
+
+`cam_setup_edit`'s `patterns` (a mill setup's, all of them; `[]` clears
+them): runs of the setup's operations cut again at more places of its work
+XY, several parts from one program. Each: `name` ("Pattern"),
+`operations` (ids; they must stand together in the setup's list and are
+cut in its order; an operation is in one pattern only), `kind`
+`{"type": "linear", "direction": [x, y] (default [1, 0]), "count"
+(default 2), "spacing"}` or `{"type": "grid", …, "direction2" (default
+[0, 1]), "count2", "spacing2"}` (directions not along each other; at most
+1000 a direction, 10 000 copies; a spacing more than zero, at most 100 m;
+left out: the stock's size along the direction plus 10 mm), `order`
+`by_tool` (default: each operation on every copy before the next, one tool
+change each) or `by_part`, `skipped` (copy numbers; copy 1 is the
+operations as they are; copies are numbered along the first direction, row
+by row along the second), `suppressed`, `work_offsets`. Refused on a lathe
+and on a nest's sheet. A copy of a pattern's operation
+(`cam_operation_duplicate`) is in the pattern; a deleted operation, or one
+moved to another setup, leaves it (a pattern left empty goes); a move that
+splits a pattern's run is refused.
+
+Only the setup's program makes the copies (an edited operation changes
+every copy; nothing to regenerate): the post, `cam_simulate`,
+`cam_playback`, `cam_timeline`, the machine check and the run-alone check
+(LK0) all see them. Each copy's operation is named "<name>, copy k of n".
+Between two copies cut with the same tool the tool goes straight up to
+the safe height, across, and down by the copy's own first move. The
+simulation's stock has a copy of the setup's stock (and the part) at every
+copy that is cut, on one grid over them all (at most 4 times the nodes, so
+coarser with many copies). Output: shifted coordinates in the setup's work
+offset; with `work_offsets` copy k is written in G54 + k − 1 (refused past
+G59, and by posts that change no work offset: Estlcam, MillenniumOS, posts
+of your own) with copy 1's coordinates, the post going up to the safe
+height before each change and back to the setup's work offset at the end
+(the simulation and the checks still place the copies at their spacing).
+A manual G-code block after a pattern's operation comes after that
+operation's last copy. A rest machining in a pattern is refused (post, simulation)
+unless the operations it follows are in the same pattern (its copies
+would come down into stock never cut). `cam_setups` gives each pattern's `count`,
+`spacings` (worked out) and `copies` (`{number, shift}` as cut) or its
+`error`; `cam_simulate` / `cam_playback` / `cam_timeline` rows and places,
+and the machine and run-alone findings, carry `copy` for a pattern's
+operations (a place may name one: `until: {operation, move, copy}`).
+Without patterns everything is as before. Code: `core/cam/src/pattern.rs`,
+`core/model/src/cam/pattern.rs`, `core/model/src/document/cam/patterns.rs`.
+Tests: `core/cam/src/pattern_tests.rs`,
+`core/model-tests/cam/src/pattern_pt1_tests.rs`.
+
 ## CAM: stock simulation
 
 The stock as a setup's program cuts it (mitcad#1013, phase 3; docs/cam.md

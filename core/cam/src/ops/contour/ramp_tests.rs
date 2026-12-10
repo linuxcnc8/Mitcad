@@ -439,6 +439,7 @@ fn the_program_has_helices_and_the_simulation_no_gouge_and_no_rapid_cut() {
     assert!(helical >= 20, "{helical}");
     let mut program = Program::new("Hole", 15.0);
     program.operations.push(ProgramOp {
+        copy: None,
         name: "Hole".into(),
         tool: tool(),
         spindle_rpm: 18000.0,

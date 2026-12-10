@@ -15,6 +15,10 @@ use crate::CamError;
 pub struct LinuxCnc;
 
 impl PostProcessor for LinuxCnc {
+    /// A pattern's work offset per copy (PT1).
+    fn work_offset_change(&self, n: u8) -> Option<String> {
+        Some(work_offset(n))
+    }
     fn id(&self) -> &'static str {
         "linuxcnc"
     }

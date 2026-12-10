@@ -43,6 +43,12 @@ pub struct ProgramOp {
     #[serde(default)]
     pub coolant: Coolant,
     pub toolpath: Toolpath,
+    /// A pattern's copy written in a work offset of its own (PT1,
+    /// [`crate::pattern::ProgramCopy`]); none: in the program's, as its
+    /// moves are. Written only when there is one, so that the program of a
+    /// setup without patterns keeps its fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<crate::pattern::ProgramCopy>,
 }
 
 fn g54() -> u8 {
@@ -100,6 +106,15 @@ impl Program {
         }
         for op in &self.operations {
             op.tool.validate().map_err(CamError::new)?;
+            if let Some(copy) = &op.copy
+                && !((1..=6).contains(&copy.work_offset)
+                    && copy.shift.iter().all(|v| v.is_finite()))
+            {
+                return Err(CamError::new(format!(
+                    "{} must be written in one of G54 to G59.",
+                    op.name
+                )));
+            }
             if !(op.spindle_rpm.is_finite() && op.spindle_rpm >= 0.0) {
                 return Err(CamError::new(format!(
                     "The spindle speed of {} must be zero or more.",

@@ -14,6 +14,9 @@
 pub mod geom;
 pub mod machine;
 pub mod ops;
+pub mod pattern;
+#[cfg(test)]
+mod pattern_tests;
 pub mod post;
 pub mod program;
 pub mod tool;
@@ -179,6 +182,7 @@ mod tests {
             ("Contour 1", ops::contour(&outline, &tool).unwrap()),
         ] {
             program.operations.push(ProgramOp {
+                copy: None,
                 name: name.into(),
                 tool: tool.clone(),
                 spindle_rpm: 18000.0,

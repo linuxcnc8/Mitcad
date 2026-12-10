@@ -11,6 +11,7 @@ use crate::toolpath::Toolpath;
 pub(super) fn program() -> Program {
     let mut p = Program::new("Bracket", 15.0);
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Contour 1".into(),
         tool: Tool::flat_end_mill(1, 6.0),
         spindle_rpm: 18000.0,
@@ -49,6 +50,7 @@ pub(super) fn program() -> Program {
         },
     });
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Drill".into(),
         tool: Tool::flat_end_mill(2, 3.0),
         spindle_rpm: 10000.0,
@@ -913,6 +915,7 @@ fn holes(peck: bool, chip_break: bool) -> Program {
     };
     let mut p = Program::new("Holes", 15.0);
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Drill".into(),
         tool: drill_tool(),
         spindle_rpm: 3000.0,
@@ -1091,6 +1094,7 @@ fn short_arcs() -> Program {
     };
     let mut p = Program::new("Short arcs", 15.0);
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Contour 1".into(),
         tool: Tool::flat_end_mill(1, 6.0),
         spindle_rpm: 18000.0,
@@ -1424,6 +1428,7 @@ fn drilling(name: &str, points: Vec<[f64; 2]>, peck: bool, chip_break: bool) -> 
         },
     };
     ProgramOp {
+        copy: None,
         name: name.into(),
         tool: drill_tool(),
         spindle_rpm: 3000.0,

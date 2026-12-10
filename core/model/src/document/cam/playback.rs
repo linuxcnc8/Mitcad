@@ -389,13 +389,11 @@ impl<K: Kernel> Document<K> {
         let setup = &self.state.cam.setups[index];
         let only = chosen.as_ref().map(|c| c.ids.as_slice());
         let run = self.compute_cam_setup(index, only);
-        let program = Self::cam_program(setup, &run).map_err(invalid)?;
+        let (program, placed) = self.cam_program_placed(setup, &run).map_err(invalid)?;
         let sf = run.frame.as_ref().map_err(|e| invalid(e.clone()))?;
-        let ids = computed_ids(
-            run.operations
-                .iter()
-                .map(|c| (c.id, matches!(c.result, Some(Ok(_))))),
-        );
+        // Each program operation's id and, in a pattern, its copy (PT1).
+        let ids: Vec<u32> = placed.iter().map(|p| p.id).collect();
+        let copies: Vec<Option<u32>> = placed.iter().map(|p| p.copy).collect();
         // The operations cut quietly first (a selection from `earlier`),
         // computed in the whole setup as Post computes them.
         let first = chosen.as_ref().map_or(&[][..], Chosen::cut_first);
@@ -403,13 +401,9 @@ impl<K: Kernel> Document<K> {
             None
         } else {
             let whole = self.compute_cam_setup(index, None);
-            let mut all = Self::cam_program(setup, &whole).map_err(invalid)?;
-            let whole_ids = computed_ids(
-                whole
-                    .operations
-                    .iter()
-                    .map(|c| (c.id, matches!(c.result, Some(Ok(_))))),
-            );
+            let (mut all, whole_placed) =
+                self.cam_program_placed(setup, &whole).map_err(invalid)?;
+            let whole_ids: Vec<u32> = whole_placed.iter().map(|p| p.id).collect();
             let grid_of = finest_step(&all);
             let mut k = 0;
             all.operations.retain(|_| {
@@ -428,7 +422,7 @@ impl<K: Kernel> Document<K> {
                     .map_or(finest_step(&program), |(_, f)| f.min(finest_step(&program)))
             });
         let mut initial = self
-            .cam_stock_map(setup, sf, finest, max_nodes)
+            .cam_stock_map_placed(setup, sf, finest, max_nodes)
             .map_err(invalid)?;
         let grid = initial.grid;
         let monitor = self.monitor().cloned();
@@ -460,6 +454,9 @@ impl<K: Kernel> Document<K> {
                     .map_err(invalid)?,
             )
         };
+        // The part at every copy of the stock (PT1).
+        let shifts = self.cam_stock_shifts(setup, sf).map_err(invalid)?;
+        let part_mesh = part_mesh.map(|mesh| super::patterns::shifted_mesh(&mesh, &shifts));
         let part = part_mesh
             .as_ref()
             .map(|mesh| HeightMap::top_of_mesh(grid, initial.bottom, mesh));
@@ -478,8 +475,12 @@ impl<K: Kernel> Document<K> {
         let mut first = 0usize;
         for (k, op) in program.operations.iter().enumerate() {
             let moves = op.toolpath.moves.len();
-            operations
-                .push(json!({"id": ids.get(k), "name": op.name, "first": first, "moves": moves}));
+            let mut row =
+                json!({"id": ids.get(k), "name": op.name, "first": first, "moves": moves});
+            if let Some(copy) = copies[k] {
+                row["copy"] = json!(copy);
+            }
+            operations.push(row);
             first += moves;
         }
         let rapid_cuts: Vec<Value> = playback
@@ -663,7 +664,7 @@ impl<K: Kernel> Document<K> {
             finest_step(e).min(finest_step(program))
         });
         let mut start = self
-            .cam_stock_map(setup, sf, finest, MAX_NODES)
+            .cam_stock_map_placed(setup, sf, finest, MAX_NODES)
             .map_err(invalid)?;
         if let Some(earlier) = earlier {
             playback::cut_program(earlier, &mut start, |_, _| true)

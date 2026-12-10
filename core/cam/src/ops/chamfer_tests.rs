@@ -286,6 +286,7 @@ fn the_stock_simulation_cuts_the_chamfer() {
     let p = chamfer(&o, &tool, &[]).unwrap();
     let mut program = Program::new("Chamfer", 15.0);
     program.operations.push(ProgramOp {
+        copy: None,
         name: "2D Chamfer 1".into(),
         tool,
         spindle_rpm: 8000.0,

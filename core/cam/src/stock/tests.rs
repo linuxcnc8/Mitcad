@@ -30,6 +30,7 @@ fn program(ops: Vec<(&str, Tool, Toolpath)>) -> Program {
     let mut p = Program::new("Test", 15.0);
     for (name, tool, toolpath) in ops {
         p.operations.push(ProgramOp {
+            copy: None,
             name: name.into(),
             tool,
             spindle_rpm: 18000.0,

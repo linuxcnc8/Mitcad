@@ -53,6 +53,10 @@ fn pointed(s: String) -> String {
 }
 
 impl PostProcessor for HaasClassic {
+    /// A pattern's work offset per copy (PT1).
+    fn work_offset_change(&self, n: u8) -> Option<String> {
+        Some(work_offset(n))
+    }
     fn id(&self) -> &'static str {
         "haas_pre_ngc"
     }

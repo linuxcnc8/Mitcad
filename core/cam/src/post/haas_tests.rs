@@ -47,6 +47,7 @@ fn mini_mill() -> Machine {
 fn bracket() -> Program {
     let mut p = Program::new("Bracket", 15.0);
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Contour 1".into(),
         tool: Tool::flat_end_mill(1, 10.0),
         spindle_rpm: 5000.0,
@@ -85,6 +86,7 @@ fn bracket() -> Program {
         },
     });
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Drill".into(),
         tool: Tool::flat_end_mill(2, 6.0),
         spindle_rpm: 4000.0,
@@ -155,6 +157,7 @@ fn holes() -> Program {
     };
     let mut p = Program::new("Holes", 15.0);
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Drill".into(),
         tool: drill_tool(),
         spindle_rpm: 2000.0,
@@ -163,6 +166,7 @@ fn holes() -> Program {
         toolpath: crate::ops::drill(&op, &drill_tool()).unwrap(),
     });
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Spot".into(),
         tool: drill_tool(),
         spindle_rpm: 2000.0,

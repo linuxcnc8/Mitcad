@@ -1003,6 +1003,7 @@ fn mini_mill() -> Machine {
 
 fn op(name: &str, tool: Tool, rpm: f64, coolant: Coolant, toolpath: Toolpath) -> ProgramOp {
     ProgramOp {
+        copy: None,
         name: name.into(),
         tool,
         spindle_rpm: rpm,

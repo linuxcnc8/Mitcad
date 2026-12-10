@@ -41,6 +41,7 @@ fn program_of(o: &DrillOp) -> Program {
     let tool = Tool::flat_end_mill(4, 5.0);
     let mut p = Program::new("Holes", 15.0);
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Drill".into(),
         tool: tool.clone(),
         spindle_rpm: 3000.0,

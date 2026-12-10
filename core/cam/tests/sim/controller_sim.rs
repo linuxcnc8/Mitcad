@@ -99,6 +99,7 @@ fn cutting(rpm: f64, feed: f64, plunge: f64) -> Cutting {
 
 fn op(name: &str, tool: &Tool, rpm: f64, coolant: Coolant, toolpath: Toolpath) -> ProgramOp {
     ProgramOp {
+        copy: None,
         name: name.into(),
         tool: tool.clone(),
         spindle_rpm: rpm,

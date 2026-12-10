@@ -38,6 +38,7 @@ const MAX_NODES: usize = 1_000_000;
 
 fn op(name: &str, tool: Tool, moves: Vec<Move>) -> ProgramOp {
     ProgramOp {
+        copy: None,
         name: name.to_owned(),
         tool,
         spindle_rpm: 10000.0,

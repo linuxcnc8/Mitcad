@@ -137,6 +137,7 @@ fn the_stock_simulation_cuts_the_v_bits_groove() {
     .unwrap();
     let mut program = Program::new("Engraving", 15.0);
     program.operations.push(ProgramOp {
+        copy: None,
         name: "Contour 1".into(),
         tool,
         spindle_rpm: 18000.0,

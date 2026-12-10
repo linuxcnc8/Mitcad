@@ -47,6 +47,10 @@ fn dynamic_length(out: &mut Output, tool: &Tool) {
 }
 
 impl PostProcessor for Grbl {
+    /// A pattern's work offset per copy (PT1).
+    fn work_offset_change(&self, n: u8) -> Option<String> {
+        Some(work_offset(n))
+    }
     fn id(&self) -> &'static str {
         "grbl"
     }
@@ -110,6 +114,10 @@ impl PostProcessor for Grbl {
 }
 
 impl PostProcessor for GrblHal {
+    /// A pattern's work offset per copy (PT1).
+    fn work_offset_change(&self, n: u8) -> Option<String> {
+        Some(work_offset(n))
+    }
     fn id(&self) -> &'static str {
         "grblhal"
     }

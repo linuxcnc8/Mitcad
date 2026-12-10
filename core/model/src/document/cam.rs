@@ -105,6 +105,8 @@ mod timeline;
 mod tool_bodies;
 // Holders of the user's own made from a part (TL6b).
 mod part_holders;
+// Toolpath patterns in the setup's program (PT1).
+mod patterns;
 
 /// A setup's work coordinates and stock at the timeline marker.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -2255,6 +2257,7 @@ impl<K: Kernel> Document<K> {
         };
         Ok(MilledOperation {
             program: ProgramOp {
+                copy: None,
                 name: op.name.clone(),
                 tool: engine_tool,
                 spindle_rpm: rpm,
@@ -2590,53 +2593,6 @@ impl<K: Kernel> Document<K> {
         }
     }
 
-    /// The program of a computed setup; refused when an operation failed.
-    fn cam_program(setup: &CamSetup, run: &SetupRun<'_>) -> Result<Program, String> {
-        let sf = run.frame.as_ref().map_err(Clone::clone)?;
-        let mut program = Program::new(&setup.name, sf.safe_z);
-        program.work_offset = setup.work_offset;
-        // Where each operation's end is in the program: the operations
-        // written by then (a suppressed one where it would be).
-        let mut written_after: Vec<(u32, usize)> = Vec::new();
-        for computed in &run.operations {
-            match &computed.result {
-                None => {}
-                Some(Ok(op)) => program.operations.push(op.program.clone()),
-                Some(Err(e)) => return Err(format!("{}: {e}", computed.name)),
-            }
-            written_after.push((computed.id, program.operations.len()));
-        }
-        if program.operations.is_empty() {
-            return Err("The setup has no operations to write.".to_owned());
-        }
-        // A mill setup's manual G-code (PT4), as a lathe setup's.
-        for block in &setup.manual_code {
-            let at = match block.after {
-                None => 0,
-                Some(after) => match written_after.iter().find(|(id, _)| *id == after) {
-                    Some(&(_, at)) => at,
-                    // Some of the setup's operations posted: a block after
-                    // one left out is left out with it.
-                    None if setup.operations.iter().any(|o| o.id == after) => continue,
-                    None => {
-                        return Err(format!(
-                            "The manual G-code {} follows an operation the setup does not have.",
-                            block.name
-                        ));
-                    }
-                },
-            };
-            program.manual.push(engine::turning::ManualBlock {
-                name: block.name.clone(),
-                at,
-                lines: block.lines(),
-            });
-        }
-        // In the order they are written: by place, the setup's order at one.
-        program.manual.sort_by_key(|b| b.at);
-        Ok(program)
-    }
-
     /// The machine check's findings of a computed program. Only the
     /// travel and keep-out checks need the work zero's machine position.
     fn cam_findings(setup: &CamSetup, run: &SetupRun<'_>, program: &Program) -> Value {
@@ -2814,6 +2770,26 @@ impl<K: Kernel> Document<K> {
                 Some(Ok(_)) => {}
                 Some(Err(placement)) => return Err(invalid(placement)),
                 None => return Err(invalid(e)),
+            }
+        }
+        // Its toolpath patterns (PT1): on a mill, not on a nest's sheet,
+        // their operations together, their values good.
+        if !setup.patterns.is_empty() {
+            if on_lathe {
+                return Err(invalid(
+                    "Toolpath patterns are for mill setups: a lathe setup has none.",
+                ));
+            }
+            if setup.nest.is_some() {
+                return Err(invalid(
+                    "A nest's sheet places its parts itself: it has no toolpath patterns.",
+                ));
+            }
+            setup.check_patterns_together().map_err(invalid)?;
+            for pattern in &setup.patterns {
+                self.cam_engine_pattern(pattern, None)
+                    .and_then(|p| p.validate().map_err(|e| e.message))
+                    .map_err(|e| invalid(format!("{}: {e}", pattern.name)))?;
             }
         }
         // Each manual G-code block after an operation of the setup
@@ -3260,6 +3236,7 @@ impl<K: Kernel> Document<K> {
     /// design's only machine, if it has one.
     fn new_cam_setup(cam: &CamState, id: u32) -> CamSetup {
         CamSetup {
+            patterns: Vec::new(),
             id,
             name: format!("Setup {}", cam.setups.len() + 1),
             bodies: Vec::new(),
@@ -3590,6 +3567,12 @@ impl<K: Kernel> Document<K> {
         let operations = &mut cam.setups[target].operations;
         let to = index.min(operations.len());
         operations.insert(to, moved);
+        // A pattern's operations stay together (PT1).
+        cam.setups[target].check_patterns_together().map_err(|e| {
+            invalid(format!(
+                "{e} Move it within them, or take it out of the pattern."
+            ))
+        })?;
         self.commit_cam(cam, "Move CAM Operation", ())
     }
 
@@ -3609,6 +3592,11 @@ impl<K: Kernel> Document<K> {
         let mut copy = cam.setups[s].operations[o].clone();
         let name = duplicate_name(&cam, &copy.name);
         copy.id = cam.take_id();
+        // A copy of a pattern's operation is in the pattern too, right
+        // after it (PT1).
+        if let Some(p) = cam.setups[s].pattern_of(operation) {
+            cam.setups[s].patterns[p].operations.push(copy.id);
+        }
         copy.name = name;
         copy.generated = None;
         let id = copy.id;
@@ -3787,10 +3775,11 @@ impl<K: Kernel> Document<K> {
                 operations.push(entry);
             }
             let setup_ref = &self.state.cam.setups[index];
-            let findings = match Self::cam_program(setup_ref, &run) {
-                Ok(program) => {
+            let findings = match self.cam_program_placed(setup_ref, &run) {
+                Ok((program, places)) => {
                     let mut findings = Self::cam_findings(setup_ref, &run, &program);
                     self.cam_alone_findings(setup_ref, &run, &program, &mut findings);
+                    Self::cam_findings_of_copies(&mut findings, &places, &run);
                     findings
                 }
                 Err(_) => json!([]),
@@ -3873,6 +3862,38 @@ impl<K: Kernel> Document<K> {
             value["turning"] = json!(true);
         } else {
             value["work"] = Self::cam_frame_json(&frame);
+            // Each toolpath pattern's copies as they are cut (PT1): numbers
+            // and shifts (work X, Y), the spacings worked out; or its error.
+            if let (Ok(sf), Some(list)) = (
+                &frame,
+                value.get_mut("patterns").and_then(Value::as_array_mut),
+            ) {
+                for (pattern, row) in setup.patterns.iter().zip(list.iter_mut()) {
+                    row["copies"] = match self
+                        .cam_engine_pattern(pattern, Some(sf))
+                        .and_then(|p| p.copies().map_err(|e| e.message).map(|c| (p, c)))
+                    {
+                        Ok((engine_pattern, copies)) => {
+                            row["count"] = json!(engine_pattern.count());
+                            row["spacings"] = match engine_pattern.kind {
+                                engine::pattern::PatternKind::Linear { spacing, .. } => {
+                                    json!([spacing])
+                                }
+                                engine::pattern::PatternKind::Grid {
+                                    spacing, spacing2, ..
+                                } => {
+                                    json!([spacing, spacing2])
+                                }
+                            };
+                            json!(copies)
+                        }
+                        Err(e) => {
+                            row["error"] = json!(e);
+                            json!([])
+                        }
+                    };
+                }
+            }
         }
         // The setup's own error (mitcad#2891), as Generate gives it: what
         // keeps the whole setup from being computed, its work's error, or
@@ -3977,8 +3998,12 @@ impl<K: Kernel> Document<K> {
                 value
             })
             .collect();
-        let findings = match Self::cam_program(setup, &run) {
-            Ok(program) => Self::cam_findings(setup, &run, &program),
+        let findings = match self.cam_program_placed(setup, &run) {
+            Ok((program, places)) => {
+                let mut findings = Self::cam_findings(setup, &run, &program);
+                Self::cam_findings_of_copies(&mut findings, &places, &run);
+                findings
+            }
             Err(_) => json!([]),
         };
         let mut value = json!({
@@ -4046,7 +4071,7 @@ impl<K: Kernel> Document<K> {
                     .ok_or_else(|| invalid("MitCad does not write G-code for that controller."))?,
             ),
         };
-        let mut program = Self::cam_program(setup, &run).map_err(invalid)?;
+        let mut program = self.cam_program(setup, &run).map_err(invalid)?;
         if let Some(selection) = &selection {
             program.name = selection.name.clone();
         }
@@ -4060,6 +4085,14 @@ impl<K: Kernel> Document<K> {
                     .milling
                     .as_ref()
                     .ok_or_else(|| invalid("This post of your own is no milling post."))?;
+                // A pattern's work offset per copy (PT1) is the built-in
+                // posts' only.
+                if program.operations.iter().any(|o| o.copy.is_some()) {
+                    return Err(invalid(
+                        "A post of your own writes a toolpath pattern with shifted coordinates only: \
+                         turn off the work offset per copy.",
+                    ));
+                }
                 let text = engine::my_post::post_milling(
                     &program,
                     template,

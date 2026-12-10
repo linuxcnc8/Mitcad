@@ -29,6 +29,10 @@ fn change(out: &mut Output, change: &ToolChange) {
 }
 
 impl PostProcessor for Mach3 {
+    /// A pattern's work offset per copy (PT1).
+    fn work_offset_change(&self, n: u8) -> Option<String> {
+        Some(work_offset(n))
+    }
     fn id(&self) -> &'static str {
         "mach3"
     }
@@ -63,6 +67,10 @@ impl PostProcessor for Mach3 {
 }
 
 impl PostProcessor for Mach4 {
+    /// A pattern's work offset per copy (PT1).
+    fn work_offset_change(&self, n: u8) -> Option<String> {
+        Some(work_offset(n))
+    }
     fn id(&self) -> &'static str {
         "mach4"
     }

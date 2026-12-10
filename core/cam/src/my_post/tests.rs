@@ -24,6 +24,7 @@ use crate::{CamError, Machine};
 fn program(coolant: Coolant) -> Program {
     let mut p = Program::new("Bracket", 15.0);
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Contour 1".into(),
         tool: Tool::flat_end_mill(1, 6.0),
         spindle_rpm: 18000.0,
@@ -58,6 +59,7 @@ fn program(coolant: Coolant) -> Program {
         },
     });
     p.operations.push(ProgramOp {
+        copy: None,
         name: "Drill (5 mm)".into(),
         tool: Tool::flat_end_mill(2, 3.0),
         spindle_rpm: 10000.0,

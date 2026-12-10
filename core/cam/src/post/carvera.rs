@@ -104,6 +104,10 @@ fn pause(out: &mut Output, message: &str) {
 }
 
 impl PostProcessor for Carvera {
+    /// A pattern's work offset per copy (PT1).
+    fn work_offset_change(&self, n: u8) -> Option<String> {
+        Some(work_offset(n))
+    }
     fn id(&self) -> &'static str {
         "carvera"
     }
@@ -162,6 +166,10 @@ impl PostProcessor for Carvera {
 }
 
 impl PostProcessor for CarveraAir {
+    /// A pattern's work offset per copy (PT1).
+    fn work_offset_change(&self, n: u8) -> Option<String> {
+        Some(work_offset(n))
+    }
     fn id(&self) -> &'static str {
         "carvera_air"
     }

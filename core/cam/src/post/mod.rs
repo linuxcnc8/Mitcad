@@ -250,6 +250,13 @@ pub trait PostProcessor {
     fn manual_control(&self) -> Option<crate::turning::Control> {
         None
     }
+    /// The line that makes work offset `n` (1 to 6: G54 to G59) the one
+    /// in use, between operations (PT1, a pattern's work offset per copy);
+    /// none: this post changes no work offset within a program, and a
+    /// program that needs it is refused in words.
+    fn work_offset_change(&self, _n: u8) -> Option<String> {
+        None
+    }
     /// The modes and the work offset again after a manual block (nothing
     /// it did is assumed): the header's, which with every post that
     /// writes manual G-code holds only those.
@@ -1216,6 +1223,17 @@ fn write(
     }
     dialect.header(&mut out, &job)?;
     dialect.retract_before_first_tool(&mut out, program.safe_z);
+    // A pattern's work offset per copy (PT1): refused up front where the
+    // post changes none.
+    if let Some(copy) = program.operations.iter().find_map(|o| o.copy)
+        && dialect.work_offset_change(copy.work_offset).is_none()
+    {
+        return Err(CamError::new(format!(
+            "{} does not change the work offset within a program: write the pattern with shifted \
+             coordinates (no work offset per copy).",
+            dialect.label()
+        )));
+    }
     if !program.manual.is_empty() && dialect.manual_control().is_none() {
         return Err(CamError::new(format!(
             "{} does not write manual G-code here: take the manual blocks out, or post for another controller.",
@@ -1233,6 +1251,8 @@ fn write(
     // on: the tool was at the safe Z before the block, and where the block
     // left it is the block's own.
     let mut after_manual = false;
+    // The work offset in use (PT1: a pattern's copy may have its own).
+    let mut offset = program.work_offset;
     for (index, op) in program.operations.iter().enumerate() {
         for block in program.manual.iter().filter(|b| b.at == index) {
             write_manual(&mut out, dialect, &job, block)?;
@@ -1240,6 +1260,8 @@ fn write(
             spindle = None;
             coolant = Coolant::Off;
             after_manual = true;
+            // Its modes put the program's work offset back.
+            offset = program.work_offset;
         }
         out.comment(&op.name);
         let mut change_lines = None;
@@ -1361,13 +1383,37 @@ fn write(
             dialect.coolant(&mut out, op.coolant)?;
             coolant = op.coolant;
         }
-        let moves = &op.toolpath.moves;
+        // A copy in a work offset of its own (PT1): up to the safe height
+        // in the one in use, then the change; its moves written back where
+        // copy 1's are, which its work offset puts where they cut.
+        let wanted = op.copy.map_or(program.work_offset, |c| c.work_offset);
+        if wanted != offset {
+            out.rapid_z(program.safe_z);
+            let line = dialect.work_offset_change(wanted).ok_or_else(|| {
+                CamError::new(format!(
+                    "{} does not change the work offset within a program.",
+                    dialect.label()
+                ))
+            })?;
+            out.line(line);
+            out.forget_position();
+            offset = wanted;
+        }
+        let unshifted;
+        let toolpath = match &op.copy {
+            Some(c) => {
+                unshifted = crate::pattern::shifted(&op.toolpath, [-c.shift[0], -c.shift[1]]);
+                &unshifted
+            }
+            None => &op.toolpath,
+        };
+        let moves = &toolpath.moves;
         // Moves a canned cycle stands for (to this index): their dwells
         // are the cycle's own word (H2a).
         let mut in_cycle = 0;
         for (i, m) in moves.iter().enumerate() {
             if style != CycleStyle::None
-                && let Some(c) = op.toolpath.cycles.iter().find(|c| c.first == i)
+                && let Some(c) = toolpath.cycles.iter().find(|c| c.first == i)
                 && let Some((lines, end)) = cycle_lines(c, moves, style, &out, dialect)
             {
                 out.replace_next(lines, end, c.feed);
@@ -1375,11 +1421,19 @@ fn write(
             }
             out.motion(m, arcs, settings.arc_tolerance)?;
             if i >= in_cycle {
-                for d in op.toolpath.dwells.iter().filter(|d| d.after == i) {
+                for d in toolpath.dwells.iter().filter(|d| d.after == i) {
                     dialect.dwell(&mut out, d.seconds);
                 }
             }
         }
+    }
+    // Back in the program's work offset for the end (PT1).
+    if offset != program.work_offset
+        && let Some(line) = dialect.work_offset_change(program.work_offset)
+    {
+        out.rapid_z(program.safe_z);
+        out.line(line);
+        out.forget_position();
     }
     let end = program.operations.len();
     for block in program.manual.iter().filter(|b| b.at == end) {

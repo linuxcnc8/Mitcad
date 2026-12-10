@@ -13,6 +13,10 @@ pub struct SimulatePlace {
     pub operation: u32,
     #[serde(rename = "move")]
     pub move_index: usize,
+    /// In a toolpath pattern (PT1): which copy of the operation; none: its
+    /// first in the program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<u32>,
 }
 
 /// What the simulation gives.

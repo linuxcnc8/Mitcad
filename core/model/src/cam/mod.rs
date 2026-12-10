@@ -36,6 +36,9 @@ pub mod tool_files;
 // Parts nested on stock sheets, a setup per sheet (mitcad#3362).
 pub mod nest;
 pub use nest::{CamNest, NestSheetRef};
+// Toolpath patterns: several parts from one program (PT1).
+pub mod pattern;
+pub use pattern::{CamPattern, CamPatternKind};
 pub mod tool_library;
 // The speeds and feeds calculator's query fields.
 pub mod cutting_query;
@@ -1680,6 +1683,10 @@ pub struct CamSetup {
     /// their order. Written only when there are some.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_code: Vec<ManualCode>,
+    /// Its toolpath patterns (PT1, [`pattern`]): runs of its operations cut
+    /// again at more places. Written only when there are some.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<CamPattern>,
     /// The sheet of a nest it machines (mitcad#3362): its bodies are the
     /// copies on the sheet and its stock the sheet's box (see
     /// [`nest`]); `bodies` and `stock` are not used then.
@@ -1861,6 +1868,8 @@ impl CamSetup {
                 block.after = before;
             }
         }
+        // Nor in a pattern (PT1).
+        self.operation_leaves_patterns(gone);
     }
 }
 
@@ -3874,6 +3883,10 @@ pub struct CamSetupInput {
     /// them.
     #[serde(default)]
     pub manual_code: Option<Vec<ManualCode>>,
+    /// A mill setup's toolpath patterns (PT1), all of them; [] clears
+    /// them.
+    #[serde(default)]
+    pub patterns: Option<Vec<CamPattern>>,
 }
 
 impl CamSetupInput {
@@ -3933,6 +3946,9 @@ impl CamSetupInput {
         }
         if let Some(manual) = self.manual_code {
             setup.manual_code = manual;
+        }
+        if let Some(patterns) = self.patterns {
+            setup.patterns = patterns;
         }
     }
 }

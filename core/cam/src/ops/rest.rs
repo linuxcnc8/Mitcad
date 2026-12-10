@@ -654,6 +654,7 @@ mod tests {
         let mut program = Program::new("Test", 10.0);
         for (tool, toolpath) in paths {
             program.operations.push(ProgramOp {
+                copy: None,
                 name: "Op".into(),
                 tool: (*tool).clone(),
                 spindle_rpm: 20000.0,
