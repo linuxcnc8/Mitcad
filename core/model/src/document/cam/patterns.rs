@@ -252,6 +252,10 @@ impl<K: Kernel> Document<K> {
                 ids.push(computed.id);
                 i += 1;
             }
+            // Ordered by tool (PT3): the members sorted first.
+            if pattern.order == engine::pattern::PatternOrder::ByTool {
+                members = super::sort::members_by_tool(setup, members);
+            }
             if !members.is_empty() {
                 let engine_pattern = self.cam_engine_pattern(pattern, Some(sf))?;
                 let member_ops: Vec<engine::ProgramOp> =

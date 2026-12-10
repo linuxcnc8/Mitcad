@@ -29945,6 +29945,27 @@ to date, one edited from its Browser row); `app.unit`'s command layout
 (its place in the 2D Milling group). The Windows and macOS UI tests come
 with a later step of mitcad#2604.
 
+## Sort by Tool (PT3)
+
+A mill setup's menu in the Browser has **Sort by Tool** (grayed on a lathe
+setup: "A lathe setup keeps its order"): the model's
+`cam_setup_sort_by_tool` (commands-2.md *CAM: Sort by Tool (PT3)*) groups
+the setup's operations by tool, so the program changes tools fewer times,
+as one undo step. It never moves an operation ahead of one it depends on
+(an earlier one cutting where it cuts with another tool, the one a rest
+machining follows, an earlier one of its tool); nothing moves past an
+operation with manual G-code after it, a suppressed one or a rest machining
+of the previous operations; a pattern's operations move together. The
+status line says what it did: "Sorted by tool: 3 tool changes, was 5.",
+"The operations are in tool order already: 1 tool change." or "Nothing
+could move: …", and why the first operation kept apart from its tool's
+others stays ("Chamfer 1 stays after Contour 1: it cuts where Contour 1
+cuts.", "… it is a rest machining of it.", "… nothing moves past the
+manual G-code after it.", "… nothing moves past a suppressed operation.",
+"… nothing moves past a rest machining of the previous operations."), with
+how many more are kept apart (`cam/CamPatterns.cpp` `sortByToolWords`).
+The log has the whole result ("CAM setup … sorted by tool: …").
+
 ## Toolpath patterns (PT2)
 
 A mill setup's **toolpath pattern** (the model's `patterns`, commands-2.md
@@ -29983,7 +30004,9 @@ copy, nothing to generate again.
   **Spacing 2**), and under *More* **Operation Order** (**Order by
   Operation**, each operation on every copy before the next, one tool
   change each; **Preserve Order**, every operation on a copy before the
-  next copy),
+  next copy; **Order by Tool**, as Order by Operation with the operations
+  sorted by tool first as Sort by Tool sorts a setup's, never one ahead of
+  what it depends on),
   **Skipped Copies** (copy numbers like `3, 5`, numbered along Direction 1
   and row by row along Direction 2), **Work Offset per Copy**. Opened from
   New Pattern or Add to New Pattern it adds the pattern (Make Default applies), from Edit it changes

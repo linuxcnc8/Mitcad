@@ -19,6 +19,10 @@ pub mod pattern;
 mod pattern_tests;
 pub mod post;
 pub mod program;
+// Sort by tool (PT3).
+pub mod sort;
+#[cfg(test)]
+mod sort_tests;
 pub mod tool;
 pub mod toolpath;
 // The spindle assembly and its collisions along a program (mitcad#1013,

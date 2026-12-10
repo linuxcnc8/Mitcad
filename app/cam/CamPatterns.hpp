@@ -61,4 +61,11 @@ QList<int> skippedCopies(const QString& text, QString* why);
 // The numbers as the field shows them: "3, 5".
 QString skippedCopiesText(const QJsonArray& skipped);
 
+// What Sort by Tool did (PT3), in a sentence for the status line: the
+// tool changes now and before from cam_setup_sort_by_tool's `result`, and
+// why the first operation `kept` apart from its tool's others stays where
+// it is (its name from `setup`, as cam_setups gives it), with how many
+// more there are.
+QString sortByToolWords(const QJsonObject& result, const QJsonObject& setup);
+
 } // namespace mitcad::cam

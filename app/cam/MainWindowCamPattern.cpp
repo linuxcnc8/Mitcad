@@ -6,7 +6,8 @@
 // along the setup's work X or Y, the spacing left empty the stock's size
 // plus 10 mm (shown in the empty field), Order by Operation (each operation
 // on every copy before the next) unless Preserve Order (every operation on
-// a copy before the next copy); a second direction makes a grid.
+// a copy before the next copy) or Order by Tool (as by operation, the
+// operations sorted by tool first: PT3); a second direction makes a grid.
 // New Pattern on the CNC tab's Setup group takes the operations selected in the Browser.
 // It picks nothing in the view. OK runs cam_setup_edit with the setup's
 // patterns, one undo step; the model refuses in words what cannot be cut.
@@ -38,7 +39,7 @@
     QT_TRANSLATE_NOOP("Choice", "Along X"),  QT_TRANSLATE_NOOP("Choice", "Along Y"),
     QT_TRANSLATE_NOOP("Choice", "Along −X"), QT_TRANSLATE_NOOP("Choice", "Along −Y"),
     QT_TRANSLATE_NOOP("Choice", "As Set"),   QT_TRANSLATE_NOOP("Choice", "Order by Operation"),
-    QT_TRANSLATE_NOOP("Choice", "Preserve Order"),
+    QT_TRANSLATE_NOOP("Choice", "Preserve Order"), QT_TRANSLATE_NOOP("Choice", "Order by Tool"),
 };
 
 namespace mitcad {
@@ -199,8 +200,9 @@ QJsonObject patternFields(const CommandState& state, QString* why, QString* inpu
     }
   }
   pattern.insert(QStringLiteral("kind"), kind);
-  if (state.choice(QStringLiteral("order")) == QStringLiteral("preserve_order")) {
-    pattern.insert(QStringLiteral("order"), QStringLiteral("preserve_order"));
+  const QString order = state.choice(QStringLiteral("order"));
+  if (order == QStringLiteral("preserve_order") || order == QStringLiteral("by_tool")) {
+    pattern.insert(QStringLiteral("order"), order);
   } else {
     pattern.remove(QStringLiteral("order"));
   }
@@ -287,10 +289,11 @@ CommandDef MainWindow::camPatternCommand() {
           .withVisible(shownWithSecond),
       choiceInput(QStringLiteral("order"), tr("Operation Order"),
                   {{QStringLiteral("by_operation"), QStringLiteral("Order by Operation")},
-                   {QStringLiteral("preserve_order"), QStringLiteral("Preserve Order")}},
+                   {QStringLiteral("preserve_order"), QStringLiteral("Preserve Order")},
+                   {QStringLiteral("by_tool"), QStringLiteral("Order by Tool")}},
                   QStringLiteral("by_operation"))
           .withHeading(tr("More"))
-          .withTooltip(tr("By operation: each operation on all copies, then the next; Preserve: a whole copy, then the next")),
+          .withTooltip(tr("By operation: each on all copies, then the next; Preserve: copy by copy; By tool: grouped by tool")),
       textInput(QStringLiteral("skipped"), tr("Skipped Copies"))
           .withTooltip(tr("Copies not cut, by number (like 3, 5): numbered along Direction 1, row by row along "
                           "Direction 2")),
@@ -320,9 +323,10 @@ CommandDef MainWindow::camPatternCommand() {
       state.setText(QStringLiteral("count2"), QString::number(kind.value(QStringLiteral("count2")).toInt(2)));
       loadSpacing(state, QStringLiteral("spacing2"), kind.value(QStringLiteral("spacing2")), context);
     }
+    const QString order = pattern.value(QStringLiteral("order")).toString();
     state.setChoice(QStringLiteral("order"),
-                    pattern.value(QStringLiteral("order")).toString() == QStringLiteral("preserve_order")
-                        ? QStringLiteral("preserve_order")
+                    order == QStringLiteral("preserve_order") || order == QStringLiteral("by_tool")
+                        ? order
                         : QStringLiteral("by_operation"));
     state.setText(QStringLiteral("skipped"),
                   cam::skippedCopiesText(pattern.value(QStringLiteral("skipped")).toArray()));

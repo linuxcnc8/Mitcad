@@ -66,6 +66,10 @@ pub enum PatternOrder {
     /// Preserve order: every member on one copy, in the setup's order,
     /// before the next copy.
     PreserveOrder,
+    /// Order by tool (PT3): as by operation, the members sorted by their
+    /// tool first by the caller ([`crate::sort::by_tool`], which knows what
+    /// each depends on): the members are given in that order here.
+    ByTool,
 }
 
 /// A pattern of operations.
@@ -354,7 +358,7 @@ pub fn expand(
     let total = pattern.count();
     let mut order: Vec<(usize, PatternCopy)> = Vec::new();
     match pattern.order {
-        PatternOrder::ByOperation => {
+        PatternOrder::ByOperation | PatternOrder::ByTool => {
             for m in 0..members.len() {
                 for c in &copies {
                     order.push((m, *c));

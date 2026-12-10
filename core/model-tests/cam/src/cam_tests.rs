@@ -43,6 +43,8 @@ mod drill_cycle_h2a_tests;
 // Toolpath patterns (PT1).
 #[path = "pattern_pt1_tests.rs"]
 mod pattern_pt1_tests;
+#[path = "sort_pt3_tests.rs"]
+mod sort_pt3_tests;
 
 /// The region of a sketch's first rectangle.
 const R: &str = "r{c1[c4,c2],c2[c1,c3],c3[c2,c4],c4[c3,c1]}";

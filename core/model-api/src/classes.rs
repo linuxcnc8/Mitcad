@@ -679,6 +679,8 @@ const COMMANDS: &[(&str, ApiClass)] = &[
     ("add_casework", Model),
     // A copy of a CAM operation right after it (mitcad#3019).
     ("cam_operation_duplicate", Model),
+    // A mill setup's operations sorted by tool (PT3).
+    ("cam_setup_sort_by_tool", Model),
     // A component's chosen color (`components.rs`, mitcad#3134).
     ("set_component_color", Model),
     // Section hatching per body on a drawing sheet (mitcad#3135,

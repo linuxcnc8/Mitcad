@@ -5252,6 +5252,24 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("cnc-simulate"), tr("Simulate"),
              [this, id] { m_host.runCamAction(QStringLiteral("simulate"), id); });
     menu.add(QStringLiteral("cnc-post"), tr("Post Process…"), [this, id] { m_host.runCamAction(QStringLiteral("post"), id); });
+    // Sort by Tool (PT3): its operations grouped by tool, never one ahead
+    // of what it depends on; one undo step; the status line says what moved
+    // and what could not.
+    const bool turning = m_snapshot.camSetup(id).value(QStringLiteral("turning")).toBool();
+    menu.add(
+        QStringLiteral("cnc-tool-library"), tr("Sort by Tool"),
+        [this, id, name = node.name] {
+          QJsonObject result;
+          if (canChange() &&
+              m_host.runModelCommand(cmd("cam_setup_sort_by_tool", {{QStringLiteral("setup"), id}}), &result)) {
+            const QString words = cam::sortByToolWords(result, m_snapshot.camSetup(id));
+            qDebug().noquote() << QStringLiteral("CAM setup %1 sorted by tool: %2 %3")
+                                      .arg(name, words,
+                                           QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact)));
+            m_host.showStatus(words, NoticeLevel::Information);
+          }
+        },
+        turning ? tr("A lathe setup keeps its order") : QString());
     // Its machine's tools against their crib (Tool Library…): the changes
     // shown, the design's tools updated when agreed.
     menu.add(QStringLiteral("cnc-tool-library"), tr("Update Tools from Crib…"),

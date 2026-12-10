@@ -92,8 +92,10 @@ pub struct CamPattern {
     #[serde(default)]
     pub kind: CamPatternKind,
     /// Order by operation (each operation on every copy before the next,
-    /// the default) or preserve order (every operation on one copy before
-    /// the next copy).
+    /// the default), preserve order (every operation on one copy before
+    /// the next copy) or order by tool (as by operation, the operations
+    /// sorted by their tool first, never one ahead of what it depends on:
+    /// PT3).
     #[serde(default, skip_serializing_if = "is_by_operation")]
     pub order: PatternOrder,
     /// Copies left out, by number (1: the operations as they are).

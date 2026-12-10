@@ -69,6 +69,10 @@ named_enum! {
         "cam_operation_duplicate" => OperationDuplicate {
             operation: u32,
         },
+        // A mill setup's operations sorted by tool (PT3).
+        "cam_setup_sort_by_tool" => SetupSortByTool {
+            setup: SetupRef,
+        },
         "cam_machine_put" => MachinePut {
             machine: Box<CamMachine>,
         },
@@ -500,6 +504,7 @@ pub(super) fn run_cam_command<K: Kernel>(
         CamCommand::OperationDuplicate { operation } => {
             json!({"operation": doc.duplicate_cam_operation(operation)?})
         }
+        CamCommand::SetupSortByTool { setup } => doc.sort_cam_setup_by_tool(&setup)?,
         CamCommand::MachinePut { machine } => {
             let id = machine.id.clone();
             doc.put_cam_machine(*machine)?;

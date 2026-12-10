@@ -73,6 +73,9 @@ int camPatternsTests() {
   grid.insert(QStringLiteral("work_offsets"), true);
   CHECK(cam::patternWords(grid) == QStringLiteral("2 × 3 copies, 50 mm along X and 40.5 mm along Y, preserve order, "
                                                   "copies 3, 5 skipped, a work offset each"));
+  QJsonObject byTool = plates;
+  byTool.insert(QStringLiteral("order"), QStringLiteral("by_tool"));
+  CHECK(cam::patternWords(byTool) == QStringLiteral("3 copies, 50 mm apart along X, order by tool"));
 
   // Which pattern an operation is in; its operations in the setup's order.
   CHECK(cam::patternOfOperation(s, 9) == 0);
@@ -112,6 +115,31 @@ int camPatternsTests() {
   why.clear();
   CHECK(cam::skippedCopies(QStringLiteral("0"), &why).isEmpty() && !why.isEmpty());
   CHECK(cam::skippedCopiesText(QJsonArray{3, 5}) == QStringLiteral("3, 5"));
+
+  // Sort by Tool's words (PT3).
+  const auto keptOne = [](int op, int after, const char* why) {
+    return QJsonObject{{QStringLiteral("operation"), op},
+                       {QStringLiteral("after"), after},
+                       {QStringLiteral("why"), QString::fromLatin1(why)}};
+  };
+  QJsonObject sorted{{QStringLiteral("changed"), true},
+                     {QStringLiteral("tool_changes"), 3},
+                     {QStringLiteral("tool_changes_before"), 5},
+                     {QStringLiteral("kept"), QJsonArray{}}};
+  CHECK(cam::sortByToolWords(sorted, s) == QStringLiteral("Sorted by tool: 3 tool changes, was 5."));
+  sorted.insert(QStringLiteral("kept"), QJsonArray{keptOne(10, 8, "cuts_there"), keptOne(9, 7, "rest")});
+  CHECK(cam::sortByToolWords(sorted, s) ==
+        QStringLiteral("Sorted by tool: 3 tool changes, was 5. Chamfer 1 stays after Contour 1: it cuts where "
+                       "Contour 1 cuts. 1 more operation is kept apart from its tool."));
+  QJsonObject same{{QStringLiteral("changed"), false},
+                   {QStringLiteral("tool_changes"), 1},
+                   {QStringLiteral("tool_changes_before"), 1},
+                   {QStringLiteral("kept"), QJsonArray{}}};
+  CHECK(cam::sortByToolWords(same, s) == QStringLiteral("The operations are in tool order already: 1 tool change."));
+  same.insert(QStringLiteral("kept"), QJsonArray{keptOne(10, 9, "manual_code")});
+  CHECK(cam::sortByToolWords(same, s) ==
+        QStringLiteral("Nothing could move: 1 tool change. Chamfer 1 stays after Drill 1: nothing moves past the "
+                       "manual G-code after it."));
   return failures;
 }
 MITCAD_UNIT_TEST(camPatternsTests);

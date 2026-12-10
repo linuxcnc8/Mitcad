@@ -22419,6 +22419,28 @@ Code: `core/model/src/cam/` (types, outlines, machine library),
 `core/model/src/document/cam.rs`, `core/model-api/src/cam.rs`. Tests:
 `core/model-tests/cam`, `core/model/src/cam/outline.rs`.
 
+## CAM: Sort by Tool (PT3)
+
+`cam_setup_sort_by_tool` `{"setup"}` sorts a mill setup's operations by
+tool, as one undo step, so the program changes tools fewer times. It never
+moves an operation ahead of one it depends on: an earlier operation that
+cuts where it cuts with another tool (each operation's footprint: the
+cells of a grid its cutting moves pass over, widened by the tool's radius;
+rapids left out), the operation a rest machining follows, and an earlier
+operation of its own tool (their order is kept). Nothing moves past an
+operation with manual G-code after it, a suppressed operation (its
+toolpath is not known) or a rest machining of the previous operations
+(which those are would change). A pattern's operations move together,
+every copy's cuts in their footprint. Each next operation is the earliest
+free to go that starts with the tool in the spindle, else the earliest
+free one, so an order already by tool stays as it is (no undo step).
+Needs the setup's toolpaths: refused when one fails, and on a lathe setup.
+Result: `changed`, `tool_changes` and `tool_changes_before` (each time the
+tool is not the one before, the first counted), `kept`: each operation
+left apart from the others of its tool, with `after` (the operation it
+stays after) and `why` (`cuts_there`, `rest`, `manual_code`, `suppressed`,
+`rest_previous`).
+
 ## CAM: toolpath patterns (PT1)
 
 `cam_setup_edit`'s `patterns` (a mill setup's, all of them; `[]` clears
@@ -22432,8 +22454,11 @@ cut in its order; an operation is in one pattern only), `kind`
 1000 a direction, 10 000 copies; a spacing more than zero, at most 100 m;
 left out: the stock's size along the direction plus 10 mm), `order`
 `by_operation` (default, Order by Operation: each operation on every copy
-before the next, one tool change each) or `preserve_order` (Preserve
-Order: every operation on one copy before the next copy), `skipped` (copy numbers; copy 1 is the
+before the next, one tool change each), `preserve_order` (Preserve
+Order: every operation on one copy before the next copy) or `by_tool`
+(Order by Tool, PT3: as `by_operation`, the operations sorted by tool
+first as `cam_setup_sort_by_tool` sorts a setup's, never one ahead of what
+it depends on), `skipped` (copy numbers; copy 1 is the
 operations as they are; copies are numbered along the first direction, row
 by row along the second), `suppressed`, `work_offsets`. Refused on a lathe
 and on a nest's sheet. A copy of a pattern's operation

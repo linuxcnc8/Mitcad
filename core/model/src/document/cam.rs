@@ -107,6 +107,8 @@ mod tool_bodies;
 mod part_holders;
 // Toolpath patterns in the setup's program (PT1).
 mod patterns;
+// Sort by Tool (PT3).
+mod sort;
 
 /// A setup's work coordinates and stock at the timeline marker.
 #[derive(Debug, Clone, Copy, PartialEq)]

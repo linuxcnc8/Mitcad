@@ -131,8 +131,10 @@ QString patternWords(const QJsonObject& pattern) {
                tr("%1 apart along %2").arg(mm(spacings.at(0).toDouble()), patternDirectionWords(first));
     }
   }
-  const bool preserve = pattern.value(QStringLiteral("order")).toString() == QStringLiteral("preserve_order");
-  words += QStringLiteral(", ") + (preserve ? tr("preserve order") : tr("order by operation"));
+  const QString order = pattern.value(QStringLiteral("order")).toString();
+  words += QStringLiteral(", ") + (order == QStringLiteral("preserve_order") ? tr("preserve order")
+                                   : order == QStringLiteral("by_tool")      ? tr("order by tool")
+                                                                             : tr("order by operation"));
   const QJsonArray skipped = pattern.value(QStringLiteral("skipped")).toArray();
   if (skipped.size() == 1) {
     words += QStringLiteral(", ") + tr("copy %1 skipped").arg(skipped.at(0).toInt());
@@ -255,6 +257,62 @@ QString skippedCopiesText(const QJsonArray& skipped) {
     words << QString::number(number.toInt());
   }
   return words.join(QStringLiteral(", "));
+}
+
+namespace {
+
+QString toolChanges(int n) { return n == 1 ? tr("1 tool change") : tr("%1 tool changes").arg(n); }
+
+QString operationName(const QJsonObject& setup, int id) {
+  for (const QJsonValue& op : setup.value(QStringLiteral("operations")).toArray()) {
+    if (op.toObject().value(QStringLiteral("id")).toInt() == id) {
+      return op.toObject().value(QStringLiteral("name")).toString();
+    }
+  }
+  return QString::number(id);
+}
+
+} // namespace
+
+QString sortByToolWords(const QJsonObject& result, const QJsonObject& setup) {
+  const int now = result.value(QStringLiteral("tool_changes")).toInt();
+  const int before = result.value(QStringLiteral("tool_changes_before")).toInt();
+  const QJsonArray kept = result.value(QStringLiteral("kept")).toArray();
+  QString words;
+  if (result.value(QStringLiteral("changed")).toBool()) {
+    words = tr("Sorted by tool: %1, was %2.").arg(toolChanges(now), QString::number(before));
+  } else if (kept.isEmpty()) {
+    words = tr("The operations are in tool order already: %1.").arg(toolChanges(now));
+  } else {
+    words = tr("Nothing could move: %1.").arg(toolChanges(now));
+  }
+  if (kept.isEmpty()) {
+    return words;
+  }
+  const QJsonObject first = kept.first().toObject();
+  const QString op = operationName(setup, first.value(QStringLiteral("operation")).toInt());
+  const QString after = operationName(setup, first.value(QStringLiteral("after")).toInt());
+  const QString why = first.value(QStringLiteral("why")).toString();
+  QString reason;
+  if (why == QStringLiteral("rest")) {
+    reason = tr("%1 stays after %2: it is a rest machining of it.");
+  } else if (why == QStringLiteral("manual_code")) {
+    reason = tr("%1 stays after %2: nothing moves past the manual G-code after it.");
+  } else if (why == QStringLiteral("suppressed")) {
+    reason = tr("%1 stays after %2: nothing moves past a suppressed operation.");
+  } else if (why == QStringLiteral("rest_previous")) {
+    reason = tr("%1 stays after %2: nothing moves past a rest machining of the previous operations.");
+  } else {
+    reason = tr("%1 stays after %2: it cuts where %2 cuts.");
+  }
+  words += QLatin1Char(' ') + reason.arg(op, after);
+  const qsizetype more = kept.size() - 1;
+  if (more == 1) {
+    words += QLatin1Char(' ') + tr("1 more operation is kept apart from its tool.");
+  } else if (more > 1) {
+    words += QLatin1Char(' ') + tr("%1 more operations are kept apart from their tools.").arg(more);
+  }
+  return words;
 }
 
 } // namespace mitcad::cam
