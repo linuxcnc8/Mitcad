@@ -19,6 +19,9 @@ use super::{command, query, router, states};
 // Hole Selection on Drill (H1b).
 #[path = "holes_h1b_tests.rs"]
 mod holes_h1b_tests;
+// The thread data of the holes found (H1c).
+#[path = "holes_h1c_tests.rs"]
+mod holes_h1c_tests;
 
 /// A cylindrical face of the plate: its axis from `low` along `direction`.
 #[allow(clippy::too_many_arguments)]

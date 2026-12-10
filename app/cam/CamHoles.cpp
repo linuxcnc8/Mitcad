@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 #include <QCoreApplication>
@@ -24,20 +25,27 @@ QString holeSelectionWords(const QJsonObject& answer, const std::function<QStrin
   const QJsonArray holes = answer.value(QStringLiteral("holes")).toArray();
   const QJsonArray picked = drilled.value(QStringLiteral("picked")).toArray();
   const QJsonArray added = drilled.value(QStringLiteral("added")).toArray();
-  // The diameters drilled, each once, smallest first.
-  std::vector<double> diameters;
+  // The sizes drilled, each once, smallest first: the diameter, and the
+  // thread of a tapped hole (H1c), "Ø5 (M6x1 - 6H)".
+  std::vector<std::pair<double, QString>> diameters;
   for (const QJsonArray& ids : {picked, added}) {
     for (const auto& id : ids) {
-      const double d = holes.at(id.toInt()).toObject().value(QStringLiteral("diameter")).toDouble();
-      if (std::none_of(diameters.begin(), diameters.end(), [d](double e) { return std::abs(e - d) < 1e-3; })) {
-        diameters.push_back(d);
+      const QJsonObject hole = holes.at(id.toInt()).toObject();
+      const double d = hole.value(QStringLiteral("diameter")).toDouble();
+      const QString thread =
+          hole.value(QStringLiteral("thread")).toObject().value(QStringLiteral("designation")).toString();
+      if (std::none_of(diameters.begin(), diameters.end(), [d, &thread](const auto& e) {
+            return std::abs(e.first - d) < 1e-3 && e.second == thread;
+          })) {
+        diameters.emplace_back(d, thread);
       }
     }
   }
   std::sort(diameters.begin(), diameters.end());
   QStringList sizes;
-  for (double d : diameters) {
-    sizes << QStringLiteral("Ø%1").arg(length(d));
+  for (const auto& [d, thread] : diameters) {
+    const QString size = QStringLiteral("Ø%1").arg(length(d));
+    sizes << (thread.isEmpty() ? size : QStringLiteral("%1 (%2)").arg(size, thread));
   }
   QString list = sizes.join(QStringLiteral(", "));
   if (sizes.size() > 1) {

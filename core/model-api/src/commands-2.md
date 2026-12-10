@@ -22427,9 +22427,19 @@ in work coordinates, the design unchanged; a lathe setup is refused.
 
 - `holes`: `{id, kind: hole|boss, body, occurrence, faces, center: [x,
   y], diameter, top, bottom, depth, end, partial, countersink, open,
-  steps}`; `occurrence` the placement it is in (`"O1/O4"`, left out for
-  the root's bodies and a nest's copies): a component placed twice gives
-  each hole twice, alike. The
+  steps, thread}`; `occurrence` the placement it is in (`"O1/O4"`, left
+  out for the root's bodies and a nest's copies): a component placed
+  twice gives each hole twice, alike. `feature` and `feature_hole` (H1c):
+  the Hole feature that made it (by its faces' names, a copy's or a
+  thread's piece's too) and the hole's index there; `thread` (H1c) its
+  Hole feature's thread `{designation ("M6x1 - 6H", " LH" when left
+  handed), major, minor, pitch, hand: right|left, modelled, depth (from
+  the hole's start; null: the whole wall), tapers}`, else null. A tapped
+  hole whose modelled thread took its wall's face is still found, by the
+  bore the Hole feature measured before the thread, while that bore is
+  still in the body (empty out to its wall, material around it): not
+  after a later feature filled it, moved the body or cut a wider hole
+  there, nor when the kernel cannot tell. The
   pieces of a split face are one wall; coaxial walls meeting end to end
   (or across a cone that meets both) are one hole with `steps` from the
   top down (`{diameter, top, bottom}`): a counterbore over its hole, a
@@ -22448,9 +22458,9 @@ in work coordinates, the design unchanged; a lathe setup is refused.
   when the bottom is the body's lowest point.
 - The order: holes before bosses, by diameter, then from the highest top,
   then by Y and X.
-- `groups`: alike holes (the same kind, steps, end, partial, countersink
-  and open): `{kind, diameter, depth, top, end, steps, partial, count,
-  holes}`, `holes` their ids.
+- `groups`: alike holes (the same kind, steps, end, partial, countersink,
+  open and thread with its depth): `{kind, diameter, depth, top, end,
+  thread, steps, partial, count, holes}`, `holes` their ids.
 
 With a drilling, `operation` (the one edited) and/or `changes` (its
 fields as `cam_operation_edit` takes them; a new one's with `kind` and
@@ -22461,7 +22471,10 @@ adds, or `{error}` with the rule's refusal.
 Tests: `core/model-tests/cam/src/holes_h1a_tests.rs` (a plate with
 through holes, a counterbore, a drill point, a half hole at the edge, a
 cross hole along X left out, a boss; a floor or a break-out; a setup from
-below; a wall in two pieces; a component placed twice; refusals).
+below; a wall in two pieces; a component placed twice; refusals),
+`holes_h1c_tests.rs` (a Hole feature tapped M6x1 - 6H at two places
+beside a plain one: feature, thread, groups apart; a left-handed thread
+along part of the wall).
 
 ## CAM: Hole Selection on Drill (H1b)
 
@@ -22485,7 +22498,9 @@ makes the drilling out of date; Generate drills it).
 - A hole is added only when it is `open` (no material over its top from
   the setup's side); never a boss. Each added hole is a `point` input on
   its drilled wall (its smallest step) with its placement's occurrence,
-  so Auto Bottom from a blind wall works as for a picked hole; a drilling
+  so Auto Bottom from a blind wall works as for a picked hole (a modelled
+  thread's bore, which has no face: a fixed point on its axis, so it
+  needs Bottom set); a drilling
   has one Bottom, so holes of different depths need Bottom set or Only
   Same Hole Depth.
 - With a Bottom given, a found blind hole that the drill's tip would go

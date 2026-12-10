@@ -45,6 +45,14 @@ int camHolesTests() {
   CHECK(cam::holeSelectionWords(answer({}, {3}), mm) == QStringLiteral("1 hole found: Ø6"));
   CHECK(cam::holeSelectionWords(answer({1}, {}), mm) == QStringLiteral("No more holes found: 1 picked, Ø5"));
   CHECK(cam::holeSelectionWords(answer({}, {}), mm) == QStringLiteral("No holes found"));
+  // Tapped holes beside a plain one of the same bore (H1c).
+  QJsonObject tapped = answer({}, {1, 2, 3});
+  QJsonArray holes = tapped.value(QStringLiteral("holes")).toArray();
+  QJsonObject m6 = holes.at(2).toObject();
+  m6.insert(QStringLiteral("thread"), QJsonObject{{QStringLiteral("designation"), QStringLiteral("M6x1 - 6H")}});
+  holes.replace(2, m6);
+  tapped.insert(QStringLiteral("holes"), holes);
+  CHECK(cam::holeSelectionWords(tapped, mm) == QStringLiteral("3 holes found: Ø5, Ø5 (M6x1 - 6H) and Ø6"));
   // Inches as the design shows them.
   const auto inch = [](double d) { return QString::number(d / 25.4, 'f', 3); };
   CHECK(cam::holeSelectionWords(answer({}, {3}), inch) == QStringLiteral("1 hole found: Ø0.236"));

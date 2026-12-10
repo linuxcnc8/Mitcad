@@ -29,11 +29,14 @@ use crate::cam::{
     ValueKind,
 };
 use crate::datum::SurfaceGeometry;
-use crate::features::OccurrencePath;
 use crate::features::geom_ref::GeomRef;
+use crate::features::{FeatureDef, OccurrencePath, ThreadData};
 use crate::ids::BodyUid;
+use crate::ids::FeatureUid;
+use crate::kernel::Cylinder;
 use crate::kernel::Kernel;
 use crate::topo::FaceName;
+use crate::topo::RoleKey;
 use crate::transform::Transform;
 
 /// Lengths within this (mm) are the same: the axes of one hole, ends
@@ -46,6 +49,9 @@ const WHOLE_TURN: f64 = 0.98;
 /// Hole Selection on a lathe setup.
 pub(super) const LATHE_SELECTION: &str =
     "Hole Selection finds holes in a mill setup's bodies: on a lathe pick the points.";
+/// How far outside a modelled thread's major diameter its material is
+/// looked for (mm): past a radial clearance's roots.
+const AROUND: f64 = 0.3;
 /// How far under a hole's bottom the point test looks (mm).
 const UNDER: f64 = 0.02;
 
@@ -111,6 +117,45 @@ pub struct FoundHole {
     /// No material over its top: a tool comes to it from the setup's side
     /// (None: not known, the kernel cannot test points).
     pub open: Option<bool>,
+    /// The Hole feature that made it and the hole's index there (H1c).
+    pub feature: Option<(FeatureUid, usize)>,
+    /// Its Hole feature's thread (H1c).
+    pub thread: Option<FoundThread>,
+    /// Its drilled wall is a modelled thread's bore, no face of the body:
+    /// a drill input is a point on its axis (`axis_point`, in the model).
+    pub modelled_thread: bool,
+    pub axis_point: [f64; 3],
+}
+
+/// A hole's thread as its Hole feature gives it (H1c).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoundThread {
+    /// `M6x1`, then the class (` - 6H`) and ` LH` when so.
+    pub designation: String,
+    pub major: f64,
+    pub minor: f64,
+    pub pitch: f64,
+    pub right_handed: bool,
+    pub modelled: bool,
+    /// How far down from the hole's start it goes; None: the whole wall.
+    pub depth: Option<f64>,
+    /// A taper pipe thread.
+    pub tapers: bool,
+}
+
+impl FoundThread {
+    fn json(&self) -> Value {
+        json!({
+            "designation": self.designation,
+            "major": round(self.major),
+            "minor": round(self.minor),
+            "pitch": round(self.pitch),
+            "hand": if self.right_handed { "right" } else { "left" },
+            "modelled": self.modelled,
+            "depth": self.depth.map(round),
+            "tapers": self.tapers,
+        })
+    }
 }
 
 impl FoundHole {
@@ -133,6 +178,7 @@ impl FoundHole {
             "partial": self.partial,
             "countersink": self.countersink,
             "open": self.open,
+            "thread": self.thread.as_ref().map(FoundThread::json),
             "steps": self.steps.iter().map(|s| json!({
                 "diameter": round(s.diameter), "top": round(s.top), "bottom": round(s.bottom)
             })).collect::<Vec<_>>(),
@@ -140,7 +186,27 @@ impl FoundHole {
         if !self.occurrence.is_empty() {
             value["occurrence"] = json!(self.occurrence.to_string());
         }
+        if let Some((feature, index)) = self.feature {
+            value["feature"] = json!(feature.to_string());
+            value["feature_hole"] = json!(index);
+        }
         value
+    }
+}
+
+/// The Hole feature a face was made by and the hole's index there
+/// (`F5:hole2.wall`, `F5:hole2.cbore_wall`), also inside the name of a
+/// face made from it (a pattern's copy, a thread's piece).
+fn hole_of(face: &FaceName) -> Option<(FeatureUid, usize)> {
+    let index = face
+        .role
+        .strip_prefix("hole")
+        .and_then(|rest| rest.split_once('.'))
+        .and_then(|(digits, _)| digits.parse::<usize>().ok());
+    match (index, &face.key) {
+        (Some(index), _) => Some((face.feature, index)),
+        (None, Some(RoleKey::Face(inner))) => hole_of(inner),
+        _ => None,
     }
 }
 
@@ -175,6 +241,26 @@ struct Wall {
     low_end: [f64; 3],
     high_end: [f64; 3],
     up: [f64; 3],
+    /// A tapped hole's bore whose face its modelled thread took (H1c).
+    modelled_thread: bool,
+    /// The radius around its Hole feature's modelled thread (H1c): the
+    /// thread leaves pieces of the wall, so its area is no whole turn's.
+    around: Option<f64>,
+}
+
+impl Wall {
+    /// The wall in its body's coordinates, from its low end up.
+    fn cylinder(&self) -> Cylinder {
+        Cylinder {
+            axis: crate::kernel::Axis {
+                origin: self.low_end,
+                direction: self.up,
+            },
+            radius: self.radius,
+            length: self.top - self.bottom,
+            internal: self.internal,
+        }
+    }
 }
 
 /// A cone on an axis along the work Z: its radius at a work Z.
@@ -201,6 +287,19 @@ impl Cone {
             && (self.radius_at(z) - radius).abs() < tol
             && self.slope > 1e-9
     }
+
+    /// It is under a bored `wall` as its drill point. A modelled thread's
+    /// crest (H1c) may be wider than the bore the point was drilled with:
+    /// there a cone of about its size, so that a blind hole is never taken
+    /// for a through one.
+    fn ends(&self, wall: &Wall) -> bool {
+        self.meets(wall.center, wall.radius, wall.bottom)
+            || wall.around.is_some_and(|around| {
+                same_axis(self.center, wall.center)
+                    && self.slope > 1e-9
+                    && (wall.radius / 2.0..around).contains(&self.radius_at(wall.bottom))
+            })
+    }
 }
 
 fn same_axis(a: [f64; 2], b: [f64; 2]) -> bool {
@@ -224,12 +323,62 @@ fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
     (l > 1e-12).then(|| [v[0] / l, v[1] / l, v[2] / l])
 }
 
-/// A body's walls and cones along the work Z.
+/// A cylinder along the work Z as a wall (`area` 0: not known); none for
+/// one across it or of no size.
+fn wall_of(
+    c: &Cylinder,
+    name: String,
+    aliases: Vec<FaceName>,
+    area: f64,
+    placed: &Transform,
+    frame: &WorkFrame,
+) -> Option<Wall> {
+    let work_point = |p: [f64; 3]| frame.to_work(placed.apply_point(p));
+    let d = unit(frame.direction(placed.apply_vector(c.axis.direction)))?;
+    if d[2].abs() < ALONG_Z || !(c.radius > 0.0 && c.length > 0.0) {
+        return None;
+    }
+    let start = c.axis.origin;
+    let end: [f64; 3] = std::array::from_fn(|i| start[i] + c.axis.direction[i] * c.length);
+    let (a, b) = (work_point(start), work_point(end));
+    let (low, high, low_end, high_end) = if a[2] <= b[2] {
+        (a, b, start, end)
+    } else {
+        (b, a, end, start)
+    };
+    let along = c.axis.direction;
+    let up = unit(if a[2] <= b[2] {
+        along
+    } else {
+        [-along[0], -along[1], -along[2]]
+    })
+    .unwrap_or([0.0, 0.0, 1.0]);
+    Some(Wall {
+        names: vec![name],
+        aliases,
+        center: [low[0], low[1]],
+        radius: c.radius,
+        bottom: low[2],
+        top: high[2],
+        internal: c.internal,
+        area: area.max(0.0),
+        low_end,
+        high_end,
+        up,
+        modelled_thread: false,
+        around: None,
+    })
+}
+
+/// A body's walls and cones along the work Z; `threaded`: the walls of
+/// tapped holes whose modelled threads took their faces (H1c), as the
+/// Hole features measured them (their bores).
 fn walls_of<K: Kernel>(
     kernel: &K,
     shape: &K::Shape,
     placed: &Transform,
     frame: &WorkFrame,
+    threaded: &[(FaceName, Cylinder)],
 ) -> Result<(Vec<Wall>, Vec<Cone>), String> {
     let faces = kernel
         .faces(shape)
@@ -247,48 +396,16 @@ fn walls_of<K: Kernel>(
                 let Ok(c) = kernel.face_cylinder(shape, &name) else {
                     continue;
                 };
-                let Some(d) = work_direction(c.axis.direction) else {
-                    continue;
-                };
-                if d[2].abs() < ALONG_Z || !(c.radius > 0.0 && c.length > 0.0) {
-                    continue;
+                let aliases = face
+                    .names
+                    .iter()
+                    .filter_map(|n| FaceName::from_str(n).ok())
+                    .collect();
+                if let Some(wall) =
+                    wall_of(&c, face.names[0].clone(), aliases, face.area, placed, frame)
+                {
+                    walls.push(wall);
                 }
-                let start = c.axis.origin;
-                let end: [f64; 3] =
-                    std::array::from_fn(|i| start[i] + c.axis.direction[i] * c.length);
-                let (a, b) = (work_point(start), work_point(end));
-                let (low, high, low_end, high_end) = if a[2] <= b[2] {
-                    (a, b, start, end)
-                } else {
-                    (b, a, end, start)
-                };
-                let up_body = unit(if a[2] <= b[2] {
-                    c.axis.direction
-                } else {
-                    [
-                        -c.axis.direction[0],
-                        -c.axis.direction[1],
-                        -c.axis.direction[2],
-                    ]
-                })
-                .unwrap_or([0.0, 0.0, 1.0]);
-                walls.push(Wall {
-                    names: vec![face.names[0].clone()],
-                    aliases: face
-                        .names
-                        .iter()
-                        .filter_map(|n| FaceName::from_str(n).ok())
-                        .collect(),
-                    center: [low[0], low[1]],
-                    radius: c.radius,
-                    bottom: low[2],
-                    top: high[2],
-                    internal: c.internal,
-                    area: face.area.max(0.0),
-                    low_end,
-                    high_end,
-                    up: up_body,
-                });
             }
             "cone" => {
                 let Ok(SurfaceGeometry::Cone {
@@ -318,6 +435,19 @@ fn walls_of<K: Kernel>(
                 });
             }
             _ => {}
+        }
+    }
+    for (name, c) in threaded {
+        if walls
+            .iter()
+            .any(|w| w.aliases.iter().any(|a| a.matches(name)))
+        {
+            continue;
+        }
+        if let Some(mut wall) = wall_of(c, name.to_string(), vec![name.clone()], 0.0, placed, frame)
+        {
+            wall.modelled_thread = true;
+            walls.push(wall);
         }
     }
     Ok((walls, cones))
@@ -351,6 +481,96 @@ fn join_pieces(mut walls: Vec<Wall>) -> Vec<Wall> {
     joined
 }
 
+/// A hole's modelled thread's crests and roots, coaxial walls alongside
+/// each other (their spans overlap), as one (H1c): the bore, the smallest.
+/// Walls meeting end to end (a counterbore over its hole) and walls
+/// without a modelled thread (a half hole beside a wider one) stay apart.
+fn join_overlaps(walls: Vec<Wall>) -> Vec<Wall> {
+    let mut kept: Vec<Wall> = Vec::new();
+    for w in walls {
+        let alongside = kept.iter().position(|k| {
+            k.internal
+                && w.internal
+                && (k.around.is_some() || w.around.is_some())
+                && same_axis(k.center, w.center)
+                && w.bottom < k.top - SAME
+                && w.top > k.bottom + SAME
+        });
+        let Some(i) = alongside else {
+            kept.push(w);
+            continue;
+        };
+        let k = &mut kept[i];
+        let (mut main, other) = if w.radius < k.radius {
+            (w, k.clone())
+        } else {
+            (k.clone(), w)
+        };
+        main.names.extend(other.names);
+        main.aliases.extend(other.aliases);
+        if other.top > main.top {
+            main.top = other.top;
+            main.high_end = other.high_end;
+        }
+        if other.bottom < main.bottom {
+            main.bottom = other.bottom;
+            main.low_end = other.low_end;
+        }
+        main.around = main.around.or(other.around);
+        *k = main;
+    }
+    kept
+}
+
+/// Points around a bore (in its body's coordinates) at `radius`, sixteen a
+/// turn, at each share of its length.
+fn ring(c: &Cylinder, radius: f64, shares: &[f64]) -> Vec<[f64; 3]> {
+    let Some(d) = unit(c.axis.direction) else {
+        return Vec::new();
+    };
+    let Some(x) = unit(cross(d, [1.0, 0.0, 0.0]))
+        .filter(|_| d[0].abs() < 0.9)
+        .or_else(|| unit(cross(d, [0.0, 1.0, 0.0])))
+    else {
+        return Vec::new();
+    };
+    let y = cross(d, x);
+    shares
+        .iter()
+        .flat_map(|share| {
+            (0..16).map(move |k| {
+                let (sin, cos) = (std::f64::consts::TAU * f64::from(k) / 16.0).sin_cos();
+                std::array::from_fn(|i| {
+                    c.axis.origin[i] + d[i] * c.length * share + (x[i] * cos + y[i] * sin) * radius
+                })
+            })
+        })
+        .collect()
+}
+
+/// Whether a bore its Hole feature measured before its modelled thread is
+/// still in the body (H1c): a later feature may have filled it, moved the
+/// body or cut a wider hole there. Nothing in it out to its wall, and
+/// material around its thread for most of the turn. `inside` tells which
+/// points are in the body; when it cannot, the bore is not taken (never
+/// plunge into a place not known to be a hole).
+fn bore_stands(
+    c: &Cylinder,
+    around: f64,
+    inside: impl Fn(&[[f64; 3]]) -> Option<Vec<bool>>,
+) -> bool {
+    const SHARES: [f64; 7] = [0.03, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97];
+    let mut within = ring(c, 0.0, &SHARES);
+    within.extend(ring(c, (c.radius - UNDER).max(0.0), &SHARES));
+    let about = ring(c, around, &[0.25, 0.5, 0.75]);
+    let (Some(within), Some(about)) = (inside(&within), inside(&about)) else {
+        return false;
+    };
+    !within.is_empty()
+        && within.iter().all(|i| !i)
+        && 2 * about.iter().filter(|i| **i).count() > about.len()
+}
+
 impl<K: Kernel> Document<K> {
     /// The holes and bosses of a mill setup's bodies (H1a), in the order:
     /// holes before bosses, by diameter, then from the highest top, then
@@ -366,8 +586,19 @@ impl<K: Kernel> Document<K> {
             let Some(shape) = self.body_shape(body) else {
                 continue;
             };
-            let (walls, cones) = walls_of(kernel, shape, &placed, &sf.frame)?;
-            let walls = join_pieces(walls);
+            let threaded = self.cam_threaded_walls(body, shape);
+            let (walls, cones) = walls_of(kernel, shape, &placed, &sf.frame, &threaded)?;
+            let mut walls = join_pieces(walls);
+            for w in walls.iter_mut().filter(|w| w.internal) {
+                w.around = w
+                    .aliases
+                    .iter()
+                    .find_map(hole_of)
+                    .and_then(|(uid, _)| self.cam_hole_thread(uid))
+                    .filter(|t| t.modelled)
+                    .map(|t| w.radius.max(t.major / 2.0) + AROUND);
+            }
+            let walls = join_overlaps(walls);
             // The body's lowest and highest work Z, when the kernel cannot
             // test points.
             let span = kernel.bounding_box(shape).ok().flatten().map(|b| {
@@ -425,17 +656,22 @@ impl<K: Kernel> Document<K> {
                 } else {
                     diameters.fold(0.0, f64::max)
                 };
+                // (A modelled thread leaves pieces of its bore: its open
+                // side is where no material is around the thread.)
                 let partial = chain.iter().any(|&k| {
                     let w = &walls[k];
+                    if let Some(around) = w.around {
+                        let points = ring(&w.cylinder(), around, &[0.5]);
+                        return kernel
+                            .points_inside(shape, &points)
+                            .is_ok_and(|inside| inside.iter().any(|i| !i));
+                    }
                     let whole = std::f64::consts::TAU * w.radius * (w.top - w.bottom);
                     w.area > 0.0 && w.area < WHOLE_TURN * whole
                 });
                 let (top, bottom) = (first_wall.top, last_wall.bottom);
                 let end = hole.then(|| {
-                    if cones
-                        .iter()
-                        .any(|c| c.meets(last_wall.center, last_wall.radius, bottom))
-                    {
+                    if cones.iter().any(|c| c.ends(last_wall)) {
                         HoleBottom::DrillPoint
                     } else if self.cam_hole_open(shape, last_wall, false, span) == Some(true) {
                         HoleBottom::Through
@@ -453,6 +689,12 @@ impl<K: Kernel> Document<K> {
                 } else {
                     self.cam_hole_open(shape, first_wall, true, span)
                 };
+                // The Hole feature that made it, by a face's name (a
+                // copy's, a thread's piece's inner name too).
+                let feature = chain
+                    .iter()
+                    .flat_map(|&k| &walls[k].aliases)
+                    .find_map(hole_of);
                 let drill_wall = chain
                     .iter()
                     .copied()
@@ -484,6 +726,10 @@ impl<K: Kernel> Document<K> {
                     partial,
                     countersink,
                     open,
+                    feature,
+                    thread: feature.and_then(|(uid, _)| self.cam_hole_thread(uid)),
+                    modelled_thread: walls[drill_wall].modelled_thread,
+                    axis_point: placed.apply_point(walls[drill_wall].high_end),
                 });
             }
         }
@@ -661,6 +907,68 @@ impl<K: Kernel> Document<K> {
         Ok((picked, added))
     }
 
+    /// The bores of a body's tapped holes whose modelled threads took
+    /// their walls' faces, as each Hole feature measured them before the
+    /// thread (H1c), in the body's coordinates: those still in its shape
+    /// ([`bore_stands`]).
+    fn cam_threaded_walls(&self, body: BodyUid, shape: &K::Shape) -> Vec<(FaceName, Cylinder)> {
+        self.features()
+            .filter(|f| {
+                !f.suppressed
+                    && matches!(&f.def, FeatureDef::Hole(h)
+                        if h.thread.as_ref().is_some_and(|t| t.modeled))
+            })
+            .filter_map(|f| {
+                let major = self.cam_hole_thread(f.uid)?.major;
+                Some((major, self.feature_result(f.uid)?.output.as_deref()?))
+            })
+            .flat_map(|(major, output)| output.threaded_walls.iter().map(move |w| (major, w)))
+            .filter(|(major, w)| {
+                let around = w.cylinder.radius.max(major / 2.0) + AROUND;
+                w.body == body
+                    && bore_stands(&w.cylinder, around, |points| {
+                        self.kernel().points_inside(shape, points).ok()
+                    })
+            })
+            .map(|(_, w)| (w.wall.clone(), w.cylinder))
+            .collect()
+    }
+
+    /// A Hole feature's thread (H1c): its size from the thread table or
+    /// its custom major diameter and pitch.
+    fn cam_hole_thread(&self, uid: FeatureUid) -> Option<FoundThread> {
+        let FeatureDef::Hole(def) = &self.feature(uid)?.def else {
+            return None;
+        };
+        let t = def.thread.as_ref()?;
+        let value = |id| self.parameters().value(id);
+        let data = match &t.custom {
+            Some(c) => ThreadData::custom(value(c.major)?, value(c.pitch)?).ok()?,
+            None => t.size().data().ok()?,
+        };
+        let mut designation = data.designation.clone();
+        if let Some(class) = t.class.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            designation.push_str(&format!(" - {class}"));
+        }
+        if !t.right_handed {
+            designation.push_str(" LH");
+        }
+        let depth = t
+            .length
+            .and_then(value)
+            .map(|l| t.offset.and_then(value).unwrap_or(0.0) + l);
+        Some(FoundThread {
+            designation,
+            major: data.major,
+            minor: data.minor,
+            pitch: data.pitch,
+            right_handed: t.right_handed,
+            modelled: t.modeled,
+            depth,
+            tapers: t.tapers(),
+        })
+    }
+
     /// `op` with the holes its Hole Selection finds added to its inputs
     /// (H1b), as Generate, Auto Bottom and the panel's values read it;
     /// itself when it has none.
@@ -681,6 +989,15 @@ impl<K: Kernel> Document<K> {
         let mut op = op.clone();
         for i in added {
             let h = &found[i];
+            // A modelled thread's bore has no face: a point on its axis
+            // where the body is placed (H1c).
+            if h.modelled_thread {
+                op.inputs.push(CamInput::Point {
+                    at: GeomRef::FixedPoint(h.axis_point),
+                    occurrence: OccurrencePath::default(),
+                });
+                continue;
+            }
             let face = FaceName::from_str(&h.drill_face)
                 .map_err(|_| format!("A found hole's face {} has no name.", h.drill_face))?;
             op.inputs.push(CamInput::Point {
@@ -751,6 +1068,8 @@ pub fn alike(a: &FoundHole, b: &FoundHole) -> bool {
         && a.partial == b.partial
         && a.countersink == b.countersink
         && a.open == b.open
+        && a.thread.as_ref().map(|t| &t.designation) == b.thread.as_ref().map(|t| &t.designation)
+        && a.thread.as_ref().map(|t| t.depth) == b.thread.as_ref().map(|t| t.depth)
         && a.steps.len() == b.steps.len()
         && a.steps.iter().zip(&b.steps).all(|(s, t)| {
             near(s.diameter, t.diameter) && near(s.top, t.top) && near(s.bottom, t.bottom)
@@ -778,6 +1097,7 @@ fn groups(holes: &[FoundHole]) -> Vec<Value> {
                 "depth": round(h.depth()),
                 "top": round(h.top),
                 "end": h.end.map(HoleBottom::word),
+                "thread": h.thread.as_ref().map(|t| t.designation.clone()),
                 "steps": h.steps.len(),
                 "partial": h.partial,
                 "count": members.len(),
@@ -785,4 +1105,101 @@ fn groups(holes: &[FoundHole]) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 5 mm bore 8 deep in a block 60 x 60 from Z 2 to 10, tapped M6
+    /// (major 6, its roots taken as a groove half of each pitch), at
+    /// `at`; `plug`: filled again.
+    fn block(at: [f64; 2], plug: bool) -> impl Fn(&[[f64; 3]]) -> Option<Vec<bool>> {
+        move |points| {
+            Some(
+                points
+                    .iter()
+                    .map(|p| {
+                        let block = (0.0..60.0).contains(&p[0])
+                            && (0.0..60.0).contains(&p[1])
+                            && p[2] > 0.0
+                            && p[2] < 10.0;
+                        let r = (p[0] - at[0]).hypot(p[1] - at[1]);
+                        let wall = if p[2].fract() < 0.5 { 3.0 } else { 2.5 };
+                        block && (plug || r > wall || p[2] < 2.0)
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    fn bore(at: [f64; 2]) -> Cylinder {
+        Cylinder {
+            axis: crate::kernel::Axis {
+                origin: [at[0], at[1], 2.0],
+                direction: [0.0, 0.0, 1.0],
+            },
+            radius: 2.5,
+            length: 8.0,
+            internal: true,
+        }
+    }
+
+    #[test]
+    fn a_modelled_threads_bore_is_taken_only_while_it_is_there() {
+        let around = 3.0 + AROUND;
+        let c = bore([20.0, 20.0]);
+        assert!(bore_stands(&c, around, block([20.0, 20.0], false)));
+        // Near an edge, most of the turn in material: still a hole.
+        assert!(bore_stands(
+            &bore([3.1, 20.0]),
+            around,
+            block([3.1, 20.0], false)
+        ));
+        // Filled, or the body moved (far, or by a little).
+        assert!(!bore_stands(&c, around, block([20.0, 20.0], true)));
+        assert!(!bore_stands(&c, around, block([40.0, 20.0], false)));
+        for off in [0.1, 0.5, 1.0] {
+            assert!(
+                !bore_stands(&c, around, block([20.0 + off, 20.0], false)),
+                "moved by {off}"
+            );
+        }
+        // Nothing around it: a wider hole or a pocket there now.
+        assert!(!bore_stands(&c, around, |p| Some(vec![false; p.len()])));
+        // A kernel that cannot tell.
+        assert!(!bore_stands(&c, around, |_| None));
+    }
+
+    /// The drill point of the 5 mm bore under a crest of 5.2 mm: the hole
+    /// is blind. Without a modelled thread the sizes must agree.
+    #[test]
+    fn a_threads_crest_wider_than_its_bore_still_ends_in_the_drill_point() {
+        let cone = Cone {
+            center: [20.0, 20.0],
+            r0: 2.5,
+            z0: 2.0,
+            slope: 1.66,
+        };
+        let mut wall = Wall {
+            names: Vec::new(),
+            aliases: Vec::new(),
+            center: [20.0, 20.0],
+            radius: 2.6,
+            bottom: 2.0,
+            top: 10.0,
+            internal: true,
+            area: 0.0,
+            low_end: [20.0, 20.0, 2.0],
+            high_end: [20.0, 20.0, 10.0],
+            up: [0.0, 0.0, 1.0],
+            modelled_thread: false,
+            around: Some(3.0 + AROUND),
+        };
+        assert!(cone.ends(&wall));
+        wall.around = None;
+        assert!(!cone.ends(&wall));
+        wall.radius = 2.5;
+        assert!(cone.ends(&wall));
+    }
 }
