@@ -767,3 +767,33 @@ fn a_new_linuxcnc_copy_selects_the_next_tool_and_older_copies_keep_none() {
         assert!(value["milling"].get("preload").is_none(), "{id}");
     }
 }
+
+#[test]
+fn a_new_linuxcnc_copy_starts_at_machine_zero_and_older_copies_write_as_before() {
+    let p = program(Coolant::Off);
+    let settings = PostSettings::default();
+    let copy = MyPost::from_builtin("linuxcnc", "").unwrap();
+    let mut saved = serde_json::to_value(&copy).unwrap();
+    assert_eq!(saved["milling"]["first_retract"], json!(["G53 G0 Z0"]));
+    let text = post_milling(&p, copy.milling.as_ref().unwrap(), &settings, None).unwrap();
+    assert!(text.contains("\nG54\nG53 G0 Z0\n"), "{text}");
+    // A copy saved before: no such line, and G49 in its header.
+    let milling = saved["milling"].as_object_mut().unwrap();
+    milling.remove("first_retract");
+    milling["header"][0] = json!("G17 G90 G94 G40 G49 G80");
+    let older = MyPost::parse(&saved).unwrap().milling.unwrap();
+    let text = post_milling(&p, &older, &settings, None).unwrap();
+    assert!(text.contains("G40 G49 G80\n"), "{text}");
+    assert!(text.contains("\nG54\nG0 Z15\n"), "{text}");
+    // It names no values.
+    let mut edited = copy.milling.unwrap();
+    edited.first_retract = vec!["G53 G0 Z{length}".into()];
+    assert_eq!(
+        edited.validate().unwrap_err(),
+        "A line of the post's first move up names a value in braces that this part does not have."
+    );
+    for id in ["grbl", "grblhal", "estlcam", "carvera"] {
+        let value = serde_json::to_value(MyPost::from_builtin(id, "").unwrap()).unwrap();
+        assert!(value["milling"].get("first_retract").is_none(), "{id}");
+    }
+}

@@ -284,7 +284,7 @@ fn mach_like(header: &str, footer: &str) -> String {
     format!(
         "\
 {header}
-G0 Z15
+G53 G0 Z0
 (Contour 1)
 T1 M6
 G43 H1
@@ -332,11 +332,12 @@ fn linuxcnc_is_between_percent_signs_and_blends_paths() {
 (Bracket)
 (T1 6 mm flat end mill, D6 mm)
 (T2 3 mm flat end mill, D3 mm)
-G17 G90 G94 G40 G49 G80
+G17 G90 G94 G40 G80
 G21
 G64 P0.01
 G54"
     );
+    // Up in machine coordinates, which no tool length offset changes.
     assert_eq!(run("linuxcnc"), mach_like(&header, "M2\n%"));
     assert_eq!(dialect("linuxcnc").unwrap().extension(), "ngc");
 }
@@ -519,6 +520,38 @@ fn arcs_become_lines_within_the_tolerance_when_turned_off() {
 }
 
 #[test]
+fn linuxcnc_never_moves_z_in_the_work_offset_before_the_first_tool_offset() {
+    for units in [Units::Millimetres, Units::Inches] {
+        for tool_length_offset in [None, Some(true), Some(false)] {
+            let settings = PostSettings {
+                units,
+                tool_length_offset,
+                ..PostSettings::default()
+            };
+            let g = post(&program(), &LinuxCnc, &settings, None).unwrap();
+            let before: Vec<&str> = g.lines().take_while(|l| !l.ends_with("M6")).collect();
+            let moves: Vec<&&str> = before.iter().filter(|l| l.contains("G0")).collect();
+            assert_eq!(moves, [&"G53 G0 Z0"], "{g}");
+            // Written without offsets: the one left over is cancelled, once
+            // the spindle is up and before the change.
+            let cancels = tool_length_offset == Some(false);
+            assert_eq!(before.last() == Some(&"G49"), cancels, "{g}");
+            assert_eq!(g.matches("G49").count(), usize::from(cancels), "{g}");
+        }
+    }
+}
+
+#[test]
+fn mach_never_moves_z_in_the_work_offset_before_the_first_tool_offset() {
+    for id in ["mach3", "mach4"] {
+        let g = run(id);
+        let start: Vec<&str> = g.lines().take_while(|l| !l.starts_with("G43")).collect();
+        let moves: Vec<&&str> = start.iter().filter(|l| l.contains("G0")).collect();
+        assert_eq!(moves, [&"G53 G0 Z0"], "{g}");
+    }
+}
+
+#[test]
 fn line_numbers_skip_the_tape_marks_and_comments_can_be_left_out() {
     let settings = PostSettings {
         line_numbers: true,
@@ -531,7 +564,7 @@ fn line_numbers_skip_the_tape_marks_and_comments_can_be_left_out() {
     // The notice stays, unnumbered; every other comment is left out.
     let notice: Vec<&str> = NOTICE.lines().collect();
     assert_eq!(lines[1..=notice.len()], notice[..]);
-    assert_eq!(lines[notice.len() + 1], "N10 G17 G90 G94 G40 G49 G80");
+    assert_eq!(lines[notice.len() + 1], "N10 G17 G90 G94 G40 G80");
     assert_eq!(*lines.last().unwrap(), "%");
     assert_eq!(g.matches('(').count(), notice.len());
 }

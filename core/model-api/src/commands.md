@@ -18781,7 +18781,7 @@ with the same refusals and the same place rules. `cam_post` writes each
 before its place with the spindle off (`M5`), the coolant off (`M9`) and
 a rapid to the safe Z; its lines between the same fencing comments; after
 it the post's modes and work offset again (its header's lines, `G17 G90
-G94 G40 G49 G80`, `G21`, `G64 P…`, `G54` on LinuxCNC), and the next
+G94 G40 G80`, `G21`, `G64 P…`, `G54` on LinuxCNC), and the next
 operation from its tool change (`T… M6`, `G43`, the spindle, the coolant,
 the first move with every axis). Written by the LinuxCNC (LinuxCNC's
 rules), Haas, Mach3, Mach4, grbl, grblHAL, Carvera, Carvera Air and
@@ -25922,6 +25922,11 @@ T2
   write what they wrote and refuse `true` ("This post has no command for
   selecting the next tool ahead of its change."). The post editor's
   *Next tool* row (`camMyPostPreload`) edits it.
+- Its `first_retract` lines (no values) are the move up before the first
+  tool change: `["G53 G0 Z0"]` in a new copy of LinuxCNC (which writes no
+  `G49`), Mach3 or Mach4; left out when empty (the other copies, and
+  copies saved before): the safe height in the work offset. The post editor's *First
+  move up* row (`camMyPostFirstRetract`) edits it.
 
 Code: `core/cam/src/post/mod.rs` (`PostSettings::preload_next_tool`,
 `PostProcessor::preloads_next_tool`, `preload`, `write`),

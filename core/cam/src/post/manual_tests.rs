@@ -56,12 +56,12 @@ fn a_block_between_two_operations_is_written_in_a_known_state() {
             "M0 (move the clamp)",
             "G4 P1",
             "(MANUAL CODE END)",
-            "G17 G90 G94 G40 G49 G80",
+            "G17 G90 G94 G40 G80",
             "G21",
             "G64 P0.01",
             "G54",
             "(Drill)",
-            // No Z move between the modes (G49) and the offset (G43).
+            // No Z move between the modes and the offset (G43).
             "T2 M6",
             "G43 H2",
             "G0 Z15",
@@ -89,19 +89,12 @@ fn a_block_after_the_last_operation_comes_before_the_end() {
     let end = tail.iter().position(|l| *l == "(MANUAL CODE END)").unwrap();
     assert_eq!(&tail[tail.len() - 2..], ["M2", "%"]);
     assert!(end < tail.len() - 2);
-    // No G0 Z after the modes cancelled the length offset (G49): the tip
-    // would go down by the tool's length.
+    // No G0 Z after the block, which may have changed the length offset:
+    // the tip could go down by the tool's length.
     let after: Vec<&str> = tail[end + 1..].to_vec();
     assert_eq!(
         after,
-        [
-            "G17 G90 G94 G40 G49 G80",
-            "G21",
-            "G64 P0.01",
-            "G54",
-            "M2",
-            "%"
-        ]
+        ["G17 G90 G94 G40 G80", "G21", "G64 P0.01", "G54", "M2", "%"]
     );
 }
 
@@ -125,6 +118,41 @@ fn no_z_move_is_written_without_the_length_offset_after_a_block() {
         assert!(
             offset || !line.starts_with("G0 Z"),
             "{line} without the length offset in\n{text}"
+        );
+    }
+}
+
+#[test]
+fn blocks_one_after_another_or_at_the_start_get_no_z_move_between_them() {
+    let mut p = program();
+    for (name, at) in [("A", 0), ("B", 0), ("C", 1), ("D", 1), ("E", 2), ("F", 2)] {
+        p.manual.push(block(name, at, &["M0"]));
+    }
+    for id in ["linuxcnc", "mach3", "mach4", "haas_pre_ngc"] {
+        let text = post_as(id, &p).unwrap();
+        // The offset is on from a tool's G43 to the next block.
+        let mut offset = false;
+        for line in text.lines() {
+            if line.starts_with("G43") {
+                offset = true;
+            }
+            if line.contains("MANUAL CODE BEGIN") {
+                offset = false;
+            }
+            assert!(
+                offset || !line.starts_with("G0 Z"),
+                "{id}: {line} without the length offset in\n{text}"
+            );
+        }
+        // A to the safe height before C and E only, where a tool is on.
+        let ups = |from: &str, to: &str| between(&text, from, to).join("\n").contains("G0 Z");
+        assert!(
+            !ups("(MANUAL CODE BEGIN: C", "(MANUAL CODE BEGIN: D"),
+            "{text}"
+        );
+        assert!(
+            !ups("(MANUAL CODE BEGIN: E", "(MANUAL CODE BEGIN: F"),
+            "{text}"
         );
     }
 }

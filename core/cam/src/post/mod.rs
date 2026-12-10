@@ -354,6 +354,12 @@ pub trait PostProcessor {
     fn retract_before_first_tool(&self, out: &mut Output, safe_z: f64) {
         out.rapid_z(safe_z);
     }
+    /// Whether the header leaves the length offset as it finds it: then a
+    /// program written without offsets cancels it (G49) before its first
+    /// tool change, so that none is left over from the program before.
+    fn keeps_length_offset(&self) -> bool {
+        false
+    }
     // The next tool selected ahead of its change (mitcad#3014).
     /// Whether the controller selects the next tool ahead of its change
     /// ([`PostProcessor::preload`]) after a change by its own changer:
@@ -1121,6 +1127,7 @@ fn write_manual(
     dialect: &dyn PostProcessor,
     job: &Job,
     block: &crate::turning::ManualBlock,
+    lift: bool,
 ) -> Result<(), CamError> {
     let control = dialect.manual_control().ok_or_else(|| {
         CamError::new(format!(
@@ -1146,7 +1153,12 @@ fn write_manual(
     }
     dialect.spindle_off(out);
     dialect.coolant(out, Coolant::Off)?;
-    out.rapid_z(job.program.safe_z);
+    // Only with a tool's length offset on: before the first tool and after
+    // another manual block it would take the gauge line there, the tip
+    // lower by the tool's length.
+    if lift {
+        out.rapid_z(job.program.safe_z);
+    }
     out.notice(&format!(
         "{}: {}, not simulated or read back",
         crate::turning::MANUAL_BEGIN,
@@ -1255,7 +1267,7 @@ fn write(
     let mut offset = program.work_offset;
     for (index, op) in program.operations.iter().enumerate() {
         for block in program.manual.iter().filter(|b| b.at == index) {
-            write_manual(&mut out, dialect, &job, block)?;
+            write_manual(&mut out, dialect, &job, block, tool.is_some())?;
             tool = None;
             spindle = None;
             coolant = Coolant::Off;
@@ -1275,8 +1287,9 @@ fn write(
             }
             if tool.is_some() {
                 out.rapid_z(program.safe_z);
-            } else if !after_manual {
-                dialect.retract_before_first_tool(&mut out, program.safe_z);
+            } else if !tlo && dialect.keeps_length_offset() {
+                // Before the change, which may put its tool's offset on.
+                out.line("G49");
             }
             after_manual = false;
             let change = ToolChange {
@@ -1437,7 +1450,8 @@ fn write(
     }
     let end = program.operations.len();
     for block in program.manual.iter().filter(|b| b.at == end) {
-        write_manual(&mut out, dialect, &job, block)?;
+        let lift = tool.is_some() && !after_manual;
+        write_manual(&mut out, dialect, &job, block, lift)?;
         spindle = None;
         coolant = Coolant::Off;
         after_manual = true;
