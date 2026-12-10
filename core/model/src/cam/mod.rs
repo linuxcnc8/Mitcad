@@ -2153,6 +2153,11 @@ pub enum OperationKind {
         tip_through: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         break_through: Option<CamValue>,
+        /// Hole Selection (H1b): more holes found in the setup's bodies
+        /// by a rule, drilled after the picked ones; left out: the picks
+        /// alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        holes: Option<HoleSelection>,
     },
     /// Constant-engagement clearing of a region: the tool's arc in the
     /// material at most `max_engagement` (degrees, more than 0 and less
@@ -2385,6 +2390,57 @@ impl RestSource {
 
 fn outside() -> Side {
     Side::Outside
+}
+
+/// A drilling operation's Hole Selection (H1b): the holes of the setup's
+/// bodies it adds to the picked ones, found again whenever the model
+/// changes. Only holes open from the setup's side are added; partial ones
+/// with `partial`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoleSelection {
+    pub mode: HoleSelectMode,
+    /// Diameter Range: the smallest and largest diameter (a hole's
+    /// smallest step).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<CamValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<CamValue>,
+    /// Only Same Hole Depth and Only Same Z Top Height: only holes as deep
+    /// as, or with their top level with, a picked hole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub same_depth: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub same_top: bool,
+    /// Include Partial Holes (a wall that is not a whole turn).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+}
+
+/// How a [`HoleSelection`] finds holes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoleSelectMode {
+    /// Every hole with the diameter of a picked hole.
+    SameDiameter,
+    /// Every hole from `min` to `max`.
+    DiameterRange,
+}
+
+impl HoleSelection {
+    /// Whether its mode has the diameters it needs, and no others.
+    pub fn check(&self) -> Result<(), String> {
+        match self.mode {
+            HoleSelectMode::SameDiameter if self.min.is_some() || self.max.is_some() => Err(
+                "Same Diameter takes the picked holes' diameter: leave the diameters out."
+                    .to_owned(),
+            ),
+            HoleSelectMode::DiameterRange if self.min.is_none() && self.max.is_none() => {
+                Err("Diameter Range needs a smallest or a largest diameter.".to_owned())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 /// A drilling operation's Cycle Type (H2a).
@@ -2952,6 +3008,27 @@ impl CamOperation {
             OperationKind::RasterFinish { angle, slope } => {
                 out.extend([angle, slope].into_iter().flatten().map(|v| (v, Angle)));
             }
+            // The cycle's values (H2a) and the Hole Selection's diameters
+            // (H1b).
+            OperationKind::Drill {
+                dwell,
+                peck_reduction,
+                min_peck,
+                break_through,
+                holes,
+                ..
+            } => {
+                out.extend(dwell.iter().map(|v| (v, Number)));
+                out.extend(
+                    [peck_reduction, min_peck, break_through]
+                        .into_iter()
+                        .flatten()
+                        .map(|v| (v, Length)),
+                );
+                if let Some(h) = holes {
+                    out.extend([&h.min, &h.max].into_iter().flatten().map(|v| (v, Length)));
+                }
+            }
             OperationKind::WaterlineFinish { slope: Some(slope) } => out.push((slope, Angle)),
             // Adaptive clearing's maximum engagement (mitcad#2824) or
             // Optimal Load.
@@ -3120,6 +3197,30 @@ impl CamOperation {
         match &mut self.kind {
             OperationKind::RasterFinish { angle, slope } => {
                 out.extend([angle, slope].into_iter().flatten().map(|v| (v, Angle)));
+            }
+            OperationKind::Drill {
+                dwell,
+                peck_reduction,
+                min_peck,
+                break_through,
+                holes,
+                ..
+            } => {
+                out.extend(dwell.iter_mut().map(|v| (v, Number)));
+                out.extend(
+                    [peck_reduction, min_peck, break_through]
+                        .into_iter()
+                        .flatten()
+                        .map(|v| (v, Length)),
+                );
+                if let Some(h) = holes {
+                    out.extend(
+                        [&mut h.min, &mut h.max]
+                            .into_iter()
+                            .flatten()
+                            .map(|v| (v, Length)),
+                    );
+                }
             }
             OperationKind::WaterlineFinish { slope: Some(slope) } => out.push((slope, Angle)),
             // Adaptive clearing's maximum engagement (mitcad#2824) or
@@ -3680,6 +3781,12 @@ pub fn curve_input_uid(name: &str) -> Result<crate::ids::EntityUid, String> {
 /// What is wrong with an operation by itself.
 pub fn check_operation(op: &CamOperation) -> Result<(), String> {
     check_name(&op.name, "operation")?;
+    if let OperationKind::Drill {
+        holes: Some(holes), ..
+    } = &op.kind
+    {
+        holes.check()?;
+    }
     if !(1..=999).contains(&op.tool) {
         return Err("An operation's tool number must be from 1 to 999.".to_owned());
     }

@@ -2168,6 +2168,7 @@ impl<K: Kernel> Document<K> {
                 min_peck,
                 tip_through,
                 break_through,
+                holes: _,
             } => {
                 if outlines.points.is_empty() {
                     return Err(
@@ -2306,6 +2307,13 @@ impl<K: Kernel> Document<K> {
         machine: Option<&CamMachine>,
         op: &CamOperation,
     ) -> u128 {
+        // A drilling's Hole Selection (H1b): the holes it finds now are
+        // its inputs (a refusal: the rule as it is, computed again).
+        let expanded = sf
+            .as_ref()
+            .ok()
+            .and_then(|sf| self.cam_op_with_holes(setup, sf, op).ok());
+        let op = expanded.as_deref().unwrap_or(op);
         let mut f = Fingerprint::new("mitcad-cam-operation");
         let mut op_def = op.clone();
         op_def.generated = None;
@@ -2588,10 +2596,23 @@ impl<K: Kernel> Document<K> {
             .iter()
             .filter(|op| only.is_none_or(|ids| ids.contains(&op.id)))
         {
+            // (Its fingerprint finds a Hole Selection's holes itself.)
             let fingerprint = self.cam_fingerprint(setup, &frame, machine, op);
+            // A drilling's Hole Selection (H1b): the holes it finds now
+            // are its inputs.
+            let (op, refused) = match frame
+                .as_ref()
+                .map(|sf| self.cam_op_with_holes(setup, sf, op))
+            {
+                Ok(Ok(op)) => (op, None),
+                Ok(Err(e)) => (std::borrow::Cow::Borrowed(op), Some(e)),
+                Err(_) => (std::borrow::Cow::Borrowed(op), None),
+            };
+            let op = op.as_ref();
             let key = (setup.id, op.id, fingerprint);
             let result = (!op.suppressed).then(|| match (&frame, machine) {
                 (Err(e), _) => Err(e.clone()),
+                (Ok(_), _) if refused.is_some() => Err(refused.clone().unwrap_or_default()),
                 (Ok(_), None) => Err(NO_MACHINE.to_owned()),
                 (Ok(sf), Some(m)) => match kept.get(key) {
                     Some(milled) => Ok(milled),
@@ -2845,6 +2866,12 @@ impl<K: Kernel> Document<K> {
         op: &CamOperation,
     ) -> Result<(), ModelError> {
         check_operation(op).map_err(invalid)?;
+        // Hole Selection finds a mill setup's holes (H1b).
+        if matches!(op.kind, OperationKind::Drill { holes: Some(_), .. })
+            && self.cam_on_lathe(setup)
+        {
+            return Err(invalid(holes::LATHE_SELECTION));
+        }
         // A points profile of its setup (mitcad#2766).
         crate::cam::check_profile_reference(setup, op).map_err(invalid)?;
         if let Some(machine) = setup.machine.as_deref().and_then(|m| cam.machine(m))
@@ -4413,7 +4440,7 @@ impl<K: Kernel> Document<K> {
 /// A drill's point length (H2a, Drill Tip Through Bottom): from its point
 /// angle, `D / 2 / tan(angle / 2)`; a tool without a point angle (or a
 /// flat one) has none.
-fn drill_point_length(tool: &crate::cam::CamTool) -> f64 {
+pub(super) fn drill_point_length(tool: &crate::cam::CamTool) -> f64 {
     let angle = match tool.shape {
         ToolKind::Drill { point_angle } | ToolKind::SpotDrill { point_angle } => point_angle,
         _ => return 0.0,

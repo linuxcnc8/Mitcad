@@ -14,7 +14,11 @@ use mitcad_model::kernel::{Axis, Cylinder};
 use mitcad_model::testing::MockKernel;
 use mitcad_model_api::DocumentApi;
 
-use super::{command, query, router};
+use super::{command, query, router, states};
+
+// Hole Selection on Drill (H1b).
+#[path = "holes_h1b_tests.rs"]
+mod holes_h1b_tests;
 
 /// A cylindrical face of the plate: its axis from `low` along `direction`.
 #[allow(clippy::too_many_arguments)]

@@ -846,7 +846,7 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
     ),
     (
         "cam_holes",
-        "Lists the holes and bosses of a milling setup's bodies along its Z: their faces, centers, diameters, tops, bottoms and steps, whether through, partial or countersunk, and the groups of alike holes.",
+        "Lists the holes and bosses of a milling setup's bodies along its Z: their faces, centers, diameters, tops, bottoms and steps, whether through, partial, countersunk or open from the setup's side, and the groups of alike holes; with a drilling, the holes it picks and its Hole Selection adds.",
     ),
     (
         "cam_auto_bottom",

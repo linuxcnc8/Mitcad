@@ -84,6 +84,7 @@
 #include "CamLibrariesDialog.hpp"
 #include "CamLibraryPick.hpp"
 #include "CamToolLibraryDialog.hpp"
+#include "CamHoles.hpp"
 #include "CamManualCode.hpp"
 #include "CamProgramUnits.hpp"
 #include "CamPlayerDock.hpp"
@@ -164,7 +165,10 @@
     QT_TRANSLATE_NOOP("Choice", "Hardwood"),
     QT_TRANSLATE_NOOP("Choice", "MDF"),
     QT_TRANSLATE_NOOP("Choice", "Plywood"),
-    // Drill's Cycle Type.
+    // Drill's Selection Mode and Cycle Type.
+    QT_TRANSLATE_NOOP("Choice", "Selected Holes"),
+    QT_TRANSLATE_NOOP("Choice", "Same Diameter"),
+    QT_TRANSLATE_NOOP("Choice", "Diameter Range"),
     QT_TRANSLATE_NOOP("Choice", "Auto"),
     QT_TRANSLATE_NOOP("Choice", "Drilling - Rapid Out"),
     QT_TRANSLATE_NOOP("Choice", "Spot Drilling"),
@@ -601,6 +605,16 @@ QJsonObject setupAxes(const CommandState& state) {
       .toObject()
       .value(QStringLiteral("axes"))
       .toObject();
+}
+
+// Whether an operation panel's setup's machine is a lathe (H1b: Hole
+// Selection is a mill's).
+bool setupOnLathe(const CommandState& state) {
+  const QJsonObject data = camData(state);
+  return machineOf(data, str(setupOf(data, state.choice(QStringLiteral("setup")).toInt()), "machine"))
+      .value(QStringLiteral("machine"))
+      .toObject()
+      .contains(QStringLiteral("lathe"));
 }
 
 bool setupMills(const CommandState& state) {
@@ -1270,7 +1284,11 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   // so that its Auto values and its toolpath take them (mitcad#2915).
   const bool followsChosen =
       type == QStringLiteral("rest") && state.choice(QStringLiteral("rest_source")) == QStringLiteral("operation");
-  if (inputs.isEmpty() && !surface && !followsChosen) {
+  // A Diameter Range finds its holes without picks (H1b).
+  const bool holesByRule = drill && !setupOnLathe(state);
+  const bool holesByRange =
+      holesByRule && state.choice(QStringLiteral("hole_mode")) == QStringLiteral("diameter_range");
+  if (inputs.isEmpty() && !surface && !followsChosen && !holesByRange) {
     if (type != QStringLiteral("facing") && !forAuto) {
       *why = drill ? MainWindow::tr("Pick the holes: points, vertices, round edges or holes' faces.")
                    : MainWindow::tr("Pick what to cut: faces, sketch profiles, edges or sketch curves.");
@@ -1313,6 +1331,28 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
       if (!v.isNull()) {
         drillKind.insert(QStringLiteral("break_through"), v);
       }
+    }
+    // Hole Selection (H1b); Selected Holes: none, as before.
+    const QString holeMode = state.choice(QStringLiteral("hole_mode"));
+    if (holesByRule && (holeMode == QStringLiteral("same_diameter") || holeMode == QStringLiteral("diameter_range"))) {
+      QJsonObject holes{{QStringLiteral("mode"), holeMode}};
+      if (holesByRange) {
+        for (const auto& [id, key, label] :
+             {std::tuple{"hole_min", "min", MainWindow::tr("Minimum Diameter")},
+              std::tuple{"hole_max", "max", MainWindow::tr("Maximum Diameter")}}) {
+          const QJsonValue v = value(id, ValueKind::Length, label);
+          if (!v.isNull()) {
+            holes.insert(QLatin1String(key), v);
+          }
+        }
+      }
+      for (const auto& [id, key] : {std::pair{"hole_same_depth", "same_depth"}, std::pair{"hole_same_top", "same_top"},
+                                    std::pair{"hole_partial", "partial"}}) {
+        if (state.checked(QLatin1String(id))) {
+          holes.insert(QLatin1String(key), true);
+        }
+      }
+      drillKind.insert(QStringLiteral("holes"), holes);
     }
     op.insert(QStringLiteral("kind"), drillKind);
   }
@@ -1863,6 +1903,49 @@ QJsonObject camAutoValues(CamAutoValues& cache, const CommandState& state, const
   qDebug().noquote() << QStringLiteral("CAM operation panel %1 Auto values: %2")
                             .arg(type, QString::fromUtf8(compactJson(cache.values)));
   return cache.values;
+}
+
+// The line under a Drill panel's Selection Mode (H1b): the holes the
+// drilling drills as cam_holes tells them, asked once for each state of
+// its fields; none with Selected Holes.
+struct CamHoleCount {
+  QByteArray asked;
+  QString text;
+};
+
+QString camHoleCount(CamHoleCount& cache, const CommandState& state, const CommandContext& context,
+                     const QString& type) {
+  const int setup = state.choice(QStringLiteral("setup")).toInt();
+  if (state.choice(QStringLiteral("hole_mode")) == QStringLiteral("picked") || setupOf(camData(state), setup).isEmpty()) {
+    return {};
+  }
+  QString why;
+  QString input;
+  const QJsonObject fields = operationFields(state, type, &why, &input, true);
+  if (fields.isEmpty()) {
+    return why;
+  }
+  QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_holes")},
+                    {QStringLiteral("setup"), setup},
+                    {QStringLiteral("changes"), fields}};
+  const QJsonObject edited = state.object(QStringLiteral("edited"));
+  if (!edited.isEmpty()) {
+    asked.insert(QStringLiteral("operation"), idOf(edited));
+  }
+  const QByteArray key = compactJson(asked);
+  if (key == cache.asked) {
+    return cache.text;
+  }
+  cache.asked = key;
+  cache.text.clear();
+  try {
+    const QJsonObject answer = context.query(asked).toObject();
+    cache.text = cam::holeSelectionWords(answer, [&context](double mm) { return cmd::lengthText(mm, context); });
+  } catch (const std::exception& e) {
+    cache.text = QString::fromUtf8(e.what());
+  }
+  qDebug().noquote() << QStringLiteral("CAM Drill panel holes: %1").arg(cache.text);
+  return cache.text;
 }
 
 // A Contour panel's outlines with their arrows (cam_contour_outlines,
@@ -3592,6 +3675,9 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     picks = SelectKind::Vertex | SelectKind::SketchPoint | SelectKind::Point | SelectKind::Face | SelectKind::Edge;
     pickLabel = tr("Holes");
     pickTip = tr("Points, vertices, round edges or holes' faces");
+    // None with a Diameter Range (H1b): the panel says what to pick
+    // otherwise.
+    least = 0;
   } else if (surface) {
     pickLabel = tr("Boundary");
     pickTip = tr("Planar faces or sketch profiles the tool's center stays within; none: the stock");
@@ -3760,6 +3846,48 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     });
   }
   def.inputs.append(geometry);
+  if (drill) {
+    // Hole Selection (H1b): more holes of the setup's bodies by a rule,
+    // with a line under it saying what it finds (cam_holes).
+    const auto holeCount = std::make_shared<CamHoleCount>();
+    // A mill's setup only: a lathe drills the points picked.
+    const auto byRule = [](const CommandState& state) {
+      return !setupOnLathe(state) && state.choice(QStringLiteral("hole_mode")) != QStringLiteral("picked");
+    };
+    InputDef holeMode =
+        choiceInput(QStringLiteral("hole_mode"), tr("Selection Mode"),
+                    {{QStringLiteral("picked"), QStringLiteral("Selected Holes")},
+                     {QStringLiteral("same_diameter"), QStringLiteral("Same Diameter")},
+                     {QStringLiteral("diameter_range"), QStringLiteral("Diameter Range")}},
+                    QStringLiteral("picked"))
+            .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
+            .withTooltip(tr("Selected Holes: the picks; Same Diameter: as wide as a picked hole; Diameter Range: "
+                            "Min to Max"))
+            .withRowNote([holeCount, type](const CommandState& state, const CommandContext& context) {
+              return camHoleCount(*holeCount, state, context, type);
+            });
+    // Read from the model while it is idle, as the Auto values are.
+    holeMode.autoFromModel = true;
+    def.inputs.append(holeMode);
+    const auto inRange = [](const CommandState& state) {
+      return !setupOnLathe(state) && state.choice(QStringLiteral("hole_mode")) == QStringLiteral("diameter_range");
+    };
+    def.inputs.append(valueInput(QStringLiteral("hole_min"), tr("Minimum Diameter"), ValueKind::Length, QString())
+                          .withVisible(inRange)
+                          .withTooltip(tr("The smallest hole taken (its narrowest step); empty: no smallest")));
+    def.inputs.append(valueInput(QStringLiteral("hole_max"), tr("Maximum Diameter"), ValueKind::Length, QString())
+                          .withVisible(inRange)
+                          .withTooltip(tr("The largest hole taken (its narrowest step); empty: no largest")));
+    def.inputs.append(checkInput(QStringLiteral("hole_same_depth"), tr("Only Same Hole Depth"))
+                          .withVisible(byRule)
+                          .withTooltip(tr("Only holes as deep as a picked one")));
+    def.inputs.append(checkInput(QStringLiteral("hole_same_top"), tr("Only Same Z Top Height"))
+                          .withVisible(byRule)
+                          .withTooltip(tr("Only holes whose top is level with a picked one's")));
+    def.inputs.append(checkInput(QStringLiteral("hole_partial"), tr("Include Partial Holes"))
+                          .withVisible(byRule)
+                          .withTooltip(tr("Also holes cut open at an edge (not a whole circle)")));
+  }
   if (type == QStringLiteral("pocket") || type == QStringLiteral("adaptive")) {
     // Stock Contours: the picked area's outer outline open, the
     // ground round its islands cleared out to the stock from outside it.
@@ -4579,6 +4707,15 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       state.setChecked(QStringLiteral("tip_through"), kind.value(QStringLiteral("tip_through")).toBool());
       loadCamValue(state, QStringLiteral("break_through"), kind.value(QStringLiteral("break_through")),
                    ValueKind::Length, context);
+      // Hole Selection (H1b); none saved: Selected Holes.
+      const QJsonObject holes = kind.value(QStringLiteral("holes")).toObject();
+      const QString mode = str(holes, "mode");
+      state.setChoice(QStringLiteral("hole_mode"), mode.isEmpty() ? QStringLiteral("picked") : mode);
+      loadCamValue(state, QStringLiteral("hole_min"), holes.value(QStringLiteral("min")), ValueKind::Length, context);
+      loadCamValue(state, QStringLiteral("hole_max"), holes.value(QStringLiteral("max")), ValueKind::Length, context);
+      state.setChecked(QStringLiteral("hole_same_depth"), holes.value(QStringLiteral("same_depth")).toBool());
+      state.setChecked(QStringLiteral("hole_same_top"), holes.value(QStringLiteral("same_top")).toBool());
+      state.setChecked(QStringLiteral("hole_partial"), holes.value(QStringLiteral("partial")).toBool());
     }
     state.setChecked(QStringLiteral("canned"), kind.value(QStringLiteral("canned_cycle")).toBool());
     // A rest machining's source (mitcad#2821); none written: the bigger

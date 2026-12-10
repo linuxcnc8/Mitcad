@@ -385,6 +385,12 @@ pub(super) struct ToolpathsQuery {
 #[serde(deny_unknown_fields)]
 pub(super) struct HolesQuery {
     setup: SetupRef,
+    /// A drilling whose holes to tell (H1b): the operation edited, with
+    /// `changes` (its panel's fields); a new one's `changes` alone.
+    #[serde(default)]
+    operation: Option<u32>,
+    #[serde(default)]
+    changes: Option<Box<mitcad_model::cam::CamOperationInput>>,
 }
 
 /// The `cam_points_path` query.
@@ -1044,7 +1050,11 @@ pub(super) fn toolpaths<K: Kernel>(
 /// The `cam_holes` query (H1a): the holes and bosses of a mill setup's
 /// bodies along its Z.
 pub(super) fn holes<K: Kernel>(doc: &Document<K>, query: &HolesQuery) -> Result<Value, ApiError> {
-    Ok(doc.cam_holes_json(&query.setup)?)
+    Ok(doc.cam_holes_json(
+        &query.setup,
+        query.operation,
+        query.changes.as_deref().cloned(),
+    )?)
 }
 
 /// The `cam_points_path` query.

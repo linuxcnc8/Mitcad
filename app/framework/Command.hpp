@@ -1072,8 +1072,9 @@ struct InputDef {
   // Value: `autoText` is the model's worked-out value also in an application
   // panel (CommandDef::accept), read after each preview while the model is
   // idle (mitcad#2792: a CAM operation's Bottom, the depth the model
-  // resolves from the picks). An application panel reads no other autoText
-  // or rowNote (3D Print's would read the design while its jobs compute it).
+  // resolves from the picks), and so is its rowNote (H1b: what Drill's Hole
+  // Selection finds). An application panel reads no other autoText or
+  // rowNote (3D Print's would read the design while its jobs compute it).
   bool autoFromModel = false;
   // Value with autoText: where the worked-out value comes from, read with
   // it ("Auto: the picked floor", mitcad#2813); the field's tooltip while

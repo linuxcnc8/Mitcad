@@ -22452,10 +22452,59 @@ in work coordinates, the design unchanged; a lathe setup is refused.
   and open): `{kind, diameter, depth, top, end, steps, partial, count,
   holes}`, `holes` their ids.
 
+With a drilling, `operation` (the one edited) and/or `changes` (its
+fields as `cam_operation_edit` takes them; a new one's with `kind` and
+`tool`, as `cam_operation_auto`), the answer also has `drilled`:
+`{picked, added}` the ids of the holes it picks and its Hole Selection
+adds, or `{error}` with the rule's refusal.
+
 Tests: `core/model-tests/cam/src/holes_h1a_tests.rs` (a plate with
 through holes, a counterbore, a drill point, a half hole at the edge, a
 cross hole along X left out, a boss; a floor or a break-out; a setup from
 below; a wall in two pieces; a component placed twice; refusals).
+
+## CAM: Hole Selection on Drill (H1b)
+
+A drilling's `kind` takes `holes` (left out: the picks alone, as
+before): `{mode, min, max, same_depth, same_top, partial}`. The holes it
+finds in the setup's bodies (`cam_holes`) are drilled after the picked
+ones, found again whenever the model changes (a new hole of the rule
+makes the drilling out of date; Generate drills it).
+
+- `mode: same_diameter`: every hole with the diameter of a picked hole
+  (a pick of a hole's wall; a pick of a point or an edge compares with
+  nothing). `min` and `max` are refused with it.
+- `mode: diameter_range`: every hole from `min` to `max` (a hole's
+  smallest step; either may be left out, not both; any length, a
+  parameter's expression); no pick needed.
+- `same_depth`, `same_top` (Only Same Hole Depth, Only Same Z Top
+  Height): only holes as deep as, or with their top level with, a picked
+  hole; refused with no hole picked.
+- `partial` (Include Partial Holes): holes whose wall is not a whole turn
+  too; left out by default.
+- A hole is added only when it is `open` (no material over its top from
+  the setup's side); never a boss. Each added hole is a `point` input on
+  its drilled wall (its smallest step) with its placement's occurrence,
+  so Auto Bottom from a blind wall works as for a picked hole; a drilling
+  has one Bottom, so holes of different depths need Bottom set or Only
+  Same Hole Depth.
+- With a Bottom given, a found blind hole that the drill's tip would go
+  deeper than (the Bottom, lowered by the point and Break-Through Depth
+  with Drill Tip Through Bottom) is refused, at Generate and in
+  `cam_holes`' `drilled`: "Hole Selection found a hole 6 mm deep at X45
+  Y30: the drilling's Bottom goes deeper. ..." A drill-pointed hole
+  lets the tip go past its wall by the drill's point length. Picked holes
+  are not checked (as before).
+- Refused on a lathe setup. A parameter's rename rewrites `min` and
+  `max`, and now also the cycle values `dwell`, `peck_reduction`,
+  `min_peck` and `break_through` (H2a), which are checked when the
+  operation is added or edited.
+
+Tests: `core/model-tests/cam/src/holes_h1b_tests.rs` (Same Diameter,
+Diameter Range without picks and with partial holes or inches, Only Same
+Hole Depth / Z Top and their refusals, never a hole under material or
+not known open, a new hole found again, the rule's checks, a parameter
+renamed, a found blind hole shallower than the Bottom).
 
 ## CAM: Sort by Tool (PT3)
 

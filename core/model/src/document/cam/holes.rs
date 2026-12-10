@@ -22,9 +22,15 @@ use serde_json::{Value, json};
 use super::super::{Document, ModelError, invalid};
 use super::SetupFrame;
 use crate::cam::outline::WorkFrame;
-use crate::cam::{CamSetup, SetupRef};
+use std::borrow::Cow;
+
+use crate::cam::{
+    CamInput, CamOperation, CamOperationInput, CamSetup, HoleSelectMode, OperationKind, SetupRef,
+    ValueKind,
+};
 use crate::datum::SurfaceGeometry;
 use crate::features::OccurrencePath;
+use crate::features::geom_ref::GeomRef;
 use crate::ids::BodyUid;
 use crate::kernel::Kernel;
 use crate::topo::FaceName;
@@ -37,6 +43,9 @@ const SAME: f64 = 1e-3;
 const ALONG_Z: f64 = 0.999_998_5;
 /// A wall whose area is less than this share of a whole turn's is partial.
 const WHOLE_TURN: f64 = 0.98;
+/// Hole Selection on a lathe setup.
+pub(super) const LATHE_SELECTION: &str =
+    "Hole Selection finds holes in a mill setup's bodies: on a lathe pick the points.";
 /// How far under a hole's bottom the point test looks (mm).
 const UNDER: f64 = 0.02;
 
@@ -78,6 +87,11 @@ pub struct FoundHole {
     pub occurrence: OccurrencePath,
     /// The names of its walls' faces.
     pub faces: Vec<String>,
+    /// Every name of those faces (a pick of one of them is this hole).
+    pub aliases: Vec<FaceName>,
+    /// A face of its smallest step's wall (a boss's largest): where a
+    /// drill input points (its axis, its blind floor).
+    pub drill_face: String,
     /// A hole (the material outside its walls), else a boss.
     pub hole: bool,
     /// Its axis in work X and Y.
@@ -130,6 +144,11 @@ impl FoundHole {
     }
 }
 
+/// A length in mm in words: "6 mm", "6.35 mm".
+fn length_words(v: f64) -> String {
+    format!("{} mm", round(v))
+}
+
 /// To the micrometre, for the answer (the sums of placements leave
 /// digits that mean nothing).
 fn round(v: f64) -> f64 {
@@ -141,6 +160,8 @@ fn round(v: f64) -> f64 {
 #[derive(Debug, Clone)]
 struct Wall {
     names: Vec<String>,
+    /// Every name of its faces, for a pick to match.
+    aliases: Vec<FaceName>,
     center: [f64; 2],
     radius: f64,
     bottom: f64,
@@ -253,6 +274,11 @@ fn walls_of<K: Kernel>(
                 .unwrap_or([0.0, 0.0, 1.0]);
                 walls.push(Wall {
                     names: vec![face.names[0].clone()],
+                    aliases: face
+                        .names
+                        .iter()
+                        .filter_map(|n| FaceName::from_str(n).ok())
+                        .collect(),
                     center: [low[0], low[1]],
                     radius: c.radius,
                     bottom: low[2],
@@ -311,6 +337,7 @@ fn join_pieces(mut walls: Vec<Wall>) -> Vec<Wall> {
                 && w.top > j.bottom + SAME
             {
                 j.names.extend(w.names);
+                j.aliases.extend(w.aliases);
                 j.area += w.area;
                 if w.top > j.top {
                     j.top = w.top;
@@ -426,10 +453,27 @@ impl<K: Kernel> Document<K> {
                 } else {
                     self.cam_hole_open(shape, first_wall, true, span)
                 };
+                let drill_wall = chain
+                    .iter()
+                    .copied()
+                    .min_by(|&a, &b| {
+                        let (ra, rb) = (walls[a].radius, walls[b].radius);
+                        if hole {
+                            ra.total_cmp(&rb)
+                        } else {
+                            rb.total_cmp(&ra)
+                        }
+                    })
+                    .unwrap_or(chain[0]);
                 found.push(FoundHole {
                     body,
                     occurrence: occurrence.clone(),
+                    drill_face: walls[drill_wall].names[0].clone(),
                     faces: chain.iter().flat_map(|&k| walls[k].names.clone()).collect(),
+                    aliases: chain
+                        .iter()
+                        .flat_map(|&k| walls[k].aliases.clone())
+                        .collect(),
                     hole,
                     center: first_wall.center,
                     diameter,
@@ -495,9 +539,169 @@ impl<K: Kernel> Document<K> {
         }
     }
 
+    /// The holes a drilling's Hole Selection (H1b) adds to its picks: the
+    /// indices in `holes` of the picked holes and of the added ones, in
+    /// that order. A pick that is no hole's wall (a sketch point, an
+    /// edge) is drilled but compares with nothing. A found blind hole
+    /// the drilling's Bottom would go deeper than is refused (the drill's
+    /// point may go past a drill point's wall by its own length).
+    pub(super) fn cam_hole_selection(
+        &self,
+        setup: &CamSetup,
+        op: &CamOperation,
+        holes: &[FoundHole],
+    ) -> Result<(Vec<usize>, Vec<usize>), String> {
+        let picked: Vec<usize> = op
+            .inputs
+            .iter()
+            .filter_map(|input| {
+                let CamInput::Point {
+                    at: GeomRef::Face { body, face },
+                    occurrence,
+                } = input
+                else {
+                    return None;
+                };
+                holes.iter().position(|h| {
+                    h.hole
+                        && h.body == *body
+                        && (occurrence.is_empty() || h.occurrence == *occurrence)
+                        && h.aliases.iter().any(|n| n.matches(face))
+                })
+            })
+            .collect();
+        let OperationKind::Drill {
+            holes: Some(rule),
+            tip_through,
+            break_through,
+            ..
+        } = &op.kind
+        else {
+            return Ok((picked, Vec::new()));
+        };
+        rule.check()?;
+        let min = self.cam_value(&rule.min, ValueKind::Length)?;
+        let max = self.cam_value(&rule.max, ValueKind::Length)?;
+        if let (Some(min), Some(max)) = (min, max)
+            && min > max + SAME
+        {
+            return Err(
+                "Hole Selection's smallest diameter is larger than its largest.".to_owned(),
+            );
+        }
+        let compares =
+            rule.mode == HoleSelectMode::SameDiameter || rule.same_depth || rule.same_top;
+        if compares && picked.is_empty() {
+            return Err(if rule.mode == HoleSelectMode::SameDiameter {
+                "Same Diameter takes the diameter of a picked hole: pick a hole's wall."
+            } else {
+                "Only Same Hole Depth and Only Same Z Top compare with a picked hole: pick a hole's wall."
+            }
+            .to_owned());
+        }
+        let near = |a: f64, b: f64| (a - b).abs() < SAME;
+        let like = |c: &FoundHole, p: &FoundHole| {
+            (rule.mode != HoleSelectMode::SameDiameter || near(c.diameter, p.diameter))
+                && (!rule.same_depth || near(c.depth(), p.depth()))
+                && (!rule.same_top || near(c.top, p.top))
+        };
+        let in_range = |c: &FoundHole| {
+            rule.mode != HoleSelectMode::DiameterRange
+                || (min.is_none_or(|m| c.diameter >= m - SAME)
+                    && max.is_none_or(|m| c.diameter <= m + SAME))
+        };
+        let added: Vec<usize> = (0..holes.len())
+            .filter(|i| !picked.contains(i))
+            .filter(|&i| {
+                let c = &holes[i];
+                // Never a hole under material or not known to be open.
+                c.hole
+                    && c.open == Some(true)
+                    && (rule.partial || !c.partial)
+                    && in_range(c)
+                    && (!compares || picked.iter().any(|&p| like(c, &holes[p])))
+            })
+            .collect();
+        // The tip's lowest Z with a Bottom given (Auto Bottom takes the
+        // blind walls' shared floor itself).
+        if let Some(bottom) = self.cam_value(&op.depths.bottom, ValueKind::Length)? {
+            let point = setup
+                .machine
+                .as_deref()
+                .and_then(|m| self.state.cam.machine(m))
+                .and_then(|m| m.tools.get(op.tool))
+                .map_or(0.0, super::drill_point_length);
+            let tip = if *tip_through {
+                bottom
+                    - point
+                    - self
+                        .cam_value(break_through, ValueKind::Length)?
+                        .unwrap_or(0.0)
+            } else {
+                bottom
+            };
+            for &i in &added {
+                let h = &holes[i];
+                let allowed = match h.end {
+                    Some(HoleBottom::Through) | None => continue,
+                    Some(HoleBottom::DrillPoint) => h.bottom - point,
+                    Some(HoleBottom::Flat) => h.bottom,
+                };
+                if tip < allowed - SAME {
+                    return Err(format!(
+                        "Hole Selection found a hole {} deep at X{} Y{}: the drilling's Bottom goes deeper. \
+                         Tick Only Same Hole Depth, or set the Bottom.",
+                        length_words(h.depth()),
+                        round(h.center[0]),
+                        round(h.center[1]),
+                    ));
+                }
+            }
+        }
+        Ok((picked, added))
+    }
+
+    /// `op` with the holes its Hole Selection finds added to its inputs
+    /// (H1b), as Generate, Auto Bottom and the panel's values read it;
+    /// itself when it has none.
+    pub(super) fn cam_op_with_holes<'a>(
+        &self,
+        setup: &CamSetup,
+        sf: &SetupFrame,
+        op: &'a CamOperation,
+    ) -> Result<Cow<'a, CamOperation>, String> {
+        let OperationKind::Drill { holes: Some(_), .. } = &op.kind else {
+            return Ok(Cow::Borrowed(op));
+        };
+        if self.cam_on_lathe(setup) {
+            return Err(LATHE_SELECTION.to_owned());
+        }
+        let found = self.cam_holes(setup, sf)?;
+        let (_, added) = self.cam_hole_selection(setup, op, &found)?;
+        let mut op = op.clone();
+        for i in added {
+            let h = &found[i];
+            let face = FaceName::from_str(&h.drill_face)
+                .map_err(|_| format!("A found hole's face {} has no name.", h.drill_face))?;
+            op.inputs.push(CamInput::Point {
+                at: GeomRef::Face { body: h.body, face },
+                occurrence: h.occurrence.clone(),
+            });
+        }
+        Ok(Cow::Owned(op))
+    }
+
     /// `cam_holes` (H1a): the holes and bosses of a mill setup's bodies
     /// along its Z, and their groups.
-    pub fn cam_holes_json(&self, setup: &SetupRef) -> Result<Value, ModelError> {
+    /// With a drilling (`operation` edited with `changes`, or a new one's
+    /// `changes`), also `drilled`: `{picked, added}` the ids of the holes
+    /// it picks and its Hole Selection adds, or `{error}`.
+    pub fn cam_holes_json(
+        &self,
+        setup: &SetupRef,
+        operation: Option<u32>,
+        changes: Option<CamOperationInput>,
+    ) -> Result<Value, ModelError> {
         let index = self.cam_setup_index(setup)?;
         let setup = &self.state.cam.setups[index];
         if self.cam_on_lathe(setup) {
@@ -507,10 +711,18 @@ impl<K: Kernel> Document<K> {
         }
         let sf = self.cam_setup_frame(setup).map_err(invalid)?;
         let holes = self.cam_holes(setup, &sf).map_err(invalid)?;
-        Ok(json!({
+        let mut answer = json!({
             "holes": holes.iter().enumerate().map(|(i, h)| h.json(i)).collect::<Vec<_>>(),
             "groups": groups(&holes),
-        }))
+        });
+        if operation.is_some() || changes.is_some() {
+            let op = self.cam_operation_with(setup, operation, changes.unwrap_or_default())?;
+            answer["drilled"] = match self.cam_hole_selection(setup, &op, &holes) {
+                Ok((picked, added)) => json!({"picked": picked, "added": added}),
+                Err(e) => json!({"error": e}),
+            };
+        }
+        Ok(answer)
     }
 }
 

@@ -53,6 +53,18 @@ impl<K: Kernel> Document<K> {
         input: CamOperationInput,
     ) -> Result<Value, ModelError> {
         let setup = &self.state.cam.setups[self.cam_setup_index(setup)?];
+        let op = self.cam_operation_with(setup, operation, input)?;
+        Ok(json!({"values": self.cam_auto_values(setup, &op)}))
+    }
+
+    /// The operation `operation` of `setup` with `input`'s fields, or a
+    /// new one made of them (its kind and tool), as a panel has it.
+    pub(super) fn cam_operation_with(
+        &self,
+        setup: &CamSetup,
+        operation: Option<u32>,
+        input: CamOperationInput,
+    ) -> Result<CamOperation, ModelError> {
         let mut op = match operation {
             Some(id) => {
                 let (s, o) = self.cam_operation_index(id)?;
@@ -67,7 +79,7 @@ impl<K: Kernel> Document<K> {
             }
         };
         input.apply(&mut op);
-        Ok(json!({"values": self.cam_auto_values(setup, &op)}))
+        Ok(op)
     }
 
     /// The values of `op` in `setup` that can be worked out now.
@@ -79,6 +91,11 @@ impl<K: Kernel> Document<K> {
         let Ok(sf) = self.cam_setup_frame(setup) else {
             return values;
         };
+        // The holes a Hole Selection finds count as picked (H1b).
+        let Ok(op) = self.cam_op_with_holes(setup, &sf, op) else {
+            return values;
+        };
+        let op = op.as_ref();
         let tool = setup
             .machine
             .as_deref()
