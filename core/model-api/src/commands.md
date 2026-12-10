@@ -20080,7 +20080,8 @@ along those faces' edges, as up to a body (To Next, above), where a part
 - **Stock Material** (`stock_material`, null clears it): the speeds and
   feeds calculator's work material (`steel_1040`, `steel_4140`,
   `stainless_304`, `stainless_316`, `aluminium_6061`, `aluminium_7075`,
-  `plastic`, `softwood`, `hardwood`, `mdf`, `plywood`). The operations'
+  `brass_c360`, `copper_c110`, `plastic`, `softwood`, `hardwood`, `mdf`,
+  `plywood`). The operations'
   empty speeds take their tool's `cutting_data` row for it, else the tool's
   `cutting`; left out (old designs), the tool's `cutting` as before.
 is left without an end: a wall that continues a neighbour smoothly but is

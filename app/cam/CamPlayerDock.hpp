@@ -79,7 +79,9 @@ public:
   void setStockToModel(const QString& text);
   void setWorst(bool left, bool gouge);
   // The problems on the timeline (after setTimeline, which clears them).
-  void setProblems(const std::vector<cam::PlayerProblem>& problems);
+  // `checked`: the simulation looks for them (a milling setup's): with
+  // none found, a green line says so (S6-4).
+  void setProblems(const std::vector<cam::PlayerProblem>& problems, bool checked = true);
   const std::vector<cam::PlayerProblem>& problems() const { return m_problems; }
   // Whether play stops at each problem, kept per user (on by default).
   bool stopAtProblems() const;
@@ -149,6 +151,7 @@ private:
 
   cam::PlayerTimeline m_timeline;
   std::vector<cam::PlayerProblem> m_problems;
+  bool m_problemsChecked = false;
   double m_time = 0.0;
   QSlider* m_slider = nullptr;
   QToolButton* m_previousProblem = nullptr;

@@ -471,13 +471,15 @@ void CamPlayerDock::setTimeline(const cam::PlayerTimeline& timeline, const QStri
     m_slider->setSingleStep(std::max(1, m_slider->maximum() / 500));
   }
   m_problems.clear();
+  m_problemsChecked = false;
   showProblems();
   m_time = -1.0;
   setTime(0.0);
 }
 
-void CamPlayerDock::setProblems(const std::vector<cam::PlayerProblem>& problems) {
+void CamPlayerDock::setProblems(const std::vector<cam::PlayerProblem>& problems, bool checked) {
   m_problems = problems;
+  m_problemsChecked = checked;
   std::stable_sort(m_problems.begin(), m_problems.end(),
                    [](const cam::PlayerProblem& a, const cam::PlayerProblem& b) { return a.time < b.time; });
   showProblems();
@@ -512,6 +514,14 @@ void CamPlayerDock::showProblemLine() {
     if (m_time >= p.time - kSame && m_time <= p.end + kSame && !on.contains(p.message)) {
       on.append(p.message);
     }
+  }
+  if (on.isEmpty() && m_problemsChecked && m_problems.empty()) {
+    // All clear (S6-4): what was checked, in green.
+    m_problem->setStyleSheet(QStringLiteral("color: %1;").arg(themeColor(ColorRole::SuccessText, palette()).name()));
+    m_problem->setText(tr("✓ No problems: no cut into the part, no rapid into the stock, the holder and spindle clear "
+                          "of it, within the machine's limits."));
+    m_problem->setVisible(true);
+    return;
   }
   // The error's text color by the palette shown now (a theme change
   // between two problems is followed).

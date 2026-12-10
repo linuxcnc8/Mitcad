@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The stock in Simulate: the height grid's runs, its surface and shades,
 // the snapshots' places (mitcad#1013; CamStock.hpp).
+#include "../framework/Theme.hpp"
 #include "CamStock.hpp"
 
 #include <algorithm>
@@ -104,6 +105,70 @@ bool applyRuns(const QJsonArray& runs, std::vector<float>& heights) {
     at += n;
   }
   return at == heights.size();
+}
+
+StockLook stockLookOf(const QJsonValue& material) {
+  const QString name = material.toString();
+  if (name.startsWith(QStringLiteral("stainless"))) {
+    return StockLook::Stainless;
+  }
+  if (name.startsWith(QStringLiteral("steel"))) {
+    return StockLook::Steel;
+  }
+  if (name.startsWith(QStringLiteral("brass"))) {
+    return StockLook::Brass;
+  }
+  if (name.startsWith(QStringLiteral("copper"))) {
+    return StockLook::Copper;
+  }
+  if (name == QStringLiteral("plastic")) {
+    return StockLook::Plastic;
+  }
+  if (name == QStringLiteral("softwood") || name == QStringLiteral("hardwood") || name == QStringLiteral("mdf") ||
+      name == QStringLiteral("plywood")) {
+    return StockLook::Wood;
+  }
+  return StockLook::Aluminium;
+}
+
+ColorRole stockLookRole(StockLook look) {
+  switch (look) {
+  case StockLook::Steel:
+    return ColorRole::CamStockSteel;
+  case StockLook::Stainless:
+    return ColorRole::CamStockStainless;
+  case StockLook::Plastic:
+    return ColorRole::CamStockPlastic;
+  case StockLook::Wood:
+    return ColorRole::CamStockWood;
+  case StockLook::Brass:
+    return ColorRole::CamStockBrass;
+  case StockLook::Copper:
+    return ColorRole::CamStockCopper;
+  case StockLook::Aluminium:
+    break;
+  }
+  return ColorRole::CamStockAluminium;
+}
+
+QString stockLookName(StockLook look) {
+  switch (look) {
+  case StockLook::Steel:
+    return QStringLiteral("steel");
+  case StockLook::Stainless:
+    return QStringLiteral("stainless");
+  case StockLook::Plastic:
+    return QStringLiteral("plastic");
+  case StockLook::Wood:
+    return QStringLiteral("wood");
+  case StockLook::Brass:
+    return QStringLiteral("brass");
+  case StockLook::Copper:
+    return QStringLiteral("copper");
+  case StockLook::Aluminium:
+    break;
+  }
+  return QStringLiteral("aluminium");
 }
 
 bool applyClassRuns(const QJsonArray& runs, std::vector<unsigned char>& classes) {

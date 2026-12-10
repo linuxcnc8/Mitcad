@@ -161,10 +161,18 @@ enum class ColorRole {
   // tolerance, more removed than the leftover, cut into the part, not
   // judged; with the legend. Placeholders until the colours are chosen.
   CamCompareLeft,
-  CamCompareWithin,
   CamCompareOver,
   CamCompareGouge,
   CamCompareNotJudged,
+  // Simulate's stock in its Stock Material's colour (S6-4): aluminium (also
+  // when none is set), steel, stainless, plastic, wood, brass, copper.
+  CamStockAluminium,
+  CamStockSteel,
+  CamStockStainless,
+  CamStockPlastic,
+  CamStockWood,
+  CamStockBrass,
+  CamStockCopper,
   // Draft Analysis' classes (mitcad#2166): draft towards the pull, too
   // little draft either way, draft against the pull; with the legend.
   DraftPositive,

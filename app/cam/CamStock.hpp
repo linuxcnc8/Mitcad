@@ -19,6 +19,10 @@
 
 #include "CamToolpaths.hpp"
 
+namespace mitcad {
+enum class ColorRole; // framework/Theme.hpp
+}
+
 namespace mitcad::cam {
 
 // The query's `grid`: nx by ny nodes from the origin (work X and Y), a step
@@ -51,6 +55,17 @@ bool applyRuns(const QJsonArray& runs, std::vector<float>& heights);
 // part, 5 not judged (under an undercut of the part).
 enum class StockClass : unsigned char { Cut = 0, Left = 1, Within = 2, Over = 3, Gouge = 4, NotJudged = 5 };
 constexpr int kStockClasses = 6;
+
+// How the stock looks (S6-4): its Stock Material's colour and finish,
+// aluminium when none is set.
+enum class StockLook { Aluminium, Steel, Stainless, Plastic, Wood, Brass, Copper };
+// The look of a `cam_playback` answer's `material` (a Stock Material's
+// name, "aluminium_6061", or null).
+StockLook stockLookOf(const QJsonValue& material);
+// Its colour's role (CamStockAluminium ...).
+ColorRole stockLookRole(StockLook look);
+// "aluminium", "steel", "stainless", "plastic", "wood": for the log.
+QString stockLookName(StockLook look);
 // Applies class runs (pairs of a class and a count, a negative count
 // leaving that many as they are); false as applyRuns.
 bool applyClassRuns(const QJsonArray& runs, std::vector<unsigned char>& classes);

@@ -132,6 +132,7 @@ namespace cam {
 struct ToolpathScene;
 struct ToolSolid;
 struct StockMesh;
+enum class StockLook; // CamStock.hpp
 struct UncutStock;
 struct WorkZero;
 }
@@ -651,6 +652,10 @@ public:
   // of the player draws again only what its cut touched. Logged as one
   // stock ("CAM stock overlay: …", the tiles' sums).
   void setCamStockTiles(const std::vector<cam::StockMesh>& tiles);
+  // How Simulate's stock looks (S6-4): its material's colour and finish,
+  // for the tiles shown after it.
+  void setCamStockLook(cam::StockLook look);
+  cam::StockLook camStockLook() const { return m_camStockLook; }
   void updateCamStockTiles(const std::vector<std::pair<int, cam::StockMesh>>& changed);
   // Simulate's tool as solids (simulation S4a, view/CamToolSolidOverlay.cpp,
   // cam::toolSolid): its parts lit in their colours (the flutes in the
@@ -3503,6 +3508,7 @@ private:
   occ::handle<AIS_InteractiveObject> m_camToolpathTool;
   QString m_loggedCamToolpaths = QStringLiteral("CAM toolpath overlay: none");
   // Simulate's stock (setCamStock, mitcad#1013).
+  cam::StockLook m_camStockLook{}; // Aluminium
   // One object per tile (setCamStockTiles); null for an empty tile.
   std::vector<occ::handle<AIS_InteractiveObject>> m_camStockTiles;
   // Each tile's vertices and triangles, and whether it is shaded by the

@@ -548,6 +548,8 @@ impl<K: Kernel> Document<K> {
         let leftover = self.cam_leftover(setup, &ids);
         header["leftover"] =
             json!({"value": leftover.unwrap_or(0.0), "agreed": leftover.is_some()});
+        // The setup's Stock Material, for the stock's look (S6-4).
+        header["material"] = json!(setup.stock_material);
         if let Some(part) = &part {
             header["part"] = json!(part.runs());
             let spacing = program

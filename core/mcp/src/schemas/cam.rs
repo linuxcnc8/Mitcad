@@ -96,7 +96,7 @@ fn setup_fields(description: &str) -> Value {
             "probe_work_zero": {"type": "boolean", "description": "Probe the work zero before cutting"},
             "placement": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Where the work zero is in machine coordinates [x, y, z] (mm), for the machine check; null clears it"},
             "visible": {"type": "boolean", "description": "Its toolpaths shown (the Browser's eye); default true"},
-            "stock_material": {"type": ["string", "null"], "enum": ["steel_1040", "steel_4140", "stainless_304", "stainless_316", "aluminium_6061", "aluminium_7075", "plastic", "softwood", "hardwood", "mdf", "plywood", null], "description": "What the stock is made of: the operations' empty speeds take their tool's cutting_data row for it; null clears it"}
+            "stock_material": {"type": ["string", "null"], "enum": ["steel_1040", "steel_4140", "stainless_304", "stainless_316", "aluminium_6061", "aluminium_7075", "brass_c360", "copper_c110", "plastic", "softwood", "hardwood", "mdf", "plywood", null], "description": "What the stock is made of: the operations' empty speeds take their tool's cutting_data row for it; null clears it"}
         },
         "additionalProperties": false
     })

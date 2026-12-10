@@ -323,6 +323,8 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
     m_viewer->setCamStock(turned);
   } else {
     const CamPlayerStock& shown = *m_camPlayerStock;
+    // In its Stock Material's colour and finish (S6-4).
+    m_viewer->setCamStockLook(cam::stockLookOf(first.value(QStringLiteral("material"))));
     QElapsedTimer drawing;
     drawing.start();
     m_viewer->setCamStockTiles(cam::stockTileMeshes(shown.grid, shown.heights, frame, shown.tiling, {}));
@@ -390,7 +392,7 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   m_camPlayer->setLeftover(leftover.value(QStringLiteral("value")).toDouble(),
                            leftover.value(QStringLiteral("agreed")).toBool());
   m_camPlayer->setTimeline(timeline, title);
-  m_camPlayer->setProblems(problems);
+  m_camPlayer->setProblems(problems, !m_camPlayerStock->turning && !m_camPlayerStock->part.empty());
   if (QWidget* body = m_camPlayer->widget()) {
     body->setFocus(Qt::OtherFocusReason);
   }
@@ -601,7 +603,7 @@ void MainWindow::camPlayerAt(double seconds) {
           compare.value(QStringLiteral("report")).toObject().value(QStringLiteral("area")).toObject();
       QList<std::pair<QColor, QString>> legend{
           {viewColor(ColorRole::CamCompareLeft, dark), tr("more than the leftover left")},
-          {viewColor(ColorRole::CamCompareWithin, dark), tr("within the leftover")}};
+          {viewColor(cam::stockLookRole(m_viewer->camStockLook()), dark), tr("within the leftover")}};
       if (compare.value(QStringLiteral("leftover")).toDouble() > compare.value(QStringLiteral("tolerance")).toDouble()) {
         legend.append({viewColor(ColorRole::CamCompareOver, dark), tr("less left than the leftover")});
       }
@@ -785,6 +787,7 @@ void MainWindow::clearCamPlayer() {
   m_camCurrentOperation = 0;
   if (shown) {
     m_viewer->setCamStock(cam::StockMesh{});
+    m_viewer->setCamStockLook(cam::StockLook::Aluminium);
     m_viewer->setCamToolSolid(cam::ToolSolid{}, false);
   }
 }

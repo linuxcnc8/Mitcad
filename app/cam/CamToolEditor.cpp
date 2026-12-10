@@ -338,6 +338,8 @@ QList<std::pair<QString, QString>> workMaterials() {
           {QStringLiteral("stainless_316"), CamMachinesDialog::tr("Stainless 316")},
           {QStringLiteral("aluminium_6061"), CamMachinesDialog::tr("Aluminum 6061")},
           {QStringLiteral("aluminium_7075"), CamMachinesDialog::tr("Aluminum 7075")},
+          {QStringLiteral("brass_c360"), CamMachinesDialog::tr("Brass C360")},
+          {QStringLiteral("copper_c110"), CamMachinesDialog::tr("Copper C110")},
           {QStringLiteral("plastic"), CamMachinesDialog::tr("Plastic (POM, nylon, PE)")},
           {QStringLiteral("softwood"), CamMachinesDialog::tr("Softwood")},
           {QStringLiteral("hardwood"), CamMachinesDialog::tr("Hardwood")},

@@ -8,6 +8,8 @@
 
 #include <cmath>
 #include <optional>
+
+#include <QJsonValue>
 #include <cstdio>
 #include <utility>
 #include <vector>
@@ -415,6 +417,21 @@ void hitTests() {
   CHECK(!mitcad::cam::stockHit(grid, boss, {4.0, 4.0, 20.0}, {0.0, 0.0, 0.0}));
 }
 
+// The stock's look by its Stock Material (S6-4).
+void lookTests() {
+  using mitcad::cam::StockLook;
+  using mitcad::cam::stockLookOf;
+  CHECK(stockLookOf(QJsonValue()) == StockLook::Aluminium);
+  CHECK(stockLookOf(QJsonValue(QStringLiteral("aluminium_7075"))) == StockLook::Aluminium);
+  CHECK(stockLookOf(QJsonValue(QStringLiteral("steel_4140"))) == StockLook::Steel);
+  CHECK(stockLookOf(QJsonValue(QStringLiteral("stainless_316"))) == StockLook::Stainless);
+  CHECK(stockLookOf(QJsonValue(QStringLiteral("brass_c360"))) == StockLook::Brass);
+  CHECK(stockLookOf(QJsonValue(QStringLiteral("copper_c110"))) == StockLook::Copper);
+  CHECK(stockLookOf(QJsonValue(QStringLiteral("plastic"))) == StockLook::Plastic);
+  CHECK(stockLookOf(QJsonValue(QStringLiteral("mdf"))) == StockLook::Wood);
+  CHECK(mitcad::cam::stockLookName(StockLook::Brass) == QStringLiteral("brass"));
+}
+
 } // namespace
 
 int camStockTests() {
@@ -429,6 +446,7 @@ int camStockTests() {
   logTests();
   compareTests();
   hitTests();
+  lookTests();
   return failures;
 }
 MITCAD_UNIT_TEST(camStockTests);

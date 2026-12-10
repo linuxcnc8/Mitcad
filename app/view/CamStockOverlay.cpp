@@ -64,11 +64,13 @@ struct StockPalette {
   // The classes compared with the part (S6), by cam::StockClass.
   std::array<QColor, cam::kStockClasses> classes;
 
-  explicit StockPalette(bool dark)
-      : stock(viewColor(ColorRole::CamStock, dark)), thin(viewColor(ColorRole::CamLeftThin, dark)),
+  static ColorRole roleOf(cam::StockLook look) { return cam::stockLookRole(look); }
+
+  StockPalette(bool dark, cam::StockLook look)
+      : stock(viewColor(roleOf(look), dark)), thin(viewColor(ColorRole::CamLeftThin, dark)),
         thick(viewColor(ColorRole::CamLeftThick, dark)), gouge(viewColor(ColorRole::CamGouge, dark)),
-        classes{viewColor(ColorRole::CamStock, dark),        viewColor(ColorRole::CamCompareLeft, dark),
-                viewColor(ColorRole::CamCompareWithin, dark), viewColor(ColorRole::CamCompareOver, dark),
+        classes{viewColor(roleOf(look), dark),               viewColor(ColorRole::CamCompareLeft, dark),
+                viewColor(roleOf(look), dark),                viewColor(ColorRole::CamCompareOver, dark),
                 viewColor(ColorRole::CamCompareGouge, dark),  viewColor(ColorRole::CamCompareNotJudged, dark)} {}
 
   Quantity_Color ofClass(float shade) const {
@@ -94,7 +96,7 @@ struct StockPalette {
 
 class CamStock : public AIS_InteractiveObject {
 public:
-  CamStock(const cam::StockMesh& mesh, bool dark) : m_mesh(mesh), m_dark(dark) {}
+  CamStock(const cam::StockMesh& mesh, bool dark, cam::StockLook look) : m_mesh(mesh), m_dark(dark), m_look(look) {}
 
   bool AcceptDisplayMode(const int mode) const override { return mode == 0; }
 
@@ -104,7 +106,7 @@ protected:
     if (mode != 0 || m_mesh.empty()) {
       return;
     }
-    const StockPalette palette(m_dark);
+    const StockPalette palette(m_dark, m_look);
     const int vertices = m_mesh.vertices();
     occ::handle<Graphic3d_ArrayOfTriangles> triangles = new Graphic3d_ArrayOfTriangles(
         vertices, static_cast<int>(m_mesh.triangles.size()),
@@ -130,6 +132,13 @@ protected:
     const Quantity_Color white(Quantity_NOC_WHITE);
     Graphic3d_MaterialAspect material(Graphic3d_NameOfMaterial_Plastified);
     material.SetColor(white);
+    // Its finish (S6-4): metal bright and sharp in its highlights, plastic
+    // softer, wood matte.
+    const bool metal = m_look != cam::StockLook::Plastic && m_look != cam::StockLook::Wood;
+    const double shine = metal ? 0.85 : m_look == cam::StockLook::Plastic ? 0.35 : 0.08;
+    const double gloss = metal ? 0.78 : m_look == cam::StockLook::Plastic ? 0.45 : 0.12;
+    material.SetSpecularColor(Quantity_Color(shine, shine, shine, Quantity_TOC_RGB));
+    material.SetShininess(static_cast<float>(gloss));
     occ::handle<Graphic3d_AspectFillArea3d> fill = new Graphic3d_AspectFillArea3d();
     fill->SetInteriorStyle(Aspect_IS_SOLID);
     fill->SetInteriorColor(white);
@@ -146,6 +155,7 @@ protected:
 private:
   cam::StockMesh m_mesh;
   bool m_dark = false;
+  cam::StockLook m_look = cam::StockLook::Aluminium;
 };
 
 // The uncut stock's faces: mostly see-through, the part inside them in
@@ -235,7 +245,7 @@ void OcctViewer::showCamStockTile(std::size_t tile, const cam::StockMesh& mesh) 
   if (!mesh.empty()) {
     // Over the bodies, as the toolpaths are: the part is inside the stock,
     // and the stock as cut is what Simulate shows.
-    shown = new CamStock(mesh, m_backgroundDark);
+    shown = new CamStock(mesh, m_backgroundDark, m_camStockLook);
     m_context->Display(shown, 0, -1, false);
     m_context->SetZLayer(shown, Graphic3d_ZLayerId_Topmost);
   }
@@ -293,6 +303,13 @@ void OcctViewer::setCamStockTiles(const std::vector<cam::StockMesh>& tiles) {
     showCamStockTile(t, tiles[t]);
   }
   camStockChanged();
+}
+
+void OcctViewer::setCamStockLook(cam::StockLook look) {
+  if (look != m_camStockLook) {
+    qDebug().noquote() << QStringLiteral("CAM stock look: %1").arg(cam::stockLookName(look));
+  }
+  m_camStockLook = look;
 }
 
 void OcctViewer::updateCamStockTiles(const std::vector<std::pair<int, cam::StockMesh>>& changed) {

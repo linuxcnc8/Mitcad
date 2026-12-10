@@ -1816,7 +1816,9 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
 - **Session.** The model keeps one per document (a side cache) for the
   document's revision, the setup and the grid asked. Its first answer
   (`full: true`) is whole: grid, `initial`, `part`, `remaining` at the
-  end, `leftover` (S6, below), `rapid_cuts`, `operations` (`first` move index, `moves`),
+  end, `leftover` (S6, below), `material` (the setup's Stock Material,
+  null when not set: the player draws the stock in its colour, S6-4),
+  `rapid_cuts`, `operations` (`first` move index, `moves`),
   `keyframes` and `heights` at the place. Then, with `session`, only the
   nodes changed since its last answer (`runs`, as `cam_simulate`'s
   frames). Any change to the design makes a new session (a whole answer
