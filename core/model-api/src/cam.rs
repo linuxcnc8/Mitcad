@@ -380,6 +380,13 @@ pub(super) struct ToolpathsQuery {
     operations: Option<Vec<u32>>,
 }
 
+/// The `cam_holes` query (H1a).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HolesQuery {
+    setup: SetupRef,
+}
+
 /// The `cam_points_path` query.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1032,6 +1039,12 @@ pub(super) fn toolpaths<K: Kernel>(
     query: &ToolpathsQuery,
 ) -> Result<Value, ApiError> {
     Ok(doc.cam_toolpaths_json(&query.setup, query.operations.as_deref())?)
+}
+
+/// The `cam_holes` query (H1a): the holes and bosses of a mill setup's
+/// bodies along its Z.
+pub(super) fn holes<K: Kernel>(doc: &Document<K>, query: &HolesQuery) -> Result<Value, ApiError> {
+    Ok(doc.cam_holes_json(&query.setup)?)
 }
 
 /// The `cam_points_path` query.

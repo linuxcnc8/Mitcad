@@ -45,6 +45,9 @@ mod drill_cycle_h2a_tests;
 mod pattern_pt1_tests;
 #[path = "sort_pt3_tests.rs"]
 mod sort_pt3_tests;
+// Hole selection: the holes of a setup's bodies (H1a).
+#[path = "holes_h1a_tests.rs"]
+mod holes_h1a_tests;
 
 /// The region of a sketch's first rectangle.
 const R: &str = "r{c1[c4,c2],c2[c1,c3],c3[c2,c4],c4[c3,c1]}";

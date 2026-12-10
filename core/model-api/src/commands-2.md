@@ -22419,6 +22419,44 @@ Code: `core/model/src/cam/` (types, outlines, machine library),
 `core/model/src/document/cam.rs`, `core/model-api/src/cam.rs`. Tests:
 `core/model-tests/cam`, `core/model/src/cam/outline.rs`.
 
+## CAM: the holes of a setup's bodies (H1a)
+
+**The query `cam_holes`** `{setup}` lists the holes and bosses of a
+milling setup's bodies whose axes lie along the setup's Z (within 0.1°),
+in work coordinates, the design unchanged; a lathe setup is refused.
+
+- `holes`: `{id, kind: hole|boss, body, occurrence, faces, center: [x,
+  y], diameter, top, bottom, depth, end, partial, countersink, open,
+  steps}`; `occurrence` the placement it is in (`"O1/O4"`, left out for
+  the root's bodies and a nest's copies): a component placed twice gives
+  each hole twice, alike. The
+  pieces of a split face are one wall; coaxial walls meeting end to end
+  (or across a cone that meets both) are one hole with `steps` from the
+  top down (`{diameter, top, bottom}`): a counterbore over its hole, a
+  counter-drill. A hole's `diameter` is its smallest step, a boss's its
+  largest.
+- `end` (a hole's; a boss's null): `drill_point` when a cone on its axis
+  meets its lowest wall's bottom, `through` when there is no material
+  just under that bottom on the axis (a floor thinner than 0.02 mm is a
+  break-out), else `flat`.
+- `partial`: a wall's area is less than 98% of a whole turn (an open side
+  at an edge). `countersink`: a cone meets the top.
+- `open`: no material just over the top, so a tool comes to it from the
+  setup's side (false: drilled from the other side, under a ledge). With
+  a kernel that cannot test points it is true only when the top is the
+  body's highest point, else null (not known); `through` likewise only
+  when the bottom is the body's lowest point.
+- The order: holes before bosses, by diameter, then from the highest top,
+  then by Y and X.
+- `groups`: alike holes (the same kind, steps, end, partial, countersink
+  and open): `{kind, diameter, depth, top, end, steps, partial, count,
+  holes}`, `holes` their ids.
+
+Tests: `core/model-tests/cam/src/holes_h1a_tests.rs` (a plate with
+through holes, a counterbore, a drill point, a half hole at the edge, a
+cross hole along X left out, a boss; a floor or a break-out; a setup from
+below; a wall in two pieces; a component placed twice; refusals).
+
 ## CAM: Sort by Tool (PT3)
 
 `cam_setup_sort_by_tool` `{"setup"}` sorts a mill setup's operations by

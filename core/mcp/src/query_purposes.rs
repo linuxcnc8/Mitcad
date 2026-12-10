@@ -845,6 +845,10 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
         "Gives the contour a lathe setup's points profile rows make, in work coordinates, or why the rows cannot make one, without changing the design.",
     ),
     (
+        "cam_holes",
+        "Lists the holes and bosses of a milling setup's bodies along its Z: their faces, centers, diameters, tops, bottoms and steps, whether through, partial or countersunk, and the groups of alike holes.",
+    ),
+    (
         "cam_auto_bottom",
         "Gives the depth a milling contour or drilling operation cuts to with its Bottom left empty, and where that depth comes from, before the operation is added or changed.",
     ),

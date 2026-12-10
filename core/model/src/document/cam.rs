@@ -109,6 +109,8 @@ mod part_holders;
 mod patterns;
 // Sort by Tool (PT3).
 mod sort;
+// Hole selection: the holes of a setup's bodies (H1a).
+mod holes;
 
 /// A setup's work coordinates and stock at the timeline marker.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -913,15 +915,36 @@ impl<K: Kernel> Document<K> {
     /// The bodies a setup machines, each with its placement: its own,
     /// else every body as placed in the design but the stock body.
     fn cam_setup_bodies(&self, setup: &CamSetup) -> Result<Vec<(BodyUid, Transform)>, String> {
+        Ok(self
+            .cam_setup_bodies_at(setup)?
+            .into_iter()
+            .map(|(body, placement, _)| (body, placement))
+            .collect())
+    }
+
+    /// [`Document::cam_setup_bodies`] with the occurrence each is placed
+    /// by (H1a: a hole's input in that placement); a nest's copies have
+    /// none.
+    fn cam_setup_bodies_at(
+        &self,
+        setup: &CamSetup,
+    ) -> Result<Vec<(BodyUid, Transform, OccurrencePath)>, String> {
         // A nest's sheet (mitcad#3362): the copies on it.
         if let Some(at) = self.cam_nest_sheet(setup)? {
-            return Ok(self.cam_nest_bodies(at));
+            return Ok(self
+                .cam_nest_bodies(at)
+                .into_iter()
+                .map(|(body, placement)| (body, placement, OccurrencePath::default()))
+                .collect());
         }
         if !setup.bodies.is_empty() {
             return setup
                 .bodies
                 .iter()
-                .map(|body| self.cam_body_placed(body))
+                .map(|body| {
+                    self.cam_body_placed(body)
+                        .map(|(uid, placement)| (uid, placement, body.occurrence.clone()))
+                })
                 .collect();
         }
         let stock = setup
@@ -940,7 +963,7 @@ impl<K: Kernel> Document<K> {
                     .as_ref()
                     .is_none_or(|(body, path)| i.body != *body || i.path != *path)
             })
-            .map(|i| (i.body, i.transform))
+            .map(|i| (i.body, i.transform, OccurrencePath(i.path)))
             .collect())
     }
 

@@ -1011,6 +1011,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_toolpaths", Model),
     ("cam_post", Model),
     ("cam_points_path", Model),
+    ("cam_holes", Model),
     ("cam_machines", Model),
     ("cam_dialects", Model),
     ("cam_library", FileIo),

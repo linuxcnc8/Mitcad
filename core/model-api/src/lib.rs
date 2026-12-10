@@ -1770,6 +1770,9 @@ named_enum! {
         "cam_post" => CamPost(cam::PostQuery),
         // The contour a points profile's rows make, for its panel.
         "cam_points_path" => CamPointsPath(cam::PointsPathQuery),
+        // The holes and bosses of a mill setup's bodies, for hole
+        // selection (H1a).
+        "cam_holes" => CamHoles(cam::HolesQuery),
         "cam_machines" => CamMachines,
         "cam_dialects" => CamDialects,
         "cam_library" => CamLibrary(cam::LibraryQuery),
@@ -2996,6 +2999,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamToolpaths(query) => cam::toolpaths(self, &query)?,
             Query::CamPost(query) => cam::post(self, &query)?,
             Query::CamPointsPath(query) => cam::points_path(self, &query)?,
+            Query::CamHoles(query) => cam::holes(self, &query)?,
             Query::CamMachines => self.cam_machines_json(),
             Query::CamDialects => cam::dialects(self),
             Query::CamLibrary(query) => cam::library_json(self, &query),
