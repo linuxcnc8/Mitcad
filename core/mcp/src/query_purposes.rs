@@ -765,6 +765,10 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
         "Gives what the simulation draws for each operation's tool of a setup: a milling tool's revolved outline with its holder or the spindle nose, a turning tool's insert and holder outlines with their thickness.",
     ),
     (
+        "cam_table",
+        "Gives the table of a CAM setup's machine (T-slot table, grid plate with named holes, or a flat bed) in the setup's work coordinates, as the simulation draws it: at its known position on the machine, otherwise centred under the stock.",
+    ),
+    (
         "cam_holders",
         "Lists the tool holders of the holder library (spindle tapers BT30, BT40, BT50, TTS with ER, DC16 and drill chuck noses) with their revolved outlines, or gives the holder a name such as BT40-ER32-70 makes; also the holders of the user's own saved from bodies.",
     ),

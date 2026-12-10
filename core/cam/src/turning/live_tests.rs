@@ -430,6 +430,7 @@ fn mill_turn_lathe(mills: bool) -> Machine {
         zones: vec![],
         tool_changer: ToolChanger::Controller,
         park: None,
+        table: None,
         lathe: Some(Lathe {
             axes: LatheAxes {
                 c: mills,

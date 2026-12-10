@@ -32,6 +32,7 @@ fn machine(changer: ToolChanger) -> Machine {
         zones: vec![],
         tool_changer: changer,
         park: None,
+        table: None,
         lathe: None,
     }
 }

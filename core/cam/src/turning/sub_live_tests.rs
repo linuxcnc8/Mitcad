@@ -427,6 +427,7 @@ pub(super) fn sub_lathe() -> Machine {
         zones: vec![],
         tool_changer: ToolChanger::Controller,
         park: None,
+        table: None,
         lathe: Some(Lathe {
             axes: LatheAxes {
                 c: true,

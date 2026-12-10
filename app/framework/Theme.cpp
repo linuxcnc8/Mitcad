@@ -522,6 +522,10 @@ const std::vector<RoleEntry>& roleTable() {
       MITCAD_SAME(CamToolHolder, hex(0x7d8590), View),
       MITCAD_SAME(CamToolSpindle, hex(0x5f6670), View),
       MITCAD_SAME(CamToolInsert, hex(0xd4a017), View),
+      // The machine's table in Simulate (FX1): a cast iron grey under the
+      // stock, its holes' rings dark on it.
+      MITCAD_SAME(CamTable, hex(0x9aa0a6), View),
+      MITCAD_SAME(CamTableHole, hex(0x2b2e32), View),
   };
   return table;
 }

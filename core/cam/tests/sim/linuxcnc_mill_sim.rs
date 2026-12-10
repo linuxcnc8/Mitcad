@@ -86,6 +86,7 @@ fn carousel_mill() -> Machine {
         zones: vec![],
         tool_changer: ToolChanger::Controller,
         park: None,
+        table: None,
         lathe: None,
     }
 }

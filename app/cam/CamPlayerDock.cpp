@@ -222,6 +222,8 @@ CamPlayerDock::CamPlayerDock(QWidget* parent) : QDockWidget(tr("Simulate"), pare
   m_point = choice("camPlayerProgrammedPoint", tr("Programmed Point"),
                    tr("A cross at the point the program moves: the tool tip, a lathe tool's controlled point"),
                    "programmedPoint", true);
+  m_showTable = choice("camPlayerShowTable", tr("Show Table"),
+                       tr("The machine's table under the stock, when Edit Machine has one"), "showTable", true);
   // How fine the stock is: Coarse, Normal or Fine, read when Simulate
   // begins.
   menu->addSeparator();
@@ -767,7 +769,8 @@ void CamPlayerDock::hideEvent(QHideEvent* event) {
 }
 
 CamPlayerDock::Display CamPlayerDock::display() const {
-  return {m_showTool->isChecked(), m_showHolder->isChecked(), m_seeThrough->isChecked(), m_point->isChecked()};
+  return {m_showTool->isChecked(), m_showHolder->isChecked(), m_seeThrough->isChecked(), m_point->isChecked(),
+          m_showTable->isChecked()};
 }
 
 CamPlayerDock::StockDetail CamPlayerDock::stockDetail() {

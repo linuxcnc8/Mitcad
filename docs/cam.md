@@ -516,6 +516,30 @@ operations, for example an operation's Top set below the stock top
 (`rapid_cuts_alone`); Simulate shows them as problems. Posting does not
 block yet (the post gate will).
 
+### The machine's table
+
+A milling machine or router can have a `table` (optional; FX1), drawn
+under the stock in Simulate. It is a picture only: no toolpath, check or
+posted program depends on it, and adding or changing it leaves the
+operations up to date. A lathe has none (refused).
+
+- **Kind** (`kind`): `t_slot` (`slots` along X in the middle of the
+  table, `pitch` between them, `width` of the opening), `grid_plate`
+  (`pitch` of the holes, `first` the first hole from the front left
+  corner, `hole_diameter`, optional `counterbore` `[diameter, depth]`) or
+  `bed` (a flat router bed).
+- **Size** (`size`): length in X, width in Y, thickness.
+- **Holes' names:** a letter for the column from the left and a number
+  for the row from the front: A1 is the front left hole, C3 the third
+  along and the third back; after Z comes AA.
+- **Position** (`position`, optional): the top's front left corner in
+  machine coordinates. With it and the setup's machine position
+  (`placement`) the table is drawn where it is; without either it is
+  centered under the stock, touching its bottom.
+
+The query `cam_table` gives it in the setup's work coordinates. In the
+app: **Edit Machine… ▸ Table**, and the player's **Display ▸ Show Table**.
+
 ### Speeds and feeds calculator
 
 The calculator gives a beginner conservative starting values for wet
@@ -2062,7 +2086,7 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   The player's **Display** menu, kept per user: **Show Tool**, **Show
   Holder** (off: the cutter alone, a lathe tool's insert alone),
   **See-Through Tool**, **Programmed Point** (a cross at the point the
-  program moves).
+  program moves), **Show Table** ("The machine's table").
 - **The stock's detail** (S4c): Simulate's player asks for a finer grid
   than the tools' (an eighth of the smallest tool): **Display ▸ Stock
   Detail**, kept per user and read when Simulate begins: Coarse (the

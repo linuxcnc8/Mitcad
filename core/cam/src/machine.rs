@@ -132,6 +132,10 @@ pub struct Machine {
     /// (`turning::lathe`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lathe: Option<crate::turning::Lathe>,
+    /// A milling machine's or a router's table, drawn under the stock in
+    /// Simulate; none: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<crate::table::Table>,
 }
 
 /// Where the work offset is on the machine: the machine position of the
@@ -416,6 +420,7 @@ mod tests {
             }],
             tool_changer: ToolChanger::Manual,
             park: Some([0.0, 780.0, 0.0]),
+            table: None,
             lathe: None,
         }
     }

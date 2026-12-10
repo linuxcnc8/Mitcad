@@ -133,6 +133,7 @@ struct ProxyMesh;
 namespace cam {
 struct ToolpathScene;
 struct ToolSolid;
+struct TableSolid;
 struct StockMesh;
 enum class StockLook; // CamStock.hpp
 struct UncutStock;
@@ -695,6 +696,10 @@ public:
   // frame once per tool, then moved by setCamToolPlace. An empty solid
   // clears it. Logs "CAM tool solid overlay: …" when it changes.
   void setCamToolSolid(const cam::ToolSolid& solid, bool seeThrough);
+  // The machine's table in Simulate (FX1, view/CamTableOverlay.cpp,
+  // cam::tableSolid): in the design's layer, under the stock's; never
+  // picked and left out of Fit. An empty one clears it.
+  void setCamTable(const cam::TableSolid& table);
   // Where the tool solid's frame is: its origin (the tip) and its X, Y and
   // Z axes in the design.
   void setCamToolPlace(const std::array<double, 3>& origin, const std::array<double, 3>& x,
@@ -3741,6 +3746,8 @@ private:
   QString m_loggedCamStock = QStringLiteral("CAM stock overlay: none");
   // Simulate's tool as solids (setCamToolSolid, S4a).
   occ::handle<AIS_InteractiveObject> m_camToolSolid;
+  // The machine's table (setCamTable, FX1).
+  occ::handle<AIS_InteractiveObject> m_camTable;
   QString m_loggedCamToolSolid = QStringLiteral("CAM tool solid overlay: none");
   // The uncut stock (setCamUncutStock, mitcad#2552): its object, its log
   // line without the state, the line logged last; recolored for the

@@ -553,6 +553,7 @@ fn machine(changer: ToolChanger, park: Option<P3>) -> Machine {
         zones: vec![],
         tool_changer: changer,
         park,
+        table: None,
         lathe: None,
     }
 }

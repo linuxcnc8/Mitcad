@@ -189,3 +189,5 @@ mod timeline_tests;
 // A post of your own without a first move up, the first tool kept at its
 // length offset's height to its entry (mitcad#4319).
 mod my_post_4319_tests;
+// The machine's table (FX1).
+mod table_fx1_tests;

@@ -4863,6 +4863,9 @@ private:
     QHash<int, QJsonObject> bodies;
     QString solidKey;
     bool solid = false;
+    // The machine's table (`cam_table`, FX1) and whether it is shown.
+    QJsonObject table;
+    bool tableShown = false;
     bool shaded = false;
     bool remainingLogged = false;
     // The stock compared with the part (S6): the classes shown (empty: none

@@ -1274,6 +1274,14 @@ impl CamMachine {
             l.validate()
                 .map_err(|e| format!("The machine {}: {e}", m.name))?;
         }
+        if let Some(table) = &m.table {
+            if lathe {
+                return Err(format!("The lathe {} has no table.", m.name));
+            }
+            table
+                .validate()
+                .map_err(|e| format!("The machine {}: {e}", m.name))?;
+        }
         for tool in &self.tools.tools {
             tool_fits(tool, m)?;
         }

@@ -102,6 +102,7 @@ public:
     bool holder = true;
     bool seeThrough = false;
     bool point = true;
+    bool table = true;
   };
   Display display() const;
   // How fine Simulate's stock is (simulation S4c), kept per user: Coarse
@@ -168,6 +169,7 @@ private:
   QComboBox* m_speed = nullptr;
   QAction* m_showTool = nullptr;
   QAction* m_showHolder = nullptr;
+  QAction* m_showTable = nullptr;
   QAction* m_seeThrough = nullptr;
   QAction* m_point = nullptr;
   QLabel* m_timeLabel = nullptr;

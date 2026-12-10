@@ -356,6 +356,7 @@ fn axes_lathe(y: bool, b: bool) -> Machine {
         zones: vec![],
         tool_changer: ToolChanger::Controller,
         park: None,
+        table: None,
         lathe: Some(Lathe {
             axes: LatheAxes {
                 c: true,

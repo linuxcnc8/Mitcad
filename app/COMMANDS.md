@@ -11950,8 +11950,10 @@ every program starts with the same notice as comments.
   (`camPlayerShowHolder`; off: the cutter alone, a lathe tool's insert
   alone), **See-Through Tool** (`camPlayerSeeThrough`), **Programmed
   Point** (`camPlayerProgrammedPoint`: a cross at the tip in the gouge
-  color); logged "CAM player display: tool on, holder on, see-through
-  off, point on". **Problems (n)** (`camPlayerProblems`, after Display;
+  color), **Show Table** (`camPlayerShowTable`: the machine's table under
+  the stock, FX1; see "The machine's table"); logged "CAM player display:
+  tool on, holder on, see-through off, point on, table on" and "CAM table:
+  grid_plate, under_stock, 280 hole(s), 12 triangles". **Problems (n)** (`camPlayerProblems`, after Display;
   **No Problems**, grayed, without any): a menu of the problems with their
   times, a click goes there. While a problem's moves are on, a red line
   under the readouts says it in words (`camPlayerProblem`). Simulate logs
@@ -12470,6 +12472,15 @@ every program starts with the same notice as comments.
   as a Copy** (`camAddMachineCopy`, the default: `<id>-2`, `<name>
   (copy)`); in a library an import never replaces an entry unasked
   (`new`). Test: `tools/ui-cam-tool-library-test.sh`.
+- **Table** in **Edit Machine…** (FX1, `camMachineTablePage`; not on a
+  lathe): the machine's table, drawn under the stock in Simulate and
+  checked against nothing. `camMachineTableKind`: None, T-Slot Table,
+  Grid Plate or Flat Bed, with the rows of its kind: Length X, Width Y
+  and Thickness; Slots, Slot Spacing and Slot Width; or Hole Spacing,
+  First Hole X and Y, Hole Diameter and Counterbored holes (its diameter
+  and depth). **Position on the machine is known**
+  (`camMachineTablePlaced`) adds the machine coordinates of the top's
+  front left corner; without it the table is centered under the stock.
 - **Keep-Out Zones** in **Edit Machine…** (mitcad#2258) lists the zones
   and their ranges in machine coordinates. **Add Zone…** and **Edit
   Zone…** set the name and the minimum and maximum coordinates. A

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Machines and Tools… (mitcad#1013; CamMachinesDialog.hpp).
 #include "CamMachinesDialog.hpp"
+#include "CamMachineTable.hpp"
 #include "CamMachinesShared.hpp"
 #include "CamToolEditor.hpp"
 
@@ -1823,6 +1824,10 @@ void CamMachinesDialog::editMachine() {
   // is shown or edited (mitcad#2412).
   const auto latheYAxis = [lathe, liveTools, yAxis] { return lathe && liveTools->isChecked() && yAxis->isChecked(); };
   tabs->addTab(machineZonesPage(&dialog, zones, lathe, false, latheYAxis), tr("Keep-Out Zones"));
+  // The table of a mill or a router (FX1).
+  auto* tablePage = new CamMachineTablePage(body.value(QStringLiteral("table")).toObject());
+  const int tableTab = tabs->addTab(tablePage, tr("Table"));
+  tabs->setTabVisible(tableTab, !lathe);
   // The sub-spindle's page, with the sub-spindle (mitcad#2375), and the
   // zones moving with it (mitcad#2392).
   const int subTab = tabs->addTab(subPage, tr("Sub-Spindle"));
@@ -1869,6 +1874,17 @@ void CamMachinesDialog::editMachine() {
         (!lathe && !lengthOf(noseLength, tr("Spindle Nose Length"), false, &values[4])) ||
         !lengthOf(maxFeed, tr("Fastest Feed per Minute"), false, &values[5]) ||
         !lengthOf(rapid, tr("Rapid Rate per Minute"), false, &values[6])) {
+      return;
+    }
+    QJsonObject table;
+    QString tableProblem;
+    if (!lathe && !tablePage->read(
+                      [this](const QString& typed, double* value) {
+                        return evaluate(typed, QStringLiteral("length"), value);
+                      },
+                      &table, &tableProblem)) {
+      tabs->setCurrentIndex(tableTab);
+      message->setText(tableProblem);
       return;
     }
     double chuck[2] = {};
@@ -2063,6 +2079,12 @@ void CamMachinesDialog::editMachine() {
     body.insert(QStringLiteral("max_feed"), values[5]);
     body.insert(QStringLiteral("rapid_feed"), values[6]);
     body.insert(QStringLiteral("zones"), zones);
+    // Written only when there is one.
+    if (table.isEmpty()) {
+      body.remove(QStringLiteral("table"));
+    } else {
+      body.insert(QStringLiteral("table"), table);
+    }
     if (!lathe && changer->currentData().toString() != changerKind) {
       body.insert(QStringLiteral("tool_changer"),
                   QJsonObject{{QStringLiteral("kind"), changer->currentData().toString()}});

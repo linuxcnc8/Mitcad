@@ -997,6 +997,7 @@ fn mini_mill() -> Machine {
         zones: vec![],
         tool_changer: ToolChanger::Controller,
         park: Some([-200.0, 0.0, 0.0]),
+        table: None,
         lathe: None,
     }
 }

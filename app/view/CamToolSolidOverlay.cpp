@@ -56,6 +56,7 @@ QColor partColor(cam::SolidPart::Kind kind, bool dark) {
     return viewColor(ColorRole::CamToolInsert, dark);
   case cam::SolidPart::Kind::Holder:
   case cam::SolidPart::Kind::LatheHolder:
+  case cam::SolidPart::Kind::Table:
     break;
   }
   return viewColor(ColorRole::CamToolHolder, dark);

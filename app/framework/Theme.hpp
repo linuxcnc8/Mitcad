@@ -281,6 +281,10 @@ enum class ColorRole {
   CamToolHolder,
   CamToolSpindle,
   CamToolInsert,
+  // The machine's table in Simulate (FX1, view/CamTableOverlay.cpp) and its
+  // holes' rings.
+  CamTable,
+  CamTableHole,
   // Not a role: the number of roles, which the color roles test compares
   // with the table, so that a role added to the enum without its row is
   // found whichever branch adds it. New roles go before it.

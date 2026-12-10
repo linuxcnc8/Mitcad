@@ -1256,6 +1256,14 @@ pub(super) struct ToolBodiesQuery {
     pub(super) setup: SetupRef,
 }
 
+/// The `cam_table` query (FX1): the table of a setup's machine where
+/// Simulate draws it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TableQuery {
+    pub(super) setup: SetupRef,
+}
+
 /// The `cam_holders` query (TL6a): the holder library's common holders,
 /// its tapers and nose systems, and the holders of the user's own (`own`,
 /// TL6b); with `name`, the holder it names (one of the user's own first).

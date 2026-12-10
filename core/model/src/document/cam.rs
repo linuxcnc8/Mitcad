@@ -102,6 +102,7 @@ mod cutting_calc;
 mod playback;
 mod timeline;
 // What the player draws for each operation's tool (simulation S4a).
+mod table;
 mod tool_bodies;
 // Holders of the user's own made from a part (TL6b).
 mod part_holders;
@@ -2424,7 +2425,12 @@ impl<K: Kernel> Document<K> {
         }
         let _ = serde_json::to_writer(&mut f, &(&setup_def, &op_def));
         let tool = machine.and_then(|m| m.tools.get(op.tool));
-        let _ = serde_json::to_writer(&mut f, &(machine.map(|m| &m.machine), tool));
+        // The table is only drawn (FX1): no toolpath depends on it.
+        let bare = machine.map(|m| crate::cam::engine::machine::Machine {
+            table: None,
+            ..m.machine.clone()
+        });
+        let _ = serde_json::to_writer(&mut f, &(bare.as_ref(), tool));
         let params = self.parameters();
         // A rest machining follows the bigger tool and what it left.
         if let OperationKind::Rest {
