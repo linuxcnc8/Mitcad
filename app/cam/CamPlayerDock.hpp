@@ -72,6 +72,12 @@ public:
   void setLeftover(double leftover, bool agreed);
   double leftover() const;
   double tolerance() const;
+  // Stock to Model (S6-3): on, the reading under the mouse on the stock in
+  // words beside it (`setStockToModel`); Frame Worst Leftover and Frame
+  // Worst Gouge, enabled when there is one.
+  bool stockToModel() const;
+  void setStockToModel(const QString& text);
+  void setWorst(bool left, bool gouge);
   // The problems on the timeline (after setTimeline, which clears them).
   void setProblems(const std::vector<cam::PlayerProblem>& problems);
   const std::vector<cam::PlayerProblem>& problems() const { return m_problems; }
@@ -114,6 +120,9 @@ signals:
   void displayChanged();
   // Leftover Stock or Tolerance changed (S6).
   void compareChanged();
+  // Stock to Model turned on or off; a Frame Worst button (S6-3).
+  void stockToModelToggled(bool on);
+  void frameWorst(bool gouge);
   // Stock Detail changed: it takes effect when Simulate begins again.
   void stockDetailChanged();
   // Closed by its button or Escape.
@@ -166,6 +175,10 @@ private:
   QDoubleSpinBox* m_leftover = nullptr;
   QDoubleSpinBox* m_tolerance = nullptr;
   QLabel* m_leftoverNote = nullptr;
+  QToolButton* m_stockToModel = nullptr;
+  QLabel* m_stockToModelValue = nullptr;
+  QToolButton* m_frameLeft = nullptr;
+  QToolButton* m_frameGouge = nullptr;
   QLabel* m_remaining = nullptr;
   QLabel* m_legend = nullptr;
   QHash<int, QToolButton*> m_keyButtons; // the slider's keys

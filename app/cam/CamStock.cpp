@@ -9,6 +9,8 @@
 #include <thread>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <utility>
 
 #include <QJsonValue>
@@ -566,6 +568,86 @@ StockMesh stockMesh(const StockGrid& grid, const std::vector<float>& heights, co
                     const std::vector<float>* part, double tolerance, double thickest,
                     const std::vector<unsigned char>* classes) {
   return stockCells(grid, heights, frame, part, tolerance, thickest, classes, 0, grid.nx - 1, 0, grid.ny - 1);
+}
+
+std::optional<Point3> stockHit(const StockGrid& grid, const std::vector<float>& heights, const Point3& origin,
+                               const Point3& direction) {
+  if (!grid.valid() || heights.size() != grid.nodes() || grid.nx < 2 || grid.ny < 2) {
+    return std::nullopt;
+  }
+  const double length = std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]);
+  if (!(length > 0.0)) {
+    return std::nullopt;
+  }
+  const Point3 d{direction[0] / length, direction[1] / length, direction[2] / length};
+  double top = grid.bottom;
+  for (const float h : heights) {
+    top = std::max(top, static_cast<double>(h));
+  }
+  // The ray within the stock's box (slabs).
+  const Point3 lo{grid.originX, grid.originY, grid.bottom};
+  const Point3 hi{grid.originX + grid.stepX * (grid.nx - 1), grid.originY + grid.stepY * (grid.ny - 1), top};
+  double enter = 0.0;
+  double leave = std::numeric_limits<double>::infinity();
+  for (std::size_t k = 0; k < 3; ++k) {
+    if (std::abs(d[k]) < 1e-12) {
+      if (origin[k] < lo[k] || origin[k] > hi[k]) {
+        return std::nullopt;
+      }
+      continue;
+    }
+    double a = (lo[k] - origin[k]) / d[k];
+    double b = (hi[k] - origin[k]) / d[k];
+    if (a > b) {
+      std::swap(a, b);
+    }
+    enter = std::max(enter, a);
+    leave = std::min(leave, b);
+  }
+  if (!(enter <= leave)) {
+    return std::nullopt;
+  }
+  const auto at = [&](double t) -> Point3 { return {origin[0] + d[0] * t, origin[1] + d[1] * t, origin[2] + d[2] * t}; };
+  // The stock's top between the nodes, bilinear.
+  const auto surface = [&](const Point3& p) {
+    const double fx = std::clamp((p[0] - grid.originX) / grid.stepX, 0.0, static_cast<double>(grid.nx - 1));
+    const double fy = std::clamp((p[1] - grid.originY) / grid.stepY, 0.0, static_cast<double>(grid.ny - 1));
+    const int i = std::min(static_cast<int>(fx), grid.nx - 2);
+    const int j = std::min(static_cast<int>(fy), grid.ny - 2);
+    const double u = fx - i;
+    const double v = fy - j;
+    const auto h = [&](int ii, int jj) {
+      return static_cast<double>(heights[static_cast<std::size_t>(jj) * static_cast<std::size_t>(grid.nx) +
+                                         static_cast<std::size_t>(ii)]);
+    };
+    return (1 - u) * (1 - v) * h(i, j) + u * (1 - v) * h(i + 1, j) + (1 - u) * v * h(i, j + 1) + u * v * h(i + 1, j + 1);
+  };
+  const auto below = [&](double t) {
+    const Point3 p = at(t);
+    return p[2] <= surface(p);
+  };
+  if (below(enter)) {
+    // Into a side of the stock (or from inside it).
+    return at(enter);
+  }
+  const double step = 0.5 * std::min(grid.stepX, grid.stepY);
+  double before = enter;
+  for (double t = enter + step;; t += step) {
+    const double now = std::min(t, leave);
+    if (below(now)) {
+      double a = before;
+      double b = now;
+      for (int k = 0; k < 40 && b - a > 0.01 * step; ++k) {
+        const double m = 0.5 * (a + b);
+        (below(m) ? b : a) = m;
+      }
+      return at(b);
+    }
+    if (now >= leave) {
+      return std::nullopt;
+    }
+    before = now;
+  }
 }
 
 StockTiling StockTiling::of(const StockGrid& grid, int size) {

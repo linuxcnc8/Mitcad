@@ -5294,6 +5294,7 @@ void MainWindow::drawCamScene() {
   if (!simulating || m_camSimulate->showsZones()) {
     append(scene.machine, m_camZoneLines);
   }
+  scene.marks = m_camMarkLines;
   m_viewer->setCamToolpaths(scene);
 }
 

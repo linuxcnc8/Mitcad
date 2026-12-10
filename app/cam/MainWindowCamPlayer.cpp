@@ -24,7 +24,12 @@
 #include <QJsonValue>
 #include <QList>
 #include <QStringList>
+#include <QTimer>
 #include <QtLogging>
+
+#include <Bnd_Box.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pnt.hxx>
 
 #include "../commands/CommandSupport.hpp"
 #include "../framework/ModelMessages.hpp"
@@ -353,6 +358,24 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
                                .arg(cam::shortNumber(m_camPlayer->leftover()), cam::shortNumber(m_camPlayer->tolerance()));
       camPlayerAt(m_camPlayer->time());
     });
+    // Stock to Model and the worst places (S6-3).
+    connect(m_camPlayer.data(), &CamPlayerDock::frameWorst, this, [this](bool gouge) { camFrameWorst(gouge); });
+    connect(m_camPlayer.data(), &CamPlayerDock::stockToModelToggled, this, [](bool on) {
+      qInfo().noquote() << QStringLiteral("CAM player stock to model: %1").arg(on ? QStringLiteral("on") : QStringLiteral("off"));
+    });
+    m_camStockToModelTimer = new QTimer(this);
+    m_camStockToModelTimer->setSingleShot(true);
+    m_camStockToModelTimer->setInterval(30);
+    connect(m_camStockToModelTimer, &QTimer::timeout, this, [this] { camStockToModel(); });
+    connect(m_viewer, &OcctViewer::pointerMoved, this, [this](const QPointF& position) {
+      if (m_camPlayer == nullptr || !m_camPlayerStock || !m_camPlayer->stockToModel()) {
+        return;
+      }
+      m_camStockToModelAt = position;
+      if (!m_camStockToModelTimer->isActive()) {
+        m_camStockToModelTimer->start();
+      }
+    });
     connect(m_camPlayer.data(), &CamPlayerDock::closed, this, [this] {
       clearCamPlayer();
       qDebug().noquote() << QStringLiteral("CAM simulate closed");
@@ -382,6 +405,8 @@ void MainWindow::camPlayerAt(double seconds) {
   const cam::PlayerPlace place = timeline.at(seconds);
   QJsonObject request = playbackRequest(stock.setup, stock.operations, stock.raw, stock.resolution, stock.maxNodes);
   request.insert(QStringLiteral("session"), static_cast<qint64>(stock.session));
+  stock.done = place.done;
+  stock.fraction = place.fraction;
   // The stock compared with the part at every place (S6, Stock Color
   // Comparison): a milling setup with a part.
   const CamPlayerDock::StockColour colour = CamPlayerDock::stockColour();
@@ -476,6 +501,19 @@ void MainWindow::camPlayerAt(double seconds) {
   } else {
     stock.classes.clear();
   }
+  // The worst places, for Frame Worst Leftover and Gouge (S6-3).
+  const auto worstOf = [&compare](const char* key) -> std::optional<std::pair<cam::Point3, double>> {
+    const QJsonObject place = compare.value(QStringLiteral("report")).toObject().value(QLatin1String(key)).toObject();
+    const QJsonArray model = place.value(QStringLiteral("model")).toArray();
+    if (model.size() != 3) {
+      return std::nullopt;
+    }
+    return std::pair{cam::Point3{model.at(0).toDouble(), model.at(1).toDouble(), model.at(2).toDouble()},
+                     place.value(QStringLiteral("value")).toDouble()};
+  };
+  stock.worstLeft = comparing && !stock.classes.empty() ? worstOf("worst_left") : std::nullopt;
+  stock.worstGouge = comparing && !stock.classes.empty() ? worstOf("worst_gouge") : std::nullopt;
+  m_camPlayer->setWorst(stock.worstLeft.has_value(), stock.worstGouge.has_value());
 
   // The tip: the model's on a move and before one; between the
   // operations where the moves and the post take it.
@@ -598,6 +636,100 @@ void MainWindow::camPlayerAt(double seconds) {
   drawCamScene();
 }
 
+void MainWindow::camStockToModel() {
+  if (m_camPlayer == nullptr || !m_camPlayerStock || !m_camPlayer->stockToModel()) {
+    return;
+  }
+  CamPlayerStock& stock = *m_camPlayerStock;
+  const auto ray = m_viewer->pointerRay(m_camStockToModelAt);
+  if (!ray || stock.turning) {
+    return;
+  }
+  const cam::Point3 origin = stock.frame.toWork({ray->first.X(), ray->first.Y(), ray->first.Z()});
+  const cam::Point3 direction = stock.frame.directionToWork({ray->second.X(), ray->second.Y(), ray->second.Z()});
+  const std::optional<cam::Point3> hit = cam::stockHit(stock.grid, stock.heights, origin, direction);
+  if (!hit) {
+    m_camPlayer->setStockToModel(tr("point at the stock"));
+    return;
+  }
+  // The same place as shown: the model's answer changes no node.
+  QJsonObject request = playbackRequest(stock.setup, stock.operations, stock.raw, stock.resolution, stock.maxNodes);
+  request.insert(QStringLiteral("session"), static_cast<qint64>(stock.session));
+  request.insert(QStringLiteral("at"),
+                 QJsonObject{{QStringLiteral("done"), stock.done}, {QStringLiteral("fraction"), stock.fraction}});
+  request.insert(QStringLiteral("compare"),
+                 QJsonObject{{QStringLiteral("leftover"), m_camPlayer->leftover()},
+                             {QStringLiteral("tolerance"), m_camPlayer->tolerance()},
+                             {QStringLiteral("point"), QJsonArray{(*hit)[0], (*hit)[1], (*hit)[2]}}});
+  QJsonObject answer;
+  try {
+    answer = query(request).toObject();
+  } catch (const std::exception& e) {
+    qWarning().noquote() << QStringLiteral("CAM stock to model: %1").arg(QString::fromUtf8(e.what()));
+    return;
+  }
+  if (answer.value(QStringLiteral("full")).toBool()) {
+    // A new session: draw it whole first.
+    camPlayerAt(m_camPlayer->time());
+    return;
+  }
+  const QJsonObject reading =
+      answer.value(QStringLiteral("compare")).toObject().value(QStringLiteral("stock_to_model")).toObject();
+  const QJsonValue distance = reading.value(QStringLiteral("distance"));
+  QString text;
+  if (!distance.isDouble()) {
+    text = tr("no material");
+  } else if (!reading.value(QStringLiteral("judged")).toBool(true)) {
+    text = tr("not judged (under an overhang)");
+  } else {
+    const double d = distance.toDouble();
+    const QString size = cmd::lengthText(std::abs(d), *this);
+    text = reading.value(QStringLiteral("beyond_reach")).toBool() ? tr("more than %1").arg(size)
+           : d < 0.0                                               ? tr("-%1 (cut into the part)").arg(size)
+                                                                   : tr("+%1").arg(size);
+  }
+  m_camPlayer->setStockToModel(text);
+  qDebug().noquote() << QStringLiteral("CAM stock to model: %1 at (%2, %3, %4)")
+                            .arg(distance.isDouble() ? cam::shortNumber(distance.toDouble()) : QStringLiteral("none"),
+                                 cam::shortNumber((*hit)[0]), cam::shortNumber((*hit)[1]), cam::shortNumber((*hit)[2]));
+}
+
+void MainWindow::camFrameWorst(bool gouge) {
+  if (!m_camPlayerStock) {
+    return;
+  }
+  const CamPlayerStock& stock = *m_camPlayerStock;
+  const auto& worst = gouge ? stock.worstGouge : stock.worstLeft;
+  if (!worst) {
+    return;
+  }
+  const cam::Point3& p = worst->first;
+  // Some millimetres round it, at least a few of the grid's steps.
+  const double r = std::max(3.0, 4.0 * std::max(stock.grid.stepX, stock.grid.stepY));
+  Bnd_Box box;
+  box.Update(p[0] - r, p[1] - r, p[2] - r, p[0] + r, p[1] + r, p[2] + r);
+  m_viewer->frameBox(box);
+  // A cross at the place.
+  const double m = 0.5 * r;
+  m_camMarkLines.clear();
+  for (int k = 0; k < 3; ++k) {
+    cam::Point3 a = p;
+    cam::Point3 b = p;
+    a[static_cast<std::size_t>(k)] -= m;
+    b[static_cast<std::size_t>(k)] += m;
+    for (const cam::Point3& q : {a, b}) {
+      for (const double v : q) {
+        m_camMarkLines.push_back(static_cast<float>(v));
+      }
+    }
+  }
+  qInfo().noquote() << QStringLiteral("CAM player framed the worst %1: %2 at (%3, %4, %5)")
+                           .arg(gouge ? QStringLiteral("gouge") : QStringLiteral("leftover"),
+                                cam::shortNumber(worst->second), cam::shortNumber(p[0]), cam::shortNumber(p[1]),
+                                cam::shortNumber(p[2]));
+  drawCamScene();
+}
+
 QString MainWindow::camCompareText(const QJsonObject& compare) const {
   const QJsonObject report = compare.value(QStringLiteral("report")).toObject();
   const double leftover = compare.value(QStringLiteral("leftover")).toDouble();
@@ -649,6 +781,7 @@ void MainWindow::clearCamPlayer() {
   m_loggedCamZones.clear();
   m_loggedCamTurret.clear();
   m_camTool.reset();
+  m_camMarkLines.clear();
   m_camCurrentOperation = 0;
   if (shown) {
     m_viewer->setCamStock(cam::StockMesh{});

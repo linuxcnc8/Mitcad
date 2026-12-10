@@ -357,6 +357,35 @@ CamPlayerDock::CamPlayerDock(QWidget* parent) : QDockWidget(tr("Simulate"), pare
   compareRow->addWidget(m_tolerance);
   compareRow->addWidget(m_leftoverNote);
   compareRow->addStretch(1);
+  // Stock to Model and the worst places (S6-3).
+  m_stockToModel = new QToolButton;
+  m_stockToModel->setObjectName(QStringLiteral("camPlayerStockToModel"));
+  m_stockToModel->setText(tr("Stock to Model"));
+  m_stockToModel->setToolTip(tr("Point at the stock: the shortest distance from there to the part (- cut into it)"));
+  m_stockToModel->setCheckable(true);
+  connect(m_stockToModel, &QToolButton::toggled, this, [this](bool on) {
+    m_stockToModelValue->setText(on ? tr("point at the stock") : QString());
+    emit stockToModelToggled(on);
+  });
+  m_stockToModelValue = new QLabel;
+  m_stockToModelValue->setObjectName(QStringLiteral("camPlayerStockToModelValue"));
+  m_stockToModelValue->setMinimumWidth(m_stockToModelValue->fontMetrics().horizontalAdvance(QStringLiteral("not judged (under an overhang)")));
+  m_frameLeft = new QToolButton;
+  m_frameLeft->setObjectName(QStringLiteral("camPlayerFrameLeftover"));
+  m_frameLeft->setText(tr("Frame Worst Leftover"));
+  m_frameLeft->setToolTip(tr("Show the place with the most material left over the leftover stock"));
+  m_frameLeft->setEnabled(false);
+  connect(m_frameLeft, &QToolButton::clicked, this, [this] { emit frameWorst(false); });
+  m_frameGouge = new QToolButton;
+  m_frameGouge->setObjectName(QStringLiteral("camPlayerFrameGouge"));
+  m_frameGouge->setText(tr("Frame Worst Gouge"));
+  m_frameGouge->setToolTip(tr("Show the place cut deepest into the part"));
+  m_frameGouge->setEnabled(false);
+  connect(m_frameGouge, &QToolButton::clicked, this, [this] { emit frameWorst(true); });
+  compareRow->addWidget(m_stockToModel);
+  compareRow->addWidget(m_stockToModelValue);
+  compareRow->addWidget(m_frameLeft);
+  compareRow->addWidget(m_frameGouge);
   m_compare->hide();
   layout->addWidget(m_compare);
 
@@ -586,6 +615,15 @@ void CamPlayerDock::setLeftover(double leftover, bool agreed) {
 }
 
 double CamPlayerDock::leftover() const { return m_leftover->value(); }
+
+bool CamPlayerDock::stockToModel() const { return m_stockToModel->isChecked() && m_compare->isVisible(); }
+
+void CamPlayerDock::setStockToModel(const QString& text) { m_stockToModelValue->setText(text); }
+
+void CamPlayerDock::setWorst(bool left, bool gouge) {
+  m_frameLeft->setEnabled(left);
+  m_frameGouge->setEnabled(gouge);
+}
 
 double CamPlayerDock::tolerance() const { return m_tolerance->value(); }
 

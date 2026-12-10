@@ -12772,7 +12772,19 @@ every program starts with the same notice as comments.
   Setup 1: leftover 0, tolerance 0.05, left 1.25, gouge none, over none,
   not judged 0 mm2, accuracy 0.065". **Thickness**
   (`camPlayerColourThickness`): at the end only, the material left by its
-  vertical thickness, as before S6. **Plain** (`camPlayerColourPlain`).
+  vertical thickness, as before S6. **Plain** (`camPlayerColourPlain`). In the Leftover Stock row (S6-3): **Stock to Model**
+  (`camPlayerStockToModel`, a toggle; logged "CAM player stock to model:
+  on"): point at the stock and the label beside it
+  (`camPlayerStockToModelValue`) says the shortest distance from that
+  point of the stock to the part, exactly there ("+0.42 mm", "-0.30 mm
+  (cut into the part)", "more than 10 mm", "no material", "not judged
+  (under an overhang)"); the point is where the mouse's ray meets the
+  stock as drawn, asked of the model at most every 30 ms. **Frame Worst
+  Leftover** (`camPlayerFrameLeftover`) and **Frame Worst Gouge**
+  (`camPlayerFrameGouge`), greyed when there is none: the view fitted
+  round that place with a cross on it in the gouge colour ("CAM player
+  framed the worst gouge: 0.3 at (x, y, z)"); the cross stays until
+  Simulate closes or another place is framed.
   Keys while it
   has the focus: Space, Left/Right (a move), Page Up/Page Down (an
   operation), Home/End, Escape closes it. The timeline is `cam_timeline`;

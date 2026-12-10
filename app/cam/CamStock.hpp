@@ -93,6 +93,13 @@ StockMesh stockMesh(const StockGrid& grid, const std::vector<float>& heights, co
                     const std::vector<float>* part = nullptr, double tolerance = 0.01, double thickest = 0.0,
                     const std::vector<unsigned char>* classes = nullptr);
 
+// Where a ray (work coordinates: from `origin` along `direction`) first
+// meets the stock's surface as `heights` give it: its top between the
+// nodes (bilinear) or its sides; none when it misses (S6-3, Stock to
+// Model under the mouse). Within a hundredth of the grid's step.
+std::optional<Point3> stockHit(const StockGrid& grid, const std::vector<float>& heights, const Point3& origin,
+                               const Point3& direction);
+
 // The grid cut in square tiles of cells for drawing (simulation S4c): a
 // change of some nodes draws only the tiles it touches again, so a fine
 // grid plays as fast as a coarse one. Tiles are numbered across first.

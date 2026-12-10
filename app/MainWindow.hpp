@@ -4602,6 +4602,14 @@ private:
   void playCam(int setup, const QJsonObject& setupJson, const QJsonObject& toolpaths, const cam::WorkFrame& frame,
                const QList<int>& operations = {}, bool raw = false);
   void camPlayerAt(double seconds);
+  // Stock to Model (S6-3): the comparison's reading where the mouse is on
+  // the stock, asked of the model at most every 30 ms (the pointer kept in
+  // m_camStockToModelAt meanwhile).
+  void camStockToModel();
+  QPointF m_camStockToModelAt;
+  QTimer* m_camStockToModelTimer = nullptr;
+  // Frames the worst leftover (`gouge` false) or gouge and marks it.
+  void camFrameWorst(bool gouge);
   void clearCamPlayer();
   struct CamPlayerStock {
     int setup = 0;
@@ -4638,6 +4646,13 @@ private:
     std::vector<unsigned char> classes;
     int colouring = 0;
     QString compareLogged;
+    // The worst leftover and gouge of the comparison last given (S6-3):
+    // design coordinates and value (mm).
+    std::optional<std::pair<cam::Point3, double>> worstLeft;
+    std::optional<std::pair<cam::Point3, double>> worstGouge;
+    // The place last asked of the model (Stock to Model's queries).
+    int done = 0;
+    double fraction = 0.0;
     // A lathe setup's turned section (two axes for now): the nodes along
     // the work Z and the radii shown; what is left at the end in words.
     bool turning = false;
@@ -4710,6 +4725,8 @@ private:
   // box (mitcad#3629).
   std::vector<float> m_camMachineLines;
   std::vector<float> m_camZoneLines;
+  // A place Simulate points at (S6-3: the worst leftover or gouge framed).
+  std::vector<float> m_camMarkLines;
   QString m_loggedCamSubSpindle;
   void showCamSubSpindle(int operation, const QString& name);
   // A lathe setup's fixed and moving zones and its turret's body as

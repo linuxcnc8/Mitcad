@@ -7,6 +7,7 @@
 #include "cam/CamStock.hpp"
 
 #include <cmath>
+#include <optional>
 #include <cstdio>
 #include <utility>
 #include <vector>
@@ -385,6 +386,35 @@ void compareTests() {
                        "not judged 12 mm2, accuracy 0.065"));
 }
 
+// Stock to Model's point (S6-3): where a ray first meets the stock.
+void hitTests() {
+  const int n = 20;
+  const StockGrid grid = squareGrid(n, n, 0.5); // 0 to 9.5, bottom -10
+  std::vector<float> boss(grid.nodes(), -5.0f);
+  for (int j = 5; j <= 14; ++j) {
+    for (int i = 5; i <= 14; ++i) {
+      boss[static_cast<std::size_t>(j * n + i)] = 0.0f;
+    }
+  }
+  const auto near = [](const std::optional<mitcad::cam::Point3>& p, double x, double y, double z) {
+    return p && std::abs((*p)[0] - x) < 0.01 && std::abs((*p)[1] - y) < 0.01 && std::abs((*p)[2] - z) < 0.01;
+  };
+  // Straight down onto the boss and onto the floor beside it.
+  CHECK(near(mitcad::cam::stockHit(grid, boss, {4.0, 4.0, 20.0}, {0.0, 0.0, -1.0}), 4.0, 4.0, 0.0));
+  CHECK(near(mitcad::cam::stockHit(grid, boss, {1.0, 1.0, 20.0}, {0.0, 0.0, -2.0}), 1.0, 1.0, -5.0));
+  // Level, at -2: over the floor, then into the boss's wall, which rises
+  // between the nodes at 2.0 (-5) and 2.5 (0): -2 at 2.3.
+  CHECK(near(mitcad::cam::stockHit(grid, boss, {-5.0, 4.0, -2.0}, {1.0, 0.0, 0.0}), 2.3, 4.0, -2.0));
+  // Level, at -7: into the stock's side at its edge.
+  CHECK(near(mitcad::cam::stockHit(grid, boss, {-5.0, 4.0, -7.0}, {1.0, 0.0, 0.0}), 0.0, 4.0, -7.0));
+  // Slanting down onto the boss's top.
+  CHECK(near(mitcad::cam::stockHit(grid, boss, {0.0, 4.0, 4.0}, {1.0, 0.0, -1.0}), 4.0, 4.0, 0.0));
+  // Away from it, and beside it.
+  CHECK(!mitcad::cam::stockHit(grid, boss, {4.0, 4.0, 20.0}, {0.0, 0.0, 1.0}));
+  CHECK(!mitcad::cam::stockHit(grid, boss, {20.0, 20.0, 20.0}, {0.0, 0.0, -1.0}));
+  CHECK(!mitcad::cam::stockHit(grid, boss, {4.0, 4.0, 20.0}, {0.0, 0.0, 0.0}));
+}
+
 } // namespace
 
 int camStockTests() {
@@ -398,6 +428,7 @@ int camStockTests() {
   frameTests();
   logTests();
   compareTests();
+  hitTests();
   return failures;
 }
 MITCAD_UNIT_TEST(camStockTests);
