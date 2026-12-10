@@ -326,6 +326,12 @@ pub trait PostProcessor {
     fn retract_before_first_tool(&self, out: &mut Output, safe_z: f64) {
         out.rapid_z(safe_z);
     }
+    /// Whether the header leaves the length offset as it finds it: then a
+    /// program written without offsets cancels it (G49) before its first
+    /// tool change, so that none is left over from the program before.
+    fn keeps_length_offset(&self) -> bool {
+        false
+    }
     // The next tool selected ahead of its change (mitcad#3014).
     /// Whether the controller selects the next tool ahead of its change
     /// ([`PostProcessor::preload`]) after a change by its own changer:
@@ -1148,8 +1154,9 @@ fn write(
             }
             if tool.is_some() {
                 out.rapid_z(program.safe_z);
-            } else {
-                dialect.retract_before_first_tool(&mut out, program.safe_z);
+            } else if !tlo && dialect.keeps_length_offset() {
+                // Before the change, which may put its tool's offset on.
+                out.line("G49");
             }
             let change = ToolChange {
                 tool: &op.tool,

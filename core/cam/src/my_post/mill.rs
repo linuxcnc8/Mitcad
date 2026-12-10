@@ -175,6 +175,11 @@ pub struct MillTemplate {
     /// it, and a setup that asks for it is refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preload: Vec<String>,
+    /// The move up before the first tool change, in machine coordinates
+    /// (`G53 G0 Z0`). Empty (a copy saved before it, and the copies of the dialects
+    /// that have none): up to the safe height in the work offset.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub first_retract: Vec<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -209,6 +214,7 @@ impl MillTemplate {
             );
         }
         check_lines(&self.start, NONE, "start")?;
+        check_lines(&self.first_retract, NONE, "first move up")?;
         // The tool table's and the probing's places stand alone on their
         // lines; elsewhere they are values the header does not have.
         let header: Vec<String> = self
@@ -594,6 +600,18 @@ impl PostProcessor for MillPost<'_> {
         };
         emit_all(out, &self.0.length_offset, &v)
     }
+    fn retract_before_first_tool(&self, out: &mut Output, safe_z: f64) {
+        if self.0.first_retract.is_empty() {
+            out.rapid_z(safe_z);
+        } else {
+            // It names no values (checked with the post).
+            let _ = emit_all(out, &self.0.first_retract, &Values::default());
+            out.forget_position();
+        }
+    }
+    fn keeps_length_offset(&self) -> bool {
+        !self.0.first_retract.is_empty() && !self.0.header.iter().any(|l| l.contains("G49"))
+    }
     fn preloads_next_tool(&self) -> bool {
         !self.0.preload.is_empty()
     }
@@ -722,6 +740,7 @@ fn defaults() -> MillTemplate {
         notices_mm: Vec::new(),
         notices_inch: Vec::new(),
         preload: Vec::new(),
+        first_retract: Vec::new(),
     }
 }
 
@@ -741,6 +760,7 @@ pub(super) fn template_of(id: &str) -> Option<MillTemplate> {
         canned_cycles: CycleMark::Modal,
         tool_length_offset: true,
         header: lines(&["G90 G94 G91.1 G40 G49 G17", "{units}", "{work_offset}"]),
+        first_retract: lines(&["G53 G0 Z0"]),
         ..defaults()
     };
     let carvera = |announce: bool| {
@@ -790,7 +810,7 @@ pub(super) fn template_of(id: &str) -> Option<MillTemplate> {
             tool_length_offset: true,
             start: lines(&["%"]),
             header: lines(&[
-                "G17 G90 G94 G40 G49 G80",
+                "G17 G90 G94 G40 G80",
                 "{units}",
                 "G64 P{arc_tolerance}",
                 "{work_offset}",
@@ -799,6 +819,7 @@ pub(super) fn template_of(id: &str) -> Option<MillTemplate> {
             footer: lines(&["%"]),
             // The next tool selected ahead of its change (mitcad#3014).
             preload: lines(&["T{tool}"]),
+            first_retract: lines(&["G53 G0 Z0"]),
             ..d
         },
         "reprapfirmware" => MillTemplate {

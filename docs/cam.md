@@ -1268,7 +1268,8 @@ comment lines, written even when comments are off; the owner's order of
 simulator, run it first without stock, at a low feed, with a hand on the
 emergency stop; plain ASCII without grbl's realtime characters `?`, `~`,
 `!`, without parentheses and without a word LinuxCNC reads as a command);
-the comments (the program's name, its tools), the dialect's header, a rapid to the safe height; per
+the comments (the program's name, its tools), the dialect's header, a rapid to the safe height (LinuxCNC,
+Mach3 and Mach4: to machine zero, `G53 G0 Z0`, as no tool's length offset is on yet); per
 operation its name as a comment, at a new tool the spindle and coolant
 off, up to the safe height, the tool change (by the changer's kind) and
 the length offset, up to the safe height again; the spindle (with the
@@ -1278,7 +1279,7 @@ footer.
 
 | | grbl | grblHAL | RepRapFirmware | MillenniumOS | Mach3, Mach4 | LinuxCNC | Carvera, Carvera Air | Estlcam | Haas pre-NGC |
 |---|---|---|---|---|---|---|---|---|---|
-| Header | `G90 G94 G17`, `G21`, `G54` | as grbl | `G90`, `G21`, `G17`, `G54` | `G90 G21 G94`, `M4000` per tool, `G28`, `G6600 W` when asked, `G54` | `G90 G94 G91.1 G40 G49 G17`, `G21`, `G54` | `%`, `G17 G90 G94 G40 G49 G80`, `G21`, `G64 P<tol>`, `G54` | `G90 G94`, `G17`, `G21`, `G54` | `G21` (skipped by Estlcam; a notice says which units to set) | `%`, `O1000`, `G0 G17 G40 G49 G80 G90`, `G21`, `G54` (no feed mode code); no move before the first `M6` |
+| Header | `G90 G94 G17`, `G21`, `G54` | as grbl | `G90`, `G21`, `G17`, `G54` | `G90 G21 G94`, `M4000` per tool, `G28`, `G6600 W` when asked, `G54` | `G90 G94 G91.1 G40 G49 G17`, `G21`, `G54`, then `G53 G0 Z0` | `%`, `G17 G90 G94 G40 G80`, `G21`, `G64 P<tol>`, `G54`, then `G53 G0 Z0` (no `G49`; before the first `T M6` when the tool length offset is off) | `G90 G94`, `G17`, `G21`, `G54` | `G21` (skipped by Estlcam; a notice says which units to set) | `%`, `O1000`, `G0 G17 G40 G49 G80 G90`, `G21`, `G54` (no feed mode code); no move before the first `M6` |
 | Tool change | M0 pause (manual), `T M6` (controller) | `T M6` | `M291` box (manual), `T` | `T` | `T M6` | `T M6`; by the controller's changer then the next tool's `T` alone | `M6 T` (1 to 6 on the Carvera; the Air: a comment, then `M6 T`) | a comment, then `M06` (the first manual tool: a comment) | `T M6` (the carousel; Z up by itself) |
 | Length offset | `G43.1 Z` when asked | `G43.1 Z` when asked | with the tool | with the tool | `G43 H` | `G43 H` | measured by `M6` | measured by `M06` (length sensor) | `G43 H` |
 | Spindle | `S M3` | `S M3` | `M3 S` | `M3.9 S` (waits), `M5.9` | `S M3` | `S M3` | `M3 S` (no `M4`) | `M03 S` (no `M04`), `M05` | `S M3` |
@@ -1618,7 +1619,9 @@ repeat post that comes out different says so before it writes.
   spindle's limit), the coolant codes (off, flood, mist, air blast; empty:
   none), and on a mill the dwell, the tool number range (from, to; *No
   limit*), the tool table, the probing, the notices by the units and one
-  work zero (mitcad#2880), and the next tool (mitcad#3014). Save as My Post is in Post Process and beside
+  work zero (mitcad#2880), the next tool (mitcad#3014), and the first move up
+  (`first_retract`: `G53 G0 Z0` in a new copy of LinuxCNC, Mach3 or Mach4; empty, as in
+  copies saved before: the safe height). Save as My Post is in Post Process and beside
   Edit Machine's Controller, where the post kept is chosen as the
   machine's controller (a machine library's window writes it to that
   library too).

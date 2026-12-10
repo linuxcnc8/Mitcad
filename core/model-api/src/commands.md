@@ -25904,6 +25904,11 @@ T2
   write what they wrote and refuse `true` ("This post has no command for
   selecting the next tool ahead of its change."). The post editor's
   *Next tool* row (`camMyPostPreload`) edits it.
+- Its `first_retract` lines (no values) are the move up before the first
+  tool change: `["G53 G0 Z0"]` in a new copy of LinuxCNC (which writes no
+  `G49`), Mach3 or Mach4; left out when empty (the other copies, and
+  copies saved before): the safe height in the work offset. The post editor's *First
+  move up* row (`camMyPostFirstRetract`) edits it.
 
 Code: `core/cam/src/post/mod.rs` (`PostSettings::preload_next_tool`,
 `PostProcessor::preloads_next_tool`, `preload`, `write`),

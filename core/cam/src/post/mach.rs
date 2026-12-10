@@ -24,6 +24,14 @@ fn header(out: &mut Output, job: &Job) {
     out.line(work_offset(job.program.work_offset));
 }
 
+/// Up to machine zero: in machine coordinates no offset counts. A `G0 Z`
+/// of the work offset after the header's G49 would take a long tool's tip
+/// into the part.
+fn up(out: &mut Output) {
+    out.line("G53 G0 Z0");
+    out.forget_position();
+}
+
 fn change(out: &mut Output, change: &ToolChange) {
     out.line(format!("T{} M6", change.tool.number));
 }
@@ -47,6 +55,9 @@ impl PostProcessor for Mach3 {
     fn header(&self, out: &mut Output, job: &Job) -> Result<(), CamError> {
         header(out, job);
         Ok(())
+    }
+    fn retract_before_first_tool(&self, out: &mut Output, _safe_z: f64) {
+        up(out);
     }
     fn footer(&self, out: &mut Output, _job: &Job) {
         out.line("M30");
@@ -76,6 +87,9 @@ impl PostProcessor for Mach4 {
     fn header(&self, out: &mut Output, job: &Job) -> Result<(), CamError> {
         header(out, job);
         Ok(())
+    }
+    fn retract_before_first_tool(&self, out: &mut Output, _safe_z: f64) {
+        up(out);
     }
     fn footer(&self, out: &mut Output, _job: &Job) {
         out.line("M30");

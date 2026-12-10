@@ -2147,6 +2147,7 @@ bool editMyPost(QWidget* parent, const QJsonObject& post, const std::function<QS
   QPlainTextEdit* manualChange = nullptr;
   QLineEdit* toolChangeLine = nullptr;
   QPlainTextEdit* preload = nullptr;
+  QPlainTextEdit* firstRetract = nullptr;
   QLineEdit* changeAt = nullptr;
   QLineEdit* changeG30 = nullptr;
   QSpinBox* lineStart = nullptr;
@@ -2176,6 +2177,9 @@ bool editMyPost(QWidget* parent, const QJsonObject& post, const std::function<QS
                          MainWindow::tr("The block that goes to the tool change position by G30"));
     form->addRow(MainWindow::tr("G30 block"), changeG30);
   } else {
+    firstRetract = linesEdit(QStringLiteral("camMyPostFirstRetract"), body.value(QStringLiteral("first_retract")),
+                             MainWindow::tr("Before the first tool change, like G53 G0 Z0; empty: the safe height"));
+    form->addRow(MainWindow::tr("First move up"), firstRetract);
     toolChangeLines =
         linesEdit(QStringLiteral("camMyPostToolChange"), body.value(QStringLiteral("tool_change")),
                   MainWindow::tr("The lines of a change by the controller's changer: {tool}, {name}"));
@@ -2411,6 +2415,7 @@ bool editMyPost(QWidget* parent, const QJsonObject& post, const std::function<QS
       setLines("notices_mm", noticesMm);
       setLines("notices_inch", noticesInch);
       setLines("preload", preload);
+      setLines("first_retract", firstRetract);
       if (oneWorkZero->isChecked()) {
         b.insert(QStringLiteral("one_work_zero"), true);
       } else {
