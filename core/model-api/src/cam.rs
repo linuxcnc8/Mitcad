@@ -1264,6 +1264,14 @@ pub(super) struct TableQuery {
     pub(super) setup: SetupRef,
 }
 
+/// The `cam_fixtures` query (FX2): a setup's fixtures as Simulate draws
+/// them.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FixturesQuery {
+    pub(super) setup: SetupRef,
+}
+
 /// The `cam_holders` query (TL6a): the holder library's common holders,
 /// its tapers and nose systems, and the holders of the user's own (`own`,
 /// TL6b); with `name`, the holder it names (one of the user's own first).

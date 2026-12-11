@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include <QJsonArray>
+#include <QStringList>
 
 namespace mitcad::cam {
 namespace {
@@ -92,6 +93,54 @@ TableSolid tableSolid(const QJsonObject& answer, const WorkFrame& frame) {
                 .arg(table.value(QStringLiteral("kind")).toString(), table.value(QStringLiteral("placed")).toString())
                 .arg(holes.size())
                 .arg(out.part.triangleCount());
+  return out;
+}
+
+TableSolid fixturesSolid(const QJsonObject& answer) {
+  TableSolid out;
+  out.part.kind = SolidPart::Kind::Fixture;
+  QStringList names;
+  for (const QJsonValue& value : answer.value(QStringLiteral("fixtures")).toArray()) {
+    const QJsonObject fixture = value.toObject();
+    names << fixture.value(QStringLiteral("name")).toString();
+    const QJsonObject mesh = fixture.value(QStringLiteral("mesh")).toObject();
+    const QJsonArray vertices = mesh.value(QStringLiteral("vertices")).toArray();
+    const QJsonArray triangles = mesh.value(QStringLiteral("triangles")).toArray();
+    for (qsizetype t = 0; t + 2 < triangles.size(); t += 3) {
+      std::array<Point3, 3> corners{};
+      bool read = true;
+      for (int c = 0; c < 3; ++c) {
+        const qsizetype v = triangles.at(t + c).toInt(-1);
+        if (v < 0 || v * 3 + 2 >= vertices.size()) {
+          read = false;
+          break;
+        }
+        corners[static_cast<std::size_t>(c)] = {vertices.at(v * 3).toDouble(), vertices.at(v * 3 + 1).toDouble(),
+                                                vertices.at(v * 3 + 2).toDouble()};
+      }
+      if (!read) {
+        continue;
+      }
+      const auto& [a, b, c] = corners;
+      const Point3 u{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+      const Point3 w{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+      const Point3 n{u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
+      const double length = std::hypot(n[0], n[1], n[2]);
+      if (!(length > 1e-12)) {
+        continue;
+      }
+      for (const Point3& corner : corners) {
+        out.part.triangles.push_back(out.part.vertices());
+        add(out.part.points, corner);
+        add(out.part.normals, {n[0] / length, n[1] / length, n[2] / length});
+      }
+    }
+  }
+  if (!out.part.empty()) {
+    out.log = QStringLiteral("CAM fixtures: %1; %2 triangles")
+                  .arg(names.join(QStringLiteral(", ")))
+                  .arg(out.part.triangleCount());
+  }
   return out;
 }
 

@@ -86,7 +86,8 @@ fn setup_fields(description: &str) -> Value {
         "description": format!("{description}; each field optional, those given are set ({SECTION})"),
         "properties": {
             "name": text("Its name; default Setup <n>"),
-            "bodies": {"type": "array", "description": "The bodies it machines: a body id (\"F2.b0\") or {\"body\", \"occurrence\"}; empty: every body but the stock body"},
+            "bodies": {"type": "array", "description": "The bodies it machines: a body id (\"F2.b0\") or {\"body\", \"occurrence\"}; empty: every body but the stock body and the fixtures"},
+            "fixtures": {"type": "array", "description": "The bodies that hold the stock (a vise, clamps, a plate), each as in bodies; never machined, and cam_generate and cam_playback tell where the cutter, shank, holder or spindle runs into one; [] clears them; not on a lathe"},
             "stock": object("{\"kind\": \"around_bodies\", \"side\", \"top\", \"bottom\"} (margins) or {\"kind\": \"body\", \"body\", \"occurrence\"}"),
             "wcs": object("The work coordinates: origin ({\"kind\": \"stock\", \"corner\"} or {\"kind\": \"point\", \"at\"}), z (a face, plane or axis reference), x (an axis reference), z_occurrence, x_occurrence; on a mill orientation (z_and_x, the default; z_and_y; x_and_y: the two axes given, the third follows), y (an axis reference), y_occurrence, flip_x, flip_y, flip_z (a given axis turned the other way, the axis that follows with it)"),
             "work_offset": {"type": "integer", "minimum": 1, "maximum": 6, "description": "The work offset, 1-6 (G54-G59); default 1"},

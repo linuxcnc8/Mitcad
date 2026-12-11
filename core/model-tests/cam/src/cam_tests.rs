@@ -689,7 +689,7 @@ fn the_cam_section_is_saved_and_read_back() {
 
     // Fields a newer MitCad adds inside the section are ignored.
     let mut newer = file.clone();
-    newer["cam"]["setups"][0]["fixtures"] = json!([{"name": "vise"}]);
+    newer["cam"]["setups"][0]["clamping_plan"] = json!([{"name": "vise"}]);
     newer["cam"]["setups"][0]["operations"][1]["engagement"] = json!(0.3);
     newer["cam"]["machines"][0]["probe"] = json!({"kind": "touch"});
     let read = Document::from_json(&newer.to_string(), MockKernel::default()).unwrap();

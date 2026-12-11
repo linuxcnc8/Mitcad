@@ -11633,7 +11633,9 @@ every program starts with the same notice as comments.
   tools, dialects) is the state's object `cam`, read at `init` and on
   `modelChanged`.
 - **New Setup's inputs:** Name (empty: the model's `Setup <n>`),
-  Bodies (none: every body), Stock (Around the bodies with Side, Top and
+  Bodies (none: every body), on a mill Fixtures (`fixtures`, FX2: the
+  bodies that hold the stock, never machined, the tools checked against
+  them; docs/cam.md "Fixtures"), Stock (Around the bodies with Side, Top and
   Bottom Margin, or A body: Stock Body), on a mill Stock Material (Not
   given, or one of the speeds and feeds calculator's materials: Mild
   steel 1040 ... Plywood; `stock_material`, null sent on an edit when not
@@ -11951,8 +11953,11 @@ every program starts with the same notice as comments.
   alone), **See-Through Tool** (`camPlayerSeeThrough`), **Programmed
   Point** (`camPlayerProgrammedPoint`: a cross at the tip in the gouge
   color), **Show Table** (`camPlayerShowTable`: the machine's table under
-  the stock, FX1; see "The machine's table"); logged "CAM player display:
-  tool on, holder on, see-through off, point on, table on" and "CAM table:
+  the stock, FX1; see "The machine's table"), **Show Fixtures**
+  (`camPlayerShowFixtures`, FX2) and **See-Through Fixtures**
+  (`camPlayerSeeThroughFixtures`); logged "CAM player display:
+  tool on, holder on, see-through off, point on, table on, fixtures on",
+  "CAM fixtures: Vise:1; 24 triangles" and "CAM table:
   grid_plate, under_stock, 280 hole(s), 12 triangles". **Problems (n)** (`camPlayerProblems`, after Display;
   **No Problems**, grayed, without any): a menu of the problems with their
   times, a click goes there. While a problem's moves are on, a red line

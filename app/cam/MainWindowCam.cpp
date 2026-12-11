@@ -944,16 +944,25 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
     setup.insert(QStringLiteral("name"), name);
   }
   // Each body as its occurrence places it: the id alone in the root.
-  QJsonArray bodies;
-  for (const SelectionItem& item : state.items(QStringLiteral("bodies"))) {
-    if (item.occurrence.isEmpty()) {
-      bodies.append(item.owner);
-    } else {
-      bodies.append(withOccurrence(QJsonObject{{QStringLiteral("body"), item.owner}}, item.occurrence));
+  const auto placedBodies = [&state](const QString& id) {
+    QJsonArray bodies;
+    for (const SelectionItem& item : state.items(id)) {
+      if (item.occurrence.isEmpty()) {
+        bodies.append(item.owner);
+      } else {
+        bodies.append(withOccurrence(QJsonObject{{QStringLiteral("body"), item.owner}}, item.occurrence));
+      }
     }
-  }
+    return bodies;
+  };
+  const QJsonArray bodies = placedBodies(QStringLiteral("bodies"));
   if (!bodies.isEmpty() || edit) {
     setup.insert(QStringLiteral("bodies"), bodies);
+  }
+  // What holds the stock (FX2), on a mill: cleared on an edit without any.
+  const QJsonArray fixtures = onLatheMachine(state) ? QJsonArray() : placedBodies(QStringLiteral("fixtures"));
+  if (!fixtures.isEmpty() || edit) {
+    setup.insert(QStringLiteral("fixtures"), fixtures);
   }
   const auto value = [&](const char* id, ValueKind kind, const QString& label) {
     QString problem;
@@ -3180,6 +3189,9 @@ CommandDef MainWindow::camSetupCommand() {
       textInput(QStringLiteral("name"), tr("Name")).withTooltip(tr("Empty: Setup and a number")),
       selectionInput(QStringLiteral("bodies"), tr("Bodies"), SelectKind::Body, 0, 0)
           .withTooltip(tr("The bodies it machines; none: every body")),
+      selectionInput(QStringLiteral("fixtures"), tr("Fixtures"), SelectKind::Body, 0, 0)
+          .withTooltip(tr("Bodies that hold the stock: a vise, clamps, a plate; never cut, checked for crashes"))
+          .withVisible(onMill),
       choiceInput(QStringLiteral("stock"), tr("Stock"),
                   {{QStringLiteral("around"), QStringLiteral("Around the bodies")}, {QStringLiteral("body"), QStringLiteral("A body")}},
                   QStringLiteral("around"))
@@ -3415,14 +3427,16 @@ CommandDef MainWindow::camSetupCommand() {
     state.setObject(QStringLiteral("post"), setup.value(QStringLiteral("post")).toObject());
     state.setText(QStringLiteral("name"), str(setup, "name"));
     // Each body in its occurrence: the id alone, or {body, occurrence}.
-    Selection bodies;
-    for (const QJsonValue& body : setup.value(QStringLiteral("bodies")).toArray()) {
-      const QJsonObject placed = body.toObject();
-      bodies.append(body.isString() ? SelectionItem{SelectKind::Body, body.toString(), QString(), QString()}
-                                    : SelectionItem{SelectKind::Body, str(placed, "body"), QString(), QString(),
-                                                    str(placed, "occurrence")});
+    for (const QString& id : {QStringLiteral("bodies"), QStringLiteral("fixtures")}) {
+      Selection bodies;
+      for (const QJsonValue& body : setup.value(id).toArray()) {
+        const QJsonObject placed = body.toObject();
+        bodies.append(body.isString() ? SelectionItem{SelectKind::Body, body.toString(), QString(), QString()}
+                                      : SelectionItem{SelectKind::Body, str(placed, "body"), QString(), QString(),
+                                                      str(placed, "occurrence")});
+      }
+      state.setItems(id, bodies);
     }
-    state.setItems(QStringLiteral("bodies"), bodies);
     const QJsonObject stock = setup.value(QStringLiteral("stock")).toObject();
     if (str(stock, "kind") == QStringLiteral("body")) {
       state.setChoice(QStringLiteral("stock"), QStringLiteral("body"));
@@ -5204,8 +5218,10 @@ void MainWindow::generateCam(int setup) {
       qInfo().noquote() << QStringLiteral("CAM finding %1: %2").arg(setupName, message);
       if (firstFinding.isEmpty()) {
         firstFinding = modelMessage(message);
-        // The run-alone check (LK0) is not the machine's.
-        firstFindingAlone = str(finding.toObject(), "kind") == QStringLiteral("alone");
+        // The run-alone check (LK0) and the fixtures' (FX2) are not the
+        // machine's.
+        const QString kind = str(finding.toObject(), "kind");
+        firstFindingAlone = kind == QStringLiteral("alone") || kind == QStringLiteral("fixture");
       }
     }
   }

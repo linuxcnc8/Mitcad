@@ -765,6 +765,10 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
         "Gives what the simulation draws for each operation's tool of a setup: a milling tool's revolved outline with its holder or the spindle nose, a turning tool's insert and holder outlines with their thickness.",
     ),
     (
+        "cam_fixtures",
+        "Gives the fixtures of a CAM setup (the bodies that hold the stock: a vise, clamps, a plate), each with its name and its mesh in the design's coordinates, as the simulation draws them.",
+    ),
+    (
         "cam_table",
         "Gives the table of a CAM setup's machine (T-slot table, grid plate with named holes, or a flat bed) in the setup's work coordinates, as the simulation draws it: at its known position on the machine, otherwise centred under the stock.",
     ),

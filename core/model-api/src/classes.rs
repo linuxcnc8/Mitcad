@@ -1130,6 +1130,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     // Simulate's tool bodies (S4a): outlines, nothing computed.
     ("cam_tool_bodies", Model),
     ("cam_table", Model),
+    ("cam_fixtures", Model),
     // Minimum Radius (mitcad#2518).
     ("min_radius_analysis", Model),
     // Construction sets (mitcad#2514).

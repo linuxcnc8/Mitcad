@@ -191,3 +191,5 @@ mod timeline_tests;
 mod my_post_4319_tests;
 // The machine's table (FX1).
 mod table_fx1_tests;
+// A setup's fixtures (FX2).
+mod fixtures_fx2_tests;

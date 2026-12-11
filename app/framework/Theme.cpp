@@ -526,6 +526,9 @@ const std::vector<RoleEntry>& roleTable() {
       // stock, its holes' rings dark on it.
       MITCAD_SAME(CamTable, hex(0x9aa0a6), View),
       MITCAD_SAME(CamTableHole, hex(0x2b2e32), View),
+      // What holds the stock (FX2): a blued steel, apart from the table's
+      // grey and from every stock material.
+      MITCAD_SAME(CamFixture, hex(0x8fabc8), View),
   };
   return table;
 }

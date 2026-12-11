@@ -4866,6 +4866,10 @@ private:
     // The machine's table (`cam_table`, FX1) and whether it is shown.
     QJsonObject table;
     bool tableShown = false;
+    // The fixtures (`cam_fixtures`, FX2) and how they are shown: 0 not, 1
+    // solid, 2 see-through.
+    QJsonObject fixtures;
+    int fixturesShown = 0;
     bool shaded = false;
     bool remainingLogged = false;
     // The stock compared with the part (S6): the classes shown (empty: none

@@ -1644,6 +1644,11 @@ pub struct CamSetup {
     /// body at the marker, as placed, when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<CamBody>,
+    /// The bodies that hold the stock (FX2: a vise, clamps, a plate), each
+    /// as its occurrence places it: never machined, and the tools are
+    /// checked against them. Written only when there are some.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixtures: Vec<CamBody>,
     #[serde(default)]
     pub stock: Stock,
     /// What the stock is made of (the speeds and feeds calculator's work
@@ -3967,6 +3972,9 @@ pub struct CamSetupInput {
     pub name: Option<String>,
     #[serde(default)]
     pub bodies: Option<Vec<CamBody>>,
+    /// The bodies that hold the stock (FX2), all of them; [] clears them.
+    #[serde(default)]
+    pub fixtures: Option<Vec<CamBody>>,
     #[serde(default)]
     pub stock: Option<Stock>,
     #[serde(default)]
@@ -4022,6 +4030,9 @@ impl CamSetupInput {
         }
         if let Some(bodies) = self.bodies {
             setup.bodies = bodies;
+        }
+        if let Some(fixtures) = self.fixtures {
+            setup.fixtures = fixtures;
         }
         if let Some(stock) = self.stock {
             setup.stock = stock;

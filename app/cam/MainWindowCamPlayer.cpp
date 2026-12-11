@@ -204,6 +204,14 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
     } catch (const std::exception& e) {
       qWarning().noquote() << QStringLiteral("CAM player %1: no table: %2").arg(name, QString::fromUtf8(e.what()));
     }
+    // What holds the stock (FX2).
+    try {
+      stock.fixtures = query(QJsonObject{{QStringLiteral("query"), QStringLiteral("cam_fixtures")},
+                                         {QStringLiteral("setup"), setup}})
+                           .toObject();
+    } catch (const std::exception& e) {
+      qWarning().noquote() << QStringLiteral("CAM player %1: no fixtures: %2").arg(name, QString::fromUtf8(e.what()));
+    }
   }
   bool read = false;
   if (stock.turning) {
@@ -359,12 +367,15 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
     });
     connect(m_camPlayer.data(), &CamPlayerDock::displayChanged, this, [this] {
       const CamPlayerDock::Display d = m_camPlayer->display();
-      qInfo().noquote() << QStringLiteral("CAM player display: tool %1, holder %2, see-through %3, point %4, table %5")
+      qInfo().noquote() << QStringLiteral("CAM player display: tool %1, holder %2, see-through %3, point %4, table %5, fixtures %6")
                                .arg(d.tool ? QStringLiteral("on") : QStringLiteral("off"),
                                     d.holder ? QStringLiteral("on") : QStringLiteral("off"),
                                     d.seeThrough ? QStringLiteral("on") : QStringLiteral("off"),
                                     d.point ? QStringLiteral("on") : QStringLiteral("off"),
-                                    d.table ? QStringLiteral("on") : QStringLiteral("off"));
+                                    d.table ? QStringLiteral("on") : QStringLiteral("off"),
+                                    !d.fixtures            ? QStringLiteral("off")
+                                    : d.fixturesSeeThrough ? QStringLiteral("see-through")
+                                                           : QStringLiteral("on"));
       camPlayerAt(m_camPlayer->time());
     });
     connect(m_camPlayer.data(), &CamPlayerDock::compareChanged, this, [this] {
@@ -404,7 +415,8 @@ void MainWindow::playCam(int setup, const QJsonObject& setupJson, const QJsonObj
   m_camPlayer->setLeftover(leftover.value(QStringLiteral("value")).toDouble(),
                            leftover.value(QStringLiteral("agreed")).toBool());
   m_camPlayer->setTimeline(timeline, title);
-  m_camPlayer->setProblems(problems, !m_camPlayerStock->turning && !m_camPlayerStock->part.empty());
+  m_camPlayer->setProblems(problems, !m_camPlayerStock->turning && !m_camPlayerStock->part.empty(),
+                           !m_camPlayerStock->fixtures.value(QStringLiteral("fixtures")).toArray().isEmpty());
   if (QWidget* body = m_camPlayer->widget()) {
     body->setFocus(Qt::OtherFocusReason);
   }
@@ -540,6 +552,16 @@ void MainWindow::camPlayerAt(double seconds) {
     stock.tableShown = table;
     const cam::TableSolid solid = table ? cam::tableSolid(stock.table, stock.frame) : cam::TableSolid{};
     m_viewer->setCamTable(solid);
+    if (!solid.empty()) {
+      qInfo().noquote() << solid.log;
+    }
+  }
+  // The fixtures (FX2): shown, see-through or hidden.
+  const CamPlayerDock::Display shown = m_camPlayer->display();
+  if (const int how = !shown.fixtures ? 0 : shown.fixturesSeeThrough ? 2 : 1; how != stock.fixturesShown) {
+    stock.fixturesShown = how;
+    const cam::TableSolid solid = how > 0 ? cam::fixturesSolid(stock.fixtures) : cam::TableSolid{};
+    m_viewer->setCamFixtures(solid, how == 2);
     if (!solid.empty()) {
       qInfo().noquote() << solid.log;
     }
@@ -814,6 +836,7 @@ void MainWindow::clearCamPlayer() {
     m_viewer->setCamStockLook(cam::StockLook::Aluminium);
     m_viewer->setCamToolSolid(cam::ToolSolid{}, false);
     m_viewer->setCamTable(cam::TableSolid{});
+    m_viewer->setCamFixtures(cam::TableSolid{}, false);
   }
 }
 

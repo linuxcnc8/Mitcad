@@ -66,6 +66,17 @@ void solidTests() {
   }
 }
 
+void fixtureTests() {
+  CHECK(mitcad::cam::fixturesSolid(json(R"({"setup": 1, "fixtures": []})")).empty());
+  // One triangle read, one with a vertex that is not there left out.
+  const mitcad::cam::TableSolid solid = mitcad::cam::fixturesSolid(
+      json(R"({"setup": 1, "fixtures": [{"body": "F2.b0", "name": "Vise:1",
+               "mesh": {"vertices": [0, 0, 5, 10, 0, 5, 0, 10, 5], "triangles": [0, 1, 2, 0, 1, 7]}}]})"));
+  CHECK(solid.part.triangleCount() == 1 && solid.part.vertices() == 3);
+  CHECK(solid.part.normals[2] == 1.0f);
+  CHECK(solid.log == QStringLiteral("CAM fixtures: Vise:1; 1 triangles"));
+}
+
 void pageTests() {
   const auto length = [](const QString& typed, double* value) {
     bool ok = false;
@@ -97,6 +108,7 @@ void pageTests() {
 int camTableTests() {
   failures = 0;
   solidTests();
+  fixtureTests();
   pageTests();
   return failures;
 }

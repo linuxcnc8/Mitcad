@@ -540,6 +540,36 @@ operations up to date. A lathe has none (refused).
 The query `cam_table` gives it in the setup's work coordinates. In the
 app: **Edit Machine… ▸ Table**, and the player's **Display ▸ Show Table**.
 
+### Fixtures
+
+A milling setup can name bodies of the design as its `fixtures`
+(optional; FX2): a vise, clamps, a plate with dowels, modeled for the job
+or brought in from a file. They are steel:
+
+- **Never machined.** A setup that names no bodies machines every body
+  but the stock body and the fixtures; a body cannot be both.
+- **Checked.** Generate and Simulate check the cutter, the shank, the
+  holder (or the machine's spindle nose) against them along every move,
+  rapids and cuts alike, between operations of one tool too
+  (`collision::fixtures`, the exact distance of the collision check asked
+  only for the triangles near each move). The first hit of each part in
+  each fixture is told per operation: "Contour 1: the cutter runs into
+  the fixture Vise:1." The tool is taken 0.01 mm smaller all round, so a
+  cut that ends exactly on a fixture's face only touches it: facing level
+  with the jaws is no hit. Ball and bull-nose ends are taken as full
+  cylinders, on the safe side.
+- **Only checked.** No toolpath goes round them, and adding or moving one
+  leaves the toolpaths up to date and the program as it was. Posting does
+  not block yet (the post gate will).
+- **Gone is refused.** A setup whose fixture is no longer in the design
+  is not computed until the fixture is taken out of the setup.
+- **Copies of a toolpath pattern** are checked against the fixtures where
+  they are in the design; the fixtures are not copied with them.
+
+The work zero can be a point of a fixture (Work Zero's point), such as a
+dowel's center. A lathe setup has no fixtures. The query `cam_fixtures`
+gives them with their meshes.
+
 ### Speeds and feeds calculator
 
 The calculator gives a beginner conservative starting values for wet
@@ -2000,7 +2030,9 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   check's findings at their moves (`machine::check_with_moves`:
   `spindle` at the operation's first move, `feed` at the first move too
   fast, `travel` and `zone` at the move of the sample; the findings
-  themselves and `cam_generate`'s are unchanged); and `holder` (S5-2):
+  themselves and `cam_generate`'s are unchanged); `fixture` (FX2): the
+  first hit of each part of the tool in each fixture ("Fixtures"); and
+  `holder` (S5-2):
   the first contact in an operation of each part of the tool that does
   not cut (the shank, the holder of the holder library or the user's own
   its holder text names, else the machine's spindle nose, as the player

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-// The machine's table in the 3D view while Simulate is open (FX1,
-// app/COMMANDS.md "The CNC group"): cam::TableSolid lit in its own colour
-// with its holes' rings. In the design's layer, under the stock's, so it
-// never hides the stock or the tool; never picked, and left out of Fit.
+// The machine's table (FX1) and the setup's fixtures (FX2) in the 3D view
+// while Simulate is open (app/COMMANDS.md "The CNC group"):
+// cam::TableSolid lit in its own colour, the table with its holes' rings.
+// The table is in the design's layer, under the stock's, so it never hides
+// the stock or the tool; the fixtures are in the stock's, so a jaw in
+// front of the stock hides it. Never picked, and left out of Fit.
 #include <cstddef>
 #include <utility>
 
@@ -17,6 +19,7 @@
 #include <Graphic3d_AspectLine3d.hxx>
 #include <Graphic3d_Group.hxx>
 #include <Graphic3d_MaterialAspect.hxx>
+#include <Graphic3d_ZLayerId.hxx>
 #include <Prs3d_Presentation.hxx>
 #include <PrsMgr_PresentationManager.hxx>
 #include <Quantity_Color.hxx>
@@ -31,6 +34,9 @@
 namespace mitcad {
 namespace {
 
+// How much of what is behind see-through fixtures shows.
+constexpr float kSeeThrough = 0.6f;
+
 Quantity_Color tableColor(ColorRole role, bool dark) {
   const QColor color = viewColor(role, dark);
   return Quantity_Color(color.redF(), color.greenF(), color.blueF(), Quantity_TOC_sRGB);
@@ -38,7 +44,10 @@ Quantity_Color tableColor(ColorRole role, bool dark) {
 
 class CamTable : public AIS_InteractiveObject {
 public:
-  CamTable(cam::TableSolid table, bool dark) : m_table(std::move(table)), m_dark(dark) { SetInfiniteState(true); }
+  CamTable(cam::TableSolid table, ColorRole role, bool dark, bool seeThrough)
+      : m_table(std::move(table)), m_role(role), m_dark(dark), m_seeThrough(seeThrough) {
+    SetInfiniteState(true);
+  }
 
   bool AcceptDisplayMode(const int mode) const override { return mode == 0; }
 
@@ -62,9 +71,12 @@ protected:
       // The array's vertices count from 1.
       triangles->AddEdges(part.triangles[t] + 1, part.triangles[t + 1] + 1, part.triangles[t + 2] + 1);
     }
-    const Quantity_Color color = tableColor(ColorRole::CamTable, m_dark);
+    const Quantity_Color color = tableColor(m_role, m_dark);
     Graphic3d_MaterialAspect material(Graphic3d_NameOfMaterial_Plastified);
     material.SetColor(color);
+    if (m_seeThrough) {
+      material.SetTransparency(kSeeThrough);
+    }
     occ::handle<Graphic3d_AspectFillArea3d> fill = new Graphic3d_AspectFillArea3d();
     fill->SetInteriorStyle(Aspect_IS_SOLID);
     fill->SetInteriorColor(color);
@@ -93,7 +105,9 @@ protected:
 
 private:
   cam::TableSolid m_table;
+  ColorRole m_role;
   bool m_dark = false;
+  bool m_seeThrough = false;
 };
 
 } // namespace
@@ -107,11 +121,31 @@ void OcctViewer::setCamTable(const cam::TableSolid& table) {
     m_camTable.Nullify();
   }
   if (!table.empty()) {
-    m_camTable = new CamTable(table, m_backgroundDark);
+    m_camTable = new CamTable(table, ColorRole::CamTable, m_backgroundDark, false);
     m_context->Display(m_camTable, 0, -1, false);
   }
   qDebug().noquote() << (table.empty() ? QStringLiteral("CAM table overlay: none")
                                        : QStringLiteral("CAM table overlay: drawn"));
+  sceneChanged();
+}
+
+void OcctViewer::setCamFixtures(const cam::TableSolid& fixtures, bool seeThrough) {
+  if (m_camFixtures.IsNull() && fixtures.empty()) {
+    return;
+  }
+  if (!m_camFixtures.IsNull()) {
+    m_context->Remove(m_camFixtures, false);
+    m_camFixtures.Nullify();
+  }
+  if (!fixtures.empty()) {
+    m_camFixtures = new CamTable(fixtures, ColorRole::CamFixture, m_backgroundDark, seeThrough);
+    m_context->Display(m_camFixtures, 0, -1, false);
+    // With the stock (setCamStock): what is in front hides what is behind.
+    m_context->SetZLayer(m_camFixtures, Graphic3d_ZLayerId_Topmost);
+  }
+  qDebug().noquote() << (fixtures.empty() ? QStringLiteral("CAM fixtures overlay: none")
+                         : seeThrough     ? QStringLiteral("CAM fixtures overlay: see-through")
+                                          : QStringLiteral("CAM fixtures overlay: drawn"));
   sceneChanged();
 }
 

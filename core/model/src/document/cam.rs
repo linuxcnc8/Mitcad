@@ -111,6 +111,7 @@ mod patterns;
 // Sort by Tool (PT3).
 mod sort;
 // Hole selection: the holes of a setup's bodies (H1a).
+mod fixtures;
 mod holes;
 
 /// A setup's work coordinates and stock at the timeline marker.
@@ -995,13 +996,16 @@ impl<K: Kernel> Document<K> {
                     .map(|path| (body.body, path))
             })
             .transpose()?;
+        // What holds the stock is never machined (FX2).
+        let mut left_out = self.cam_fixture_paths(setup)?;
+        left_out.extend(stock);
         Ok(self
             .instances()
             .into_iter()
             .filter(|i| {
-                stock
-                    .as_ref()
-                    .is_none_or(|(body, path)| i.body != *body || i.path != *path)
+                !left_out
+                    .iter()
+                    .any(|(body, path)| i.body == *body && i.path == *path)
             })
             .map(|i| (i.body, i.transform, OccurrencePath(i.path)))
             .collect())
@@ -1037,6 +1041,8 @@ impl<K: Kernel> Document<K> {
     /// A setup's work coordinates and stock at the marker.
     fn cam_setup_frame(&self, setup: &CamSetup) -> Result<SetupFrame, String> {
         let params = self.parameters();
+        // A fixture that is gone would go unchecked (FX2): refused.
+        self.cam_fixture_paths(setup)?;
         // A lathe's setup keeps its own axes (mitcad#3012).
         let on_lathe = self.cam_on_lathe(setup);
         if on_lathe && setup.wcs.mill_axes_set() {
@@ -2398,6 +2404,11 @@ impl<K: Kernel> Document<K> {
         setup_def.name.clear();
         // The eye is display state.
         setup_def.visible = true;
+        // The fixtures are only checked (FX2): no toolpath depends on them,
+        // but for the bodies machined when the setup names none.
+        if !setup_def.bodies.is_empty() {
+            setup_def.fixtures.clear();
+        }
         // Of the setup's points profiles only the one the operation
         // follows counts (mitcad#2766): editing another leaves it up to
         // date. A finish follows its roughings' own fingerprints (below).
@@ -2816,6 +2827,19 @@ impl<K: Kernel> Document<K> {
         for body in &bodies {
             self.cam_body_placed(body).map_err(invalid)?;
         }
+        // What holds the stock (FX2): apart from what is cut.
+        let held = self.cam_fixture_paths(setup).map_err(invalid)?;
+        for body in &bodies {
+            let path = self
+                .cam_path(self.body_component(body.body), &body.occurrence)
+                .map_err(invalid)?;
+            if held.iter().any(|(b, p)| *b == body.body && *p == path) {
+                return Err(invalid(format!(
+                    "{} is both a fixture and a body the setup machines: take it out of one.",
+                    self.body_name(body.body)
+                )));
+            }
+        }
         for (value, kind) in setup.values() {
             value.evaluate(self.parameters(), kind).map_err(invalid)?;
         }
@@ -2828,6 +2852,11 @@ impl<K: Kernel> Document<K> {
         // lathe, and neither a pick nor a flip of the axis that follows.
         if on_lathe && setup.wcs.mill_axes_set() {
             return Err(invalid(LATHE_AXES));
+        }
+        if on_lathe && !setup.fixtures.is_empty() {
+            return Err(invalid(
+                "Fixtures are for mill setups: a lathe holds the stock in its chuck.",
+            ));
         }
         // A nest's sheet (mitcad#3362): kept by the nest, cut on a mill.
         if let Some(sheet) = &setup.nest {
@@ -3369,6 +3398,7 @@ impl<K: Kernel> Document<K> {
             id,
             name: format!("Setup {}", cam.setups.len() + 1),
             bodies: Vec::new(),
+            fixtures: Vec::new(),
             stock: Stock::default(),
             stock_material: None,
             wcs: Default::default(),
@@ -3908,6 +3938,7 @@ impl<K: Kernel> Document<K> {
                 Ok((program, places)) => {
                     let mut findings = Self::cam_findings(setup_ref, &run, &program);
                     self.cam_alone_findings(setup_ref, &run, &program, &mut findings);
+                    self.cam_fixture_findings(setup_ref, &run, &program, &mut findings);
                     Self::cam_findings_of_copies(&mut findings, &places, &run);
                     findings
                 }

@@ -1963,6 +1963,7 @@ named_enum! {
         // What Simulate's player draws for each operation's tool (S4a).
         "cam_tool_bodies" => CamToolBodies(cam::ToolBodiesQuery),
         "cam_table" => CamTable(cam::TableQuery),
+        "cam_fixtures" => CamFixtures(cam::FixturesQuery),
         // Minimum Radius: the smallest radius of curvature of faces and
         // those under a limit (mitcad#2518, `print.rs`).
         "min_radius_analysis" => MinRadiusAnalysis(print::MinRadiusQuery),
@@ -3180,6 +3181,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             }
             Query::CamToolBodies(query) => self.cam_tool_bodies_json(&query.setup)?,
             Query::CamTable(query) => self.cam_table_json(&query.setup)?,
+            Query::CamFixtures(query) => self.cam_fixtures_json(&query.setup)?,
             // Minimum Radius (mitcad#2518).
             Query::MinRadiusAnalysis(query) => self.min_radius_analysis_json(&query)?,
             // Construction sets (mitcad#2514).

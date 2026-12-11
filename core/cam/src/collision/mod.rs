@@ -44,6 +44,7 @@
 //! line in the posted program ([`CollisionReport::set_lines`]) and the tip's
 //! position `at` (work coordinates).
 
+pub mod fixtures;
 mod gjk;
 #[cfg(test)]
 mod tests;
