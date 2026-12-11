@@ -73,6 +73,13 @@ pub struct Program {
     /// program without them keeps its fingerprint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual: Vec<crate::turning::ManualBlock>,
+    /// The safety checks the program failed when the user writes it
+    /// anyway (the post gate): each a line in words, written after the
+    /// notice that CAM is highly experimental ([`crate::post::checks_notice`]).
+    /// Kept only when there are some, so that a program without them keeps
+    /// its fingerprint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_checks: Vec<String>,
 }
 
 impl Program {
@@ -83,6 +90,7 @@ impl Program {
             safe_z,
             operations: Vec::new(),
             manual: Vec::new(),
+            failed_checks: Vec::new(),
         }
     }
 

@@ -114,6 +114,8 @@ mod sort;
 mod fixture_library;
 mod fixtures;
 mod holes;
+// Post Process holds a program Simulate finds problems in (H8).
+mod post_gate;
 
 /// A setup's work coordinates and stock at the timeline marker.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -4234,12 +4236,19 @@ impl<K: Kernel> Document<K> {
     /// `selection` in the result and no `compare` or `record` (the
     /// setup's program last posted is the whole one). Every operation
     /// named is the whole program.
+    ///
+    /// With `gate.check` a milling program is checked first as Simulate
+    /// checks it (the post gate, H8, `post_gate`): with problems,
+    /// `{blocked, message, checks}` and no text, unless
+    /// `gate.write_anyway`; then the text lists them at its start and the
+    /// answer has `checks`. Without either, written as before.
     pub fn cam_post_json(
         &self,
         setup: &SetupRef,
         dialect: Option<&str>,
         units: Option<engine::Units>,
         operations: Option<&[u32]>,
+        gate: &crate::cam::simulate::PostGate,
     ) -> Result<Value, ModelError> {
         let index = self.cam_setup_index(setup)?;
         let selection = PostSelection::of(&self.state.cam.setups[index], operations)?;
@@ -4268,6 +4277,18 @@ impl<K: Kernel> Document<K> {
         if let Some(selection) = &selection {
             program.name = selection.name.clone();
         }
+        // The post gate (H8), when asked (Post Process asks): held while
+        // Simulate finds problems, unless written anyway with them listed
+        // at its start.
+        let checks = if gate.check || gate.write_anyway {
+            self.cam_post_checks(&SetupRef::Id(setup.id), only, gate)?
+        } else {
+            Vec::new()
+        };
+        if !checks.is_empty() && !gate.write_anyway {
+            return Ok(post_gate::blocked_json(checks));
+        }
+        program.failed_checks = post_gate::failed_checks(&checks);
         let mut settings = Self::cam_post_settings(setup);
         if let Some(units) = units {
             settings.units = units;
@@ -4334,6 +4355,10 @@ impl<K: Kernel> Document<K> {
         }
         if let Some(selection) = &selection {
             selection.mark(&mut value);
+        }
+        // Written anyway (H8): the problems it was written with.
+        if !checks.is_empty() {
+            value["checks"] = json!(checks);
         }
         Ok(value)
     }

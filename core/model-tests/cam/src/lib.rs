@@ -183,6 +183,8 @@ mod milling_tool_kinds_tests;
 // material, and `cam_cutting_calculate`.
 mod cutting_calculator_tests;
 mod playback_tests;
+// The post gate (H8).
+mod post_gate_h8_tests;
 // A Contour's Entry Positions, lead kinds and Lead-Out (LK5a).
 mod entry_positions_tests;
 mod timeline_tests;

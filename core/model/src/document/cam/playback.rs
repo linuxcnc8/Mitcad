@@ -300,6 +300,62 @@ fn computed_ids(operations: impl Iterator<Item = (u32, bool)>) -> Vec<u32> {
 impl<K: Kernel> Document<K> {
     /// The `cam_playback` query (the module's documentation).
     pub fn cam_playback_json(&self, query: &PlaybackQuery) -> Result<Value, ModelError> {
+        self.with_playback_session(query, |session| {
+            let moves = session.playing.moves();
+            let at = query.at.unwrap_or(PlaybackAt {
+                done: moves,
+                fraction: 0.0,
+            });
+            let continued = query.session == Some(session.id) && session.playing.shown();
+            let mut answer = if continued {
+                json!({"session": session.id, "full": false})
+            } else {
+                let mut answer = session.header.clone();
+                answer["session"] = json!(session.id);
+                answer["full"] = json!(true);
+                answer
+            };
+            let tip = session.playing.answer(at, continued, &mut answer);
+            if let Playing::Mill {
+                shown: Some(stock),
+                compared,
+                ..
+            } = &mut session.playing
+            {
+                match &query.compare {
+                    Some(asked) => answer["compare"] = compared.answer(asked, stock, continued),
+                    None => compared.forget_sent(),
+                }
+            }
+            answer["at"] =
+                json!({"done": at.done.min(moves), "fraction": at.fraction.clamp(0.0, 1.0)});
+            answer["tip"] = json!(tip);
+            answer
+        })
+    }
+
+    /// The problems the playback of `query` finds (simulation S5), as
+    /// `cam_playback` gives them, without the stock: for the post gate,
+    /// from the session Simulate keeps when it asks the same.
+    pub(super) fn cam_playback_problems(
+        &self,
+        query: &PlaybackQuery,
+    ) -> Result<Vec<Value>, ModelError> {
+        self.with_playback_session(query, |session| {
+            session.header["problems"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+    }
+
+    /// `f` on the model's playback session for `query`: the one it keeps,
+    /// or a new one when that is for something else.
+    fn with_playback_session<R>(
+        &self,
+        query: &PlaybackQuery,
+        f: impl FnOnce(&mut Session) -> R,
+    ) -> Result<R, ModelError> {
         let index = self.cam_setup_index(&query.setup)?;
         let setup = &self.state.cam.setups[index];
         let lathe = self.cam_on_lathe(setup);
@@ -347,35 +403,7 @@ impl<K: Kernel> Document<K> {
             });
         }
         let session = slot.as_mut().expect("a session was just made");
-        let moves = session.playing.moves();
-        let at = query.at.unwrap_or(PlaybackAt {
-            done: moves,
-            fraction: 0.0,
-        });
-        let continued = query.session == Some(session.id) && session.playing.shown();
-        let mut answer = if continued {
-            json!({"session": session.id, "full": false})
-        } else {
-            let mut answer = session.header.clone();
-            answer["session"] = json!(session.id);
-            answer["full"] = json!(true);
-            answer
-        };
-        let tip = session.playing.answer(at, continued, &mut answer);
-        if let Playing::Mill {
-            shown: Some(stock),
-            compared,
-            ..
-        } = &mut session.playing
-        {
-            match &query.compare {
-                Some(asked) => answer["compare"] = compared.answer(asked, stock, continued),
-                None => compared.forget_sent(),
-            }
-        }
-        answer["at"] = json!({"done": at.done.min(moves), "fraction": at.fraction.clamp(0.0, 1.0)});
-        answer["tip"] = json!(tip);
-        Ok(answer)
+        Ok(f(session))
     }
 
     /// A new session: the setup's program cut to its end with keyframes.

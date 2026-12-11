@@ -420,6 +420,72 @@ pub const EXPERIMENTAL_NOTICE: &[&str] = &[
     "feed, with a hand on the emergency stop, before cutting.",
 ];
 
+/// The most lines [`checks_notice`] gives the checks, the heading and the
+/// count of those left out included.
+pub const MAX_CHECK_LINES: usize = 24;
+
+/// The width the lines of [`checks_notice`] are wrapped to.
+const CHECK_LINE_WIDTH: usize = 60;
+
+/// The lines a program written in spite of failed safety checks starts
+/// with, after the [`EXPERIMENTAL_NOTICE`] (the post gate): a heading,
+/// then each check, wrapped, at most [`MAX_CHECK_LINES`] in all. Written
+/// even when comments are off. As the notice: nothing a controller acts on
+/// in a comment and no line starting with a command word, so each check
+/// starts with a dash and loses `;` and `%`. None without checks.
+pub fn checks_notice(checks: &[String]) -> Vec<String> {
+    if checks.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![
+        "WARNING: written although these safety checks failed.".to_owned(),
+        "Find each in Simulate before running this program.".to_owned(),
+    ];
+    let room = MAX_CHECK_LINES - lines.len() - 1;
+    let mut wrapped: Vec<Vec<String>> = Vec::new();
+    for check in checks {
+        let text: String = check
+            .chars()
+            .map(|c| match c {
+                ';' | '%' | '?' | '~' | '!' => ' ',
+                '(' => '[',
+                ')' => ']',
+                c if c.is_ascii() && !c.is_ascii_control() => c,
+                _ => ' ',
+            })
+            .collect();
+        let mut rows = Vec::new();
+        let mut row = String::from("-");
+        for word in text.split_whitespace() {
+            if row.len() + 1 + word.len() > CHECK_LINE_WIDTH && row.len() > 2 {
+                rows.push(std::mem::replace(&mut row, String::from(" ")));
+            }
+            row.push(' ');
+            row.push_str(word);
+        }
+        rows.push(row);
+        wrapped.push(rows);
+    }
+    let mut used = 0;
+    let mut shown = 0;
+    for rows in &wrapped {
+        let last = shown + 1 == wrapped.len();
+        let left = if last { room + 1 } else { room };
+        if used + rows.len() > left {
+            break;
+        }
+        used += rows.len();
+        shown += 1;
+    }
+    for rows in &wrapped[..shown] {
+        lines.extend(rows.iter().cloned());
+    }
+    if shown < wrapped.len() {
+        lines.push(format!("- and {} more.", wrapped.len() - shown));
+    }
+    lines
+}
+
 /// The dialect with the id.
 pub fn dialect(id: &str) -> Option<Box<dyn PostProcessor>> {
     dialects().into_iter().find(|d| d.id() == id)
@@ -1241,6 +1307,9 @@ fn write(
     dialect.start(&mut out);
     for line in EXPERIMENTAL_NOTICE {
         out.notice(line);
+    }
+    for line in checks_notice(&program.failed_checks) {
+        out.notice(&line);
     }
     out.comment(&program.name);
     for t in program.tools() {

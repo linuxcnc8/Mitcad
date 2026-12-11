@@ -1664,3 +1664,82 @@ fn millenniumos_cycle_lines_stand_for_their_moves() {
         "{plain}"
     );
 }
+
+#[test]
+fn a_program_written_anyway_lists_its_failed_checks_after_the_notice() {
+    let checks = vec![
+        "Pocket 1, move 12: a rapid move cuts 2.5 mm into the stock (at X10 Y5).".to_owned(),
+        "Contour 2; the holder touches the stock! 100% sure?".to_owned(),
+    ];
+    for d in dialects() {
+        for comments in [true, false] {
+            let settings = PostSettings {
+                comments,
+                ..PostSettings::default()
+            };
+            let clean = post(&program_for(d.id()), d.as_ref(), &settings, None).unwrap();
+            let mut program = program_for(d.id());
+            program.failed_checks = checks.clone();
+            let g = post(&program, d.as_ref(), &settings, None).unwrap();
+            let notice = match d.comment_style() {
+                CommentStyle::Parentheses => NOTICE,
+                CommentStyle::Semicolon => NOTICE_SEMICOLON,
+            };
+            let at = g.find(notice).unwrap() + notice.len() + 1;
+            let added: Vec<&str> = g[at..].lines().take(5).collect();
+            let wrap = |t: &str| match d.comment_style() {
+                CommentStyle::Parentheses => format!("({t})"),
+                CommentStyle::Semicolon => format!("; {t}"),
+            };
+            assert_eq!(
+                added,
+                [
+                    wrap("WARNING: written although these safety checks failed."),
+                    wrap("Find each in Simulate before running this program."),
+                    wrap("- Pocket 1, move 12: a rapid move cuts 2.5 mm into the stock"),
+                    wrap("  [at X10 Y5]."),
+                    wrap("- Contour 2 the holder touches the stock 100 sure"),
+                ],
+                "{} comments {comments}",
+                d.id()
+            );
+            // Nothing else changes: the same program without the lines.
+            let mut rest: Vec<&str> = g.lines().collect();
+            let start = rest
+                .iter()
+                .position(|l| l.contains("WARNING: written"))
+                .unwrap();
+            rest.drain(start..start + 5);
+            assert_eq!(rest.join("\n") + "\n", clean, "{}", d.id());
+        }
+    }
+}
+
+#[test]
+fn the_failed_checks_notice_is_short_and_safe() {
+    assert!(checks_notice(&[]).is_empty());
+    // Many checks: at most MAX_CHECK_LINES lines, the rest counted.
+    let many: Vec<String> = (1..=40)
+        .map(|k| format!("Pocket {k}, move 3: the holder touches the stock."))
+        .collect();
+    let lines = checks_notice(&many);
+    assert_eq!(lines.len(), MAX_CHECK_LINES);
+    assert_eq!(lines.last().unwrap(), "- and 19 more.");
+    // Exactly as many as fit: no count line.
+    let fit: Vec<String> = many[..MAX_CHECK_LINES - 2].to_vec();
+    let lines = checks_notice(&fit);
+    assert_eq!(lines.len(), MAX_CHECK_LINES);
+    assert!(lines.last().unwrap().starts_with("- Pocket 22"));
+    let out = Output::new(&PostSettings::default(), CommentStyle::Parentheses);
+    for line in checks_notice(&["MSG, (probe) ; 50% ~ ! ? é".to_owned(), "x".repeat(70)]) {
+        assert!(
+            !line.contains(['?', '~', '!', '(', ')', ';', '%']),
+            "{line}"
+        );
+        assert_eq!(out.clean(&line), line);
+        let upper = line.to_ascii_uppercase();
+        for word in ["MSG", "DEBUG", "PRINT", "LOG", "PROBE"] {
+            assert!(!upper.starts_with(word), "{line}");
+        }
+    }
+}

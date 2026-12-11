@@ -15,6 +15,7 @@ use super::dispatch::named_enum;
 use mitcad_model::Document;
 use mitcad_model::cam::engine::{self, Units};
 use mitcad_model::cam::library::{CamLibrary, EXAMPLES};
+use mitcad_model::cam::simulate::PostGate;
 use mitcad_model::cam::tool_files::ToolRenumber;
 use mitcad_model::cam::tool_library::{CribToolRef, LibraryToolRef};
 use mitcad_model::cam::{
@@ -438,6 +439,20 @@ pub(super) struct PostQuery {
     /// setup when left out.
     #[serde(default)]
     operations: Option<Vec<u32>>,
+    /// Checked first as Simulate checks it (the post gate, H8): with
+    /// problems, not written (`blocked`, `checks`). Post Process asks.
+    #[serde(default)]
+    check: bool,
+    /// Written although Simulate finds problems in it (checked too): they
+    /// are listed at the program's start. Never the default.
+    #[serde(default)]
+    write_anyway: bool,
+    /// The grid it is checked on (mm), as `cam_playback`'s.
+    #[serde(default)]
+    resolution: Option<f64>,
+    /// The most nodes of that grid, as `cam_playback`'s.
+    #[serde(default)]
+    max_nodes: Option<usize>,
 }
 
 /// The `cam_timeline` query: a milling setup's moves with their times.
@@ -1134,6 +1149,12 @@ pub(super) fn post<K: Kernel>(doc: &Document<K>, query: &PostQuery) -> Result<Va
         query.dialect.as_deref(),
         query.units,
         query.operations.as_deref(),
+        &PostGate {
+            check: query.check,
+            write_anyway: query.write_anyway,
+            resolution: query.resolution,
+            max_nodes: query.max_nodes,
+        },
     )?)
 }
 

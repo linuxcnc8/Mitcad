@@ -1706,6 +1706,42 @@ what it writes updates its copy in `my_post::mill::template_of` (or
 fails until it does, and posts of your own saved before keep what they
 wrote.
 
+### The post gate
+
+Post Process checks a milling program before it writes it (hole-making
+plan H8): `cam_post` with `check` runs the problems Simulate finds
+(simulation S5, "Simulation playback") on the program as posted, some
+operations from the stock the earlier ones leave, on the grid Simulate's
+Stock Detail asks (`resolution`, `max_nodes`). Every problem holds it: a
+rapid move into the stock, a cut into the part, the shank, holder or
+spindle into the stock, the tool into a fixture, a move past the travel or
+into a keep-out zone, a spindle speed or feed beyond the machine, a rapid
+that cuts when its operation runs on its own. Held, nothing is written: the
+answer is `{blocked: true, message, checks}` (the problems as
+`cam_playback` gives them), no `text`. Post Process lists them with **Show
+in Simulate** (the player at the first problem), **Write Anyway…** (asked a
+second time) and Cancel.
+
+`write_anyway` writes it all the same (and checks it, `check` or not): the
+answer has `checks`, and the program lists them after the experimental
+notice, written even when comments are off (`checks_notice`):
+
+```
+(WARNING: written although these safety checks failed.)
+(Find each in Simulate before running this program.)
+(- Facing 1: the tool cuts into the part, 1.50 mm deep, moves 18 to
+  30.)
+```
+
+each check after a dash, wrapped at 60 characters, at most 24 lines with
+the count of those left out, without `;`, `%` or grbl's realtime
+characters. A program without problems is written as before, to the byte.
+Without `check` (scripts, the command line), written as before without the
+check. Lathe programs are not checked yet. Code:
+`core/model/src/document/cam/post_gate.rs`, `core/cam/src/post/mod.rs`
+(`checks_notice`). Tests: `core/model-tests/cam/src/post_gate_h8_tests.rs`,
+`core/cam/src/post/tests.rs`, `tools/ui-cam-post-gate-test.sh`.
+
 ### Posts of your own
 
 mitcad#2838 (GitHub mitcad/Mitcad#895): a post the user trusts stays as

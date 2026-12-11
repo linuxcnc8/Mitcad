@@ -1099,6 +1099,7 @@ pub fn rapid_cuts_alone(program: &Program, stock: &HeightMap) -> Vec<RapidCut> {
             safe_z: program.safe_z,
             operations: vec![op.clone()],
             manual: Vec::new(),
+            failed_checks: Vec::new(),
         };
         simulate(&one, stock.clone(), None, |_, _| {})
             .rapid_cuts

@@ -37673,3 +37673,16 @@ kept, another version, saved and opened without a read; bound to a
 parameter of the design that widens; as a design of two parts, joined by
 the hinge, driven to 90° and refused at 120°, undone in one step; with
 options, the options' limit; a part alone without the hinge).
+
+## CAM: the post gate (H8)
+
+`cam_post` takes `check` (true: a milling program is checked first as
+Simulate checks it, on the grid of `resolution` and `max_nodes` as
+`cam_playback`'s), and `write_anyway`. Checked with problems: `{blocked:
+true, message, checks}`, no `text` ("Not written: Simulate finds a problem
+in this program. Fix it, or write it anyway."), `checks` as
+`cam_playback`'s `problems`. With `write_anyway` (checked whether or not
+`check` is given): written, with `checks` in the answer and the program
+listing them after the experimental notice (docs/cam.md "The post gate").
+Neither: written as before. Lathe setups are not checked. Tests:
+`core/model-tests/cam/src/post_gate_h8_tests.rs`.

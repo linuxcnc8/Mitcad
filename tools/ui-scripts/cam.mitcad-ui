@@ -210,7 +210,8 @@ focus-widget camPlayerSlider
 key Escape
 wait-log '^CAM simulate closed$'
 
-# 6. Post Process… to grbl in millimeters.
+# 6. Post Process… to grbl in millimeters. The pocket and the drill cut
+# into the block, which has neither (the post gate, H8): written anyway.
 mark
 command make.cam_post
 focus-dialog '^Post Process$'
@@ -218,12 +219,19 @@ wait-log '^CAM post dialog: the notice that CAM is highly experimental is shown$
 wait-log '^CAM post dialog: setup Setup 1, grbl, millimetres$'
 qt-choice camPostDialect 'grbl'
 button '^Post'
+wait-log '^CAM post held: Setup 1, 2 problem[(]s[)]: Pocket 1: the tool cuts into the part.* [|] Drill 1: the tool cuts into the part' 60
+focus-dialog '^Post Process$'
+button '.*' camPostHeldWrite
+focus-dialog '^Write Anyway$'
+button '^Yes$'
+wait-log '^CAM post held: written anyway$'
 focus-dialog '^Save G-code$'
 focus-widget fileNameEdit
 key Ctrl+a
 type "${MITCAD_TEST_WORK}/setup1.nc"
 key Return
 wait-log '^CAM post written: .*setup1[.]nc: grbl, millimetres, [1-9][0-9]* lines$' 30
+wait-log '^CAM post written anyway: 2 problem[(]s[)] listed at its start$'
 expect-file "${MITCAD_TEST_WORK}/setup1.nc"
 
 # 7. Machines and Tools…: a 3 mm flat end mill added as tool 3.

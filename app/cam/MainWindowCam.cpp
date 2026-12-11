@@ -54,6 +54,7 @@
 #include <QLineEdit>
 #include <QList>
 #include <QLocale>
+#include <QMessageBox>
 #include <QPalette>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -76,6 +77,7 @@
 #include "../framework/Dialogs.hpp"
 #include "../framework/FitToScreen.hpp"
 #include "../framework/ModelMessages.hpp"
+#include "../framework/ModelWorker.hpp"
 #include "../framework/NoticeLevel.hpp"
 #include "../framework/NoticePlaces.hpp"
 #include "../framework/UserText.hpp"
@@ -2776,6 +2778,81 @@ bool confirmChangedProgram(QWidget* parent, const QString& setupName, const QJso
   qInfo().noquote() << QStringLiteral("CAM post compare: %1").arg(write ? QStringLiteral("written anyway")
                                                                          : QStringLiteral("cancelled"));
   return write;
+}
+
+// What the user chose when the post gate (H8) held a program.
+enum class HeldProgram { Cancel, Show, WriteAnyway };
+
+// The post gate (hole-making plan H8): the program of the setup was not
+// written, as Simulate finds problems in it. The problems in words, then
+// Show in Simulate, Write Anyway (asked a second time) or Cancel.
+HeldProgram askHeldProgram(QWidget* parent, const QString& setupName, const QJsonObject& posted) {
+  const QJsonArray checks = posted.value(QStringLiteral("checks")).toArray();
+  QDialog dialog(parent);
+  dialog.setObjectName(QStringLiteral("camPostHeld"));
+  dialog.setWindowTitle(MainWindow::tr("Post Process"));
+  auto* notice = new QLabel(noticeLevelText(
+      NoticeLevel::Warning,
+      MainWindow::tr("Did not write the program of %1: Simulate finds %n problem(s) in it. Fix them, or write "
+                     "it anyway with the problems listed at its start.",
+                     nullptr, static_cast<int>(checks.size()))
+          .arg(setupName)));
+  notice->setObjectName(QStringLiteral("camPostHeldNotice"));
+  notice->setWordWrap(true);
+  notice->setMargin(8);
+  notice->setAutoFillBackground(true);
+  QPalette palette = notice->palette();
+  palette.setColor(QPalette::Window, noticeFill(NoticeLevel::Warning, palette));
+  notice->setPalette(palette);
+  QStringList rows;
+  for (const QJsonValue& check : checks) {
+    rows << modelMessage(str(check.toObject(), "message"));
+  }
+  auto* list = new QPlainTextEdit(rows.join(QLatin1Char('\n')));
+  list->setObjectName(QStringLiteral("camPostHeldProblems"));
+  list->setReadOnly(true);
+  list->setMinimumSize(520, 160);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+  auto* show = buttons->addButton(MainWindow::tr("Show in Simulate"), QDialogButtonBox::AcceptRole);
+  show->setObjectName(QStringLiteral("camPostHeldShow"));
+  show->setToolTip(MainWindow::tr("Simulate the program at its first problem"));
+  show->setDefault(true);
+  auto* anyway = buttons->addButton(MainWindow::tr("Write Anyway…"), QDialogButtonBox::DestructiveRole);
+  anyway->setObjectName(QStringLiteral("camPostHeldWrite"));
+  anyway->setToolTip(MainWindow::tr("Write the program with its problems listed at its start"));
+  HeldProgram choice = HeldProgram::Cancel;
+  QObject::connect(show, &QPushButton::clicked, &dialog, [&dialog, &choice] {
+    choice = HeldProgram::Show;
+    dialog.accept();
+  });
+  QObject::connect(anyway, &QPushButton::clicked, &dialog, [&dialog, &choice, &setupName, &checks] {
+    // A second, deliberate yes.
+    if (sheetQuestion(&dialog, MainWindow::tr("Write Anyway"),
+                      MainWindow::tr("Write the program of %1 with %n problem(s)? Check each in Simulate before "
+                                     "it runs.",
+                                     nullptr, static_cast<int>(checks.size()))
+                          .arg(setupName),
+                      QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes) {
+      choice = HeldProgram::WriteAnyway;
+      dialog.accept();
+    }
+  });
+  QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  auto* layout = new QVBoxLayout(&dialog);
+  layout->addWidget(notice);
+  layout->addWidget(list, 1);
+  layout->addWidget(buttons);
+  qInfo().noquote() << QStringLiteral("CAM post held: %1, %2 problem(s): %3")
+                           .arg(setupName)
+                           .arg(checks.size())
+                           .arg(rows.join(QStringLiteral(" | ")));
+  prepareModal(&dialog);
+  execDialog(&dialog);
+  qInfo().noquote() << QStringLiteral("CAM post held: %1")
+                           .arg(choice == HeldProgram::Show          ? QStringLiteral("show in simulate")
+                                : choice == HeldProgram::WriteAnyway ? QStringLiteral("written anyway")
+                                                                     : QStringLiteral("cancelled"));
+  return choice;
 }
 
 } // namespace
@@ -6237,15 +6314,61 @@ void MainWindow::postProcessCam(int setup, const QList<int>& operations) {
     }
     asked.insert(QStringLiteral("operations"), ids);
   }
+  // Checked on Simulate's grid (Stock Detail), so that the post gate (H8)
+  // finds what Simulate shows, and from its session when it was just
+  // simulated.
+  const CamPlayerDock::StockDetail detail = CamPlayerDock::stockDetail();
+  asked.insert(QStringLiteral("check"), true);
+  asked.insert(QStringLiteral("max_nodes"), CamPlayerDock::stockNodes(detail));
+  if (CamPlayerDock::stockResolution(detail) > 0.0) {
+    asked.insert(QStringLiteral("resolution"), CamPlayerDock::stockResolution(detail));
+  }
   QJsonObject posted;
-  try {
-    posted = query(asked).toObject();
-  } catch (const std::exception& e) {
-    const QString error = QString::fromUtf8(e.what());
-    qInfo().noquote() << QStringLiteral("CAM post refused: %1").arg(error);
-    sheetWarning(this, tr("Post Process"),
-                 tr("Could not write the program of %1:\n%2").arg(setupName, modelMessage(userText(error))));
+  // The program, checked as Simulate checks it, in a job that shows its
+  // progress and can be canceled; false when nothing is to be written.
+  const auto post = [this, &posted, &asked, &setupName] {
+    try {
+      posted = jobQuery(asked, tr("Checking the program of %1").arg(setupName));
+    } catch (const ComputationCancelled&) {
+      qInfo().noquote() << QStringLiteral("CAM post cancelled: %1").arg(setupName);
+      showHint(tr("Post Process was canceled."));
+      return false;
+    } catch (const std::exception& e) {
+      const QString error = QString::fromUtf8(e.what());
+      qInfo().noquote() << QStringLiteral("CAM post refused: %1").arg(error);
+      sheetWarning(this, tr("Post Process"),
+                   tr("Could not write the program of %1:\n%2").arg(setupName, modelMessage(userText(error))));
+      return false;
+    }
+    return true;
+  };
+  if (!post()) {
     return;
+  }
+  // Problems Simulate finds hold the program (H8): shown, or written only
+  // when the user says so twice.
+  if (posted.value(QStringLiteral("blocked")).toBool()) {
+    switch (askHeldProgram(this, setupName, posted)) {
+    case HeldProgram::Cancel:
+      showStatus(tr("Did not write the program of %1.").arg(setupName), NoticeLevel::Information);
+      return;
+    case HeldProgram::Show:
+      simulateCam(id, operations, false);
+      if (m_camPlayer != nullptr && !m_camPlayer->problems().empty()) {
+        const cam::PlayerProblem& first = m_camPlayer->problems().front();
+        m_camPlayer->setTime(first.time);
+        qInfo().noquote() << QStringLiteral("CAM post held: Simulate at the first problem, %1 s: %2")
+                                 .arg(first.time, 0, 'f', 1)
+                                 .arg(first.message);
+      }
+      return;
+    case HeldProgram::WriteAnyway:
+      asked.insert(QStringLiteral("write_anyway"), true);
+      if (!post()) {
+        return;
+      }
+      break;
+    }
   }
   // A repeat post that writes the same program differently, from the same
   // toolpaths and choices (mitcad#2838): its changed lines first, written
@@ -6307,6 +6430,17 @@ void MainWindow::postProcessCam(int setup, const QList<int>& operations) {
   }
   // Manual G-code in it (mitcad#2506): the status says it was not checked.
   const int manual = static_cast<int>(posted.value(QStringLiteral("manual")).toArray().size());
+  // Written anyway (H8): with how many problems, a warning.
+  const int failed = static_cast<int>(posted.value(QStringLiteral("checks")).toArray().size());
+  if (failed > 0) {
+    qInfo().noquote() << QStringLiteral("CAM post written anyway: %1 problem(s) listed at its start").arg(failed);
+    showStatus(tr("Wrote the program of %1 to %2 with %n problem(s) listed at its start. Check each in Simulate "
+                  "before it runs.",
+                  nullptr, failed)
+                   .arg(setupName, QDir::toNativeSeparators(path)),
+               NoticeLevel::Warning);
+    return;
+  }
   if (manual > 0) {
     qInfo().noquote() << QStringLiteral("CAM post: %1 manual G-code block(s), not simulated or read back").arg(manual);
     showStatus(tr("Wrote the program of %1 to %2. Its manual G-code is neither simulated nor read back.")

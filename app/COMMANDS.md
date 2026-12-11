@@ -11631,6 +11631,19 @@ first run is made without stock, at a low feed, with a hand on the
 emergency stop. Post Process… says so before the file is written, and
 every program starts with the same notice as comments.
 
+**The post gate** (hole-making plan H8, docs/cam.md "The post gate"):
+Post Process… checks a milling program as Simulate does, on Simulate's
+Stock Detail, in a job that shows its progress ("Checking the program of
+Setup 1") and can be canceled. With problems it writes nothing and shows
+them (`camPostHeld`: the problems in `camPostHeldProblems`, **Show in
+Simulate** `camPostHeldShow` plays the program at its first problem,
+**Write Anyway…** `camPostHeldWrite` asks a second time, "Write
+Anyway", then writes the program with the problems listed at its start,
+a warning in the status; Cancel). The log: `CAM post held: Setup 1, 1
+problem(s): …`, `CAM post held: cancelled | show in simulate | written
+anyway`, `CAM post held: Simulate at the first problem, 2.4 s: …`, `CAM
+post written anyway: 1 problem(s) listed at its start`.
+
 - **Panels.** New Setup and the operations are application panels
   (`CommandDef::accept`): their inputs are picked and typed as a
   feature's, `build` checks them (its failure is the panel's message,
