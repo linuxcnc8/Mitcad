@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The machine's table (docs/cam.md, "The machine's table"): a T-slot
-//! table, a plate with a grid of holes or a router's bed, with its size
+//! table, a plate with a grid of holes, a router's bed or the shape of a
+//! part file, with its size
 //! and, when known, where it is on the machine. It is drawn under the
 //! stock in Simulate; nothing is checked against it.
 //!
@@ -21,8 +22,23 @@ const MAX_HOLES: usize = 10_000;
 /// The most T-slots a table may have.
 const MAX_SLOTS: u32 = 100;
 
+/// The most triangles a part's table may have.
+pub const MAX_PART_TRIANGLES: usize = 60_000;
+/// A face this near to level is the table's top (its normal's Z).
+const LEVEL: f64 = 0.9999;
+/// Level faces this close in height are one top (mm).
+const SAME_HEIGHT: f64 = 0.01;
+
+/// A part's mesh as files keep it: the vertices' little-endian f32 and the
+/// triangles' u32, each base64 (the model packs and reads them).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PackedMesh {
+    pub vertices: String,
+    pub triangles: String,
+}
+
 /// What kind of table it is.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TableKind {
     /// T-slots along X, in the middle of the table's depth.
@@ -48,6 +64,13 @@ pub enum TableKind {
     },
     /// A flat bed (a router's).
     Bed,
+    /// The shape of a part file, in the table's coordinates: its top at
+    /// Z0, the top's front left corner at the origin.
+    Part {
+        /// The file's name (shown, not read).
+        file: String,
+        mesh: PackedMesh,
+    },
 }
 
 impl TableKind {
@@ -57,12 +80,13 @@ impl TableKind {
             TableKind::TSlot { .. } => "t_slot",
             TableKind::GridPlate { .. } => "grid_plate",
             TableKind::Bed => "bed",
+            TableKind::Part { .. } => "part",
         }
     }
 }
 
 /// A machine's table.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Table {
     /// Along X, along Y and the thickness (mm).
     pub size: P3,
@@ -72,6 +96,97 @@ pub struct Table {
     /// line would touch it. None: not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<P3>,
+}
+
+/// The way that is up in a part file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartUp {
+    #[default]
+    Z,
+    Y,
+    X,
+}
+
+/// A triangle looking straight up: its height, area and corners.
+type LevelFace = (f64, f64, [P3; 3]);
+
+/// A table's shape from a part's mesh: the vertices turned so that `up` is
+/// Z and moved into the table's coordinates, and the table's size. The top
+/// is the height with the most flat area facing up, so that stops or a vise
+/// left on the table do not count; the size along X and Y is that top's,
+/// the thickness from it down to the part's lowest point.
+pub fn table_from_mesh(
+    vertices: &[P3],
+    triangles: &[[u32; 3]],
+    up: PartUp,
+) -> Result<(P3, Vec<P3>), CamError> {
+    let no = |why: &str| Err(CamError::new(why.to_owned()));
+    if triangles.len() > MAX_PART_TRIANGLES {
+        return no(
+            "The part has too much detail for a table: take the small screws, threads and texts out of it.",
+        );
+    }
+    let turned: Vec<P3> = vertices
+        .iter()
+        .map(|&[x, y, z]| match up {
+            PartUp::Z => [x, y, z],
+            PartUp::Y => [x, -z, y],
+            PartUp::X => [y, z, x],
+        })
+        .collect();
+    let mut level: Vec<LevelFace> = Vec::new();
+    for t in triangles {
+        let mut p = [[0.0; 3]; 3];
+        for (corner, &i) in p.iter_mut().zip(t) {
+            match turned.get(i as usize) {
+                Some(v) if v.iter().all(|c| c.is_finite()) => *corner = *v,
+                _ => return no("The part's shape cannot be read."),
+            }
+        }
+        let [u, w] = [1, 2].map(|k| [0, 1, 2].map(|c| p[k][c] - p[0][c]));
+        let n = [
+            u[1] * w[2] - u[2] * w[1],
+            u[2] * w[0] - u[0] * w[2],
+            u[0] * w[1] - u[1] * w[0],
+        ];
+        let length = n.iter().map(|c| c * c).sum::<f64>().sqrt();
+        if length > 0.0 && n[2] >= LEVEL * length {
+            level.push((p[0][2], length / 2.0, p));
+        }
+    }
+    level.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The heights with their areas; of equal ones the higher.
+    let mut best: Option<(f64, &[LevelFace])> = None;
+    for group in level.chunk_by(|a, b| b.0 - a.0 <= SAME_HEIGHT) {
+        let area: f64 = group.iter().map(|f| f.1).sum();
+        if best.is_none_or(|(most, _)| area >= most * (1.0 - 1e-9)) {
+            best = Some((area, group));
+        }
+    }
+    let Some((_, top)) = best else {
+        return no(
+            "The part has no flat face looking up to be the table's top: choose which way is up in the file.",
+        );
+    };
+    let height = top.last().map_or(0.0, |f| f.0);
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for p in top.iter().flat_map(|f| f.2) {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let lowest = turned.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    let size = [hi[0] - lo[0], hi[1] - lo[1], height - lowest];
+    if !size.iter().all(|s| *s > 0.0 && *s <= MAX_SIZE) {
+        return no("The part is no table: it has no length, width or thickness, or is over 20 m.");
+    }
+    let moved = turned
+        .iter()
+        .map(|p| [p[0] - lo[0], p[1] - lo[1], p[2] - height])
+        .collect();
+    Ok((size, moved))
 }
 
 /// A hole of a grid plate.
@@ -174,7 +289,7 @@ impl Table {
                     return no("A plate has at most 10000 holes: the spacing is too small.");
                 }
             }
-            TableKind::Bed => {}
+            TableKind::Bed | TableKind::Part { .. } => {}
         }
         Ok(())
     }
@@ -201,8 +316,12 @@ impl Table {
 
     /// The table's material as boxes in its own coordinates: one for a
     /// plate or a bed (its holes are left to [`Self::holes`]), the pieces
-    /// round the slots for a T-slot table.
+    /// round the slots for a T-slot table; none for a part's, which has its
+    /// own shape.
     pub fn boxes(&self) -> Vec<Bounds> {
+        if matches!(self.kind, TableKind::Part { .. }) {
+            return Vec::new();
+        }
         let [x, y, t] = self.size;
         let piece = |y0: f64, y1: f64, z0: f64, z1: f64| Bounds {
             min: [0.0, y0, z0],
@@ -392,9 +511,80 @@ mod tests {
         );
     }
 
+    /// A box's triangles, wound to look out.
+    fn solid(lo: P3, hi: P3, vertices: &mut Vec<P3>, triangles: &mut Vec<[u32; 3]>) {
+        let at = u32::try_from(vertices.len()).unwrap();
+        for k in 0..8 {
+            vertices.push([0, 1, 2].map(|a| if k >> a & 1 == 0 { lo[a] } else { hi[a] }));
+        }
+        for [a, b, c, d] in [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ] {
+            triangles.push([at + a, at + b, at + c]);
+            triangles.push([at + a, at + c, at + d]);
+        }
+    }
+
+    #[test]
+    fn a_parts_top_is_its_largest_level_face_whatever_stands_on_it() {
+        // A table 400 x 200 x 40 away from the origin, a stop 30 high on it
+        // and a narrow foot below.
+        let (mut v, mut t) = (Vec::new(), Vec::new());
+        solid([100.0, 50.0, 10.0], [500.0, 250.0, 50.0], &mut v, &mut t);
+        solid([100.0, 50.0, 50.0], [120.0, 90.0, 80.0], &mut v, &mut t);
+        solid([200.0, 100.0, 0.0], [300.0, 200.0, 10.0], &mut v, &mut t);
+        let (size, moved) = table_from_mesh(&v, &t, PartUp::Z).unwrap();
+        assert_eq!(size, [400.0, 200.0, 50.0]);
+        // The stop stands up from Z0, the corner is the origin.
+        assert_eq!(moved[7], [400.0, 200.0, 0.0]);
+        assert_eq!(moved[15], [20.0, 40.0, 30.0]);
+        // The same part drawn with Y or X up.
+        let y_up: Vec<P3> = v.iter().map(|p| [p[0], p[2], -p[1]]).collect();
+        assert_eq!(
+            table_from_mesh(&y_up, &t, PartUp::Y).unwrap(),
+            (size, moved.clone())
+        );
+        let x_up: Vec<P3> = v.iter().map(|p| [p[2], p[0], p[1]]).collect();
+        assert_eq!(
+            table_from_mesh(&x_up, &t, PartUp::X).unwrap(),
+            (size, moved)
+        );
+    }
+
+    #[test]
+    fn a_part_that_is_no_table_is_refused_in_words() {
+        let refused = |v: &[P3], t: &[[u32; 3]], why: &str| {
+            let said = table_from_mesh(v, t, PartUp::Z).unwrap_err().to_string();
+            assert!(said.contains(why), "{said}");
+        };
+        let flat = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        refused(&flat, &[], "no flat face");
+        refused(&flat, &[[0, 2, 1]], "no flat face");
+        refused(&flat, &[[0, 1, 2]], "no table");
+        refused(&flat, &[[0, 1, 9]], "cannot be read");
+        refused(&flat, &vec![[0, 1, 2]; MAX_PART_TRIANGLES + 1], "too much");
+    }
+
     #[test]
     fn a_table_is_kept_as_written() {
-        for table in [plate(), slots()] {
+        let part = Table {
+            size: [400.0, 200.0, 50.0],
+            kind: TableKind::Part {
+                file: "Table.step".to_owned(),
+                mesh: PackedMesh {
+                    vertices: "AAAA".to_owned(),
+                    triangles: "AAAA".to_owned(),
+                },
+            },
+            position: None,
+        };
+        assert!(part.boxes().is_empty() && part.holes().is_empty());
+        for table in [plate(), slots(), part] {
             let text = serde_json::to_string(&table).unwrap();
             assert!(!text.contains("position"), "{text}");
             assert_eq!(serde_json::from_str::<Table>(&text).unwrap(), table);

@@ -12495,7 +12495,11 @@ every program starts with the same notice as comments.
 - **Table** in **Edit Machine…** (FX1, `camMachineTablePage`; not on a
   lathe): the machine's table, drawn under the stock in Simulate and
   checked against nothing. `camMachineTableKind`: None, T-Slot Table,
-  Grid Plate or Flat Bed, with the rows of its kind: Length X, Width Y
+  Grid Plate, Flat Bed or From a Part File (FX2: **Choose File…**,
+  `camMachineTableChoose`, a MitCad design or a STEP, IGES, STL or OBJ
+  file, and **Up in the File**, `camMachineTableUp`, for the file just
+  chosen; its top's size is shown; logged `CAM machine table from <file>:
+  <x> x <y> x <z> mm`), with the rows of its kind: Length X, Width Y
   and Thickness; Slots, Slot Spacing and Slot Width; or Hole Spacing,
   First Hole X and Y, Hole Diameter and Counterbored holes (its diameter
   and depth). **Position on the machine is known**

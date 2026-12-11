@@ -1964,6 +1964,8 @@ named_enum! {
         "cam_tool_bodies" => CamToolBodies(cam::ToolBodiesQuery),
         "cam_table" => CamTable(cam::TableQuery),
         "cam_fixtures" => CamFixtures(cam::FixturesQuery),
+        // The table a part file makes (FX2).
+        "cam_table_from_file" => CamTableFromFile(cam::TableFromFileQuery),
         // The user's fixture library (FX2).
         "cam_fixture_library" => CamFixtureLibrary(cam::FixtureLibraryQuery),
         // Minimum Radius: the smallest radius of curvature of faces and
@@ -3184,6 +3186,9 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamToolBodies(query) => self.cam_tool_bodies_json(&query.setup)?,
             Query::CamTable(query) => self.cam_table_json(&query.setup)?,
             Query::CamFixtures(query) => self.cam_fixtures_json(&query.setup)?,
+            Query::CamTableFromFile(query) => {
+                self.cam_table_from_file_json(&query.path, query.up)?
+            }
             Query::CamFixtureLibrary(query) => {
                 self.cam_fixture_library_json(query.name.as_deref())?
             }

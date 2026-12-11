@@ -1825,7 +1825,21 @@ void CamMachinesDialog::editMachine() {
   const auto latheYAxis = [lathe, liveTools, yAxis] { return lathe && liveTools->isChecked() && yAxis->isChecked(); };
   tabs->addTab(machineZonesPage(&dialog, zones, lathe, false, latheYAxis), tr("Keep-Out Zones"));
   // The table of a mill or a router (FX1).
-  auto* tablePage = new CamMachineTablePage(body.value(QStringLiteral("table")).toObject());
+  auto* tablePage = new CamMachineTablePage(
+      body.value(QStringLiteral("table")).toObject(), [this](const QString& path, const QString& up, QString* problem) {
+        try {
+          return m_host
+              .query({{QStringLiteral("query"), QStringLiteral("cam_table_from_file")},
+                      {QStringLiteral("path"), path},
+                      {QStringLiteral("up"), up}})
+              .toObject()
+              .value(QStringLiteral("table"))
+              .toObject();
+        } catch (const std::exception& e) {
+          *problem = modelMessage(userText(QString::fromUtf8(e.what())));
+          return QJsonObject();
+        }
+      });
   const int tableTab = tabs->addTab(tablePage, tr("Table"));
   tabs->setTabVisible(tableTab, !lathe);
   // The sub-spindle's page, with the sub-spindle (mitcad#2375), and the

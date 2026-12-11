@@ -22,6 +22,16 @@ export MITCAD_TEST_WORK=$WORK
 export MITCAD_TEST_STEP_MS=100
 "$CLI" run "$here/ui-scripts/cam.json" --save "$WORK/cam.mitcad" > "$WORK/cli.log" 2>&1 ||
   { cat "$WORK/cli.log"; ui_fail "mitcad-cli"; exit 1; }
+# A table part for Choose File…: 300 x 200 x 40 with a stop, drawn Y up.
+cat > "$WORK/table.json" << 'JSON'
+[{"cmd": "add_feature", "def": {"type": "box", "plane": "xy", "corner": [500, 0], "length": 300, "width": 40,
+  "height": 200, "operation": "new_body"}},
+ {"cmd": "add_feature", "def": {"type": "box", "plane": "xy", "corner": [500, 40], "length": 20, "width": 30,
+  "height": 60, "operation": "new_body"}}]
+JSON
+{ "$CLI" run "$WORK/table.json" --save "$WORK/table.mitcad" &&
+  "$CLI" export "$WORK/table.mitcad" "$WORK/my-table.step"; } >> "$WORK/cli.log" 2>&1 ||
+  { cat "$WORK/cli.log"; ui_fail "mitcad-cli: the table's part"; exit 1; }
 mkdir -p "$WORK/cam-library"
 export MITCAD_CAM_LIBRARY_DIR=$WORK/cam-library
 export MITCAD_TEST_INPUT=$here/ui-scripts/cam-machine-table.mitcad-ui

@@ -1304,6 +1304,17 @@ pub(super) struct TableQuery {
     pub(super) setup: SetupRef,
 }
 
+/// The `cam_table_from_file` query (FX2): the machine's table a part file
+/// makes.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TableFromFileQuery {
+    pub(super) path: String,
+    /// The way that is up in the file: `z`, `y` or `x`.
+    #[serde(default)]
+    pub(super) up: engine::table::PartUp,
+}
+
 /// The `cam_fixtures` query (FX2): a setup's fixtures as Simulate draws
 /// them.
 #[derive(Debug, Deserialize)]

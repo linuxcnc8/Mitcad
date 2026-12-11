@@ -2,14 +2,21 @@
 #include "CamMachineTable.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDebug>
+#include <QFileInfo>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSpinBox>
+
+#include "../framework/Dialogs.hpp"
 
 namespace mitcad {
 namespace {
@@ -21,7 +28,8 @@ double kept(const QJsonValue& value, double fallback) { return value.isDouble() 
 
 } // namespace
 
-CamMachineTablePage::CamMachineTablePage(const QJsonObject& table) {
+CamMachineTablePage::CamMachineTablePage(const QJsonObject& table, FromFile fromFile)
+    : m_fromFile(std::move(fromFile)) {
   setObjectName(QStringLiteral("camMachineTablePage"));
   m_form = new QFormLayout(this);
   const auto field = [this](const char* name, const QString& label, double value, const QString& tip = QString()) {
@@ -46,10 +54,37 @@ CamMachineTablePage::CamMachineTablePage(const QJsonObject& table) {
   m_kind->addItem(tr("T-Slot Table"), QStringLiteral("t_slot"));
   m_kind->addItem(tr("Grid Plate"), QStringLiteral("grid_plate"));
   m_kind->addItem(tr("Flat Bed"), QStringLiteral("bed"));
+  m_kind->addItem(tr("From a Part File"), QStringLiteral("part"));
   m_kind->setCurrentIndex(std::max(0, m_kind->findData(table.value(QStringLiteral("kind")).toString())));
   m_kind->setToolTip(tr("What Simulate draws under the stock; toolpaths are not checked against it"));
   m_form->addRow(tr("Table"), m_kind);
   connect(m_kind, &QComboBox::currentIndexChanged, this, [this] { showRows(); });
+  // A part file's own shape (FX2): chosen, which way is up in it.
+  if (table.value(QStringLiteral("kind")).toString() == QStringLiteral("part")) {
+    m_part = table;
+  }
+  m_partRow = new QWidget;
+  auto* part = new QHBoxLayout(m_partRow);
+  part->setContentsMargins(0, 0, 0, 0);
+  m_partLabel = new QLabel;
+  m_partLabel->setObjectName(QStringLiteral("camMachineTablePart"));
+  m_partLabel->setWordWrap(true);
+  part->addWidget(m_partLabel, 1);
+  auto* choose = new QPushButton(tr("Choose File…"));
+  choose->setObjectName(QStringLiteral("camMachineTableChoose"));
+  choose->setToolTip(tr("A MitCad design or a STEP, IGES, STL or OBJ file; its shape is kept with the machine"));
+  choose->setAutoDefault(false);
+  connect(choose, &QPushButton::clicked, this, [this] { choosePart(); });
+  part->addWidget(choose);
+  m_form->addRow(tr("Part"), m_partRow);
+  m_partUp = new QComboBox;
+  m_partUp->setObjectName(QStringLiteral("camMachineTableUp"));
+  m_partUp->addItem(tr("Z"), QStringLiteral("z"));
+  m_partUp->addItem(tr("Y"), QStringLiteral("y"));
+  m_partUp->addItem(tr("X"), QStringLiteral("x"));
+  m_partUp->setToolTip(tr("The axis that points up from the table in the file"));
+  m_form->addRow(tr("Up in the File"), m_partUp);
+  connect(m_partUp, &QComboBox::currentIndexChanged, this, [this] { readPart(); });
   const QJsonArray size = table.value(QStringLiteral("size")).toArray();
   m_size[0] = field("camMachineTableX", tr("Length X"), kept(size.at(0), 900.0));
   m_size[1] = field("camMachineTableY", tr("Width Y"), kept(size.at(1), 400.0));
@@ -82,6 +117,7 @@ CamMachineTablePage::CamMachineTablePage(const QJsonObject& table) {
   const QJsonArray position = table.value(QStringLiteral("position")).toArray();
   m_placed = tick("camMachineTablePlaced", tr("Position on the machine is known"), !position.isEmpty(),
                   tr("Off: Simulate draws the table centered under the stock"));
+  showPart();
   const QString where = tr("Machine coordinates of the top's front left corner, read with no tool");
   m_position[0] = field("camMachineTablePositionX", tr("Corner X"), kept(position.at(0), 0.0), where);
   m_position[1] = field("camMachineTablePositionY", tr("Corner Y"), kept(position.at(1), 0.0), where);
@@ -94,8 +130,12 @@ void CamMachineTablePage::showRows() {
   const bool any = !kind.isEmpty();
   const bool slotted = kind == QStringLiteral("t_slot");
   const bool grid = kind == QStringLiteral("grid_plate");
+  const bool part = kind == QStringLiteral("part");
+  m_form->setRowVisible(m_partRow, part);
+  m_form->setRowVisible(m_partUp, part && !m_partPath.isEmpty());
+  // A part's size is its own.
   for (QLineEdit* edit : m_size) {
-    m_form->setRowVisible(edit, any);
+    m_form->setRowVisible(edit, any && !part);
   }
   m_form->setRowVisible(m_slots, slotted);
   m_form->setRowVisible(m_slotPitch, slotted);
@@ -111,6 +151,48 @@ void CamMachineTablePage::showRows() {
   for (QLineEdit* edit : m_position) {
     m_form->setRowVisible(edit, any && m_placed->isChecked());
   }
+}
+
+void CamMachineTablePage::choosePart() {
+  const QString path = dialogOpenFileName(
+      this, tr("Table from a Part File"), m_partPath.isEmpty() ? QString() : QFileInfo(m_partPath).absolutePath(),
+      tr("Parts (*.mitcad *.step *.stp *.iges *.igs *.brep *.stl *.obj)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  m_partPath = path;
+  readPart();
+  showRows();
+}
+
+void CamMachineTablePage::readPart() {
+  if (m_partPath.isEmpty()) {
+    return;
+  }
+  QString problem;
+  m_part = m_fromFile(m_partPath, m_partUp->currentData().toString(), &problem);
+  if (m_part.isEmpty()) {
+    qWarning().noquote() << QStringLiteral("CAM machine table: no part: %1").arg(problem);
+  } else {
+    const QJsonArray size = m_part.value(QStringLiteral("size")).toArray();
+    qInfo().noquote() << QStringLiteral("CAM machine table from %1: %2 x %3 x %4 mm")
+                             .arg(m_part.value(QStringLiteral("file")).toString())
+                             .arg(size.at(0).toDouble(), 0, 'f', 1)
+                             .arg(size.at(1).toDouble(), 0, 'f', 1)
+                             .arg(size.at(2).toDouble(), 0, 'f', 1);
+  }
+  showPart(problem);
+}
+
+void CamMachineTablePage::showPart(const QString& problem) {
+  if (m_part.isEmpty()) {
+    m_partLabel->setText(problem.isEmpty() ? tr("No file chosen") : problem);
+    return;
+  }
+  const QJsonArray size = m_part.value(QStringLiteral("size")).toArray();
+  const auto shown = [&size](int axis) { return QString::number(size.at(axis).toDouble(), 'f', 1); };
+  m_partLabel->setText(tr("%1: top %2 × %3 mm, %4 mm thick")
+                           .arg(m_part.value(QStringLiteral("file")).toString(), shown(0), shown(1), shown(2)));
 }
 
 bool CamMachineTablePage::read(const Length& length, QJsonObject* table, QString* problem) const {
@@ -132,13 +214,22 @@ bool CamMachineTablePage::read(const Length& length, QJsonObject* table, QString
     return true;
   };
   QJsonObject out{{QStringLiteral("kind"), kind}};
-  QJsonArray size;
-  for (QLineEdit* edit : m_size) {
-    if (!value(edit, false, &size)) {
+  if (kind == QStringLiteral("part")) {
+    if (m_part.isEmpty()) {
+      *problem = tr("Choose the table's part file.");
       return false;
     }
+    out = m_part;
+    out.remove(QStringLiteral("position"));
+  } else {
+    QJsonArray size;
+    for (QLineEdit* edit : m_size) {
+      if (!value(edit, false, &size)) {
+        return false;
+      }
+    }
+    out.insert(QStringLiteral("size"), size);
   }
-  out.insert(QStringLiteral("size"), size);
   if (kind == QStringLiteral("t_slot")) {
     QJsonArray slot;
     if (!value(m_slotPitch, false, &slot) || !value(m_slotWidth, false, &slot)) {

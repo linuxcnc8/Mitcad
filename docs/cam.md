@@ -526,8 +526,18 @@ operations up to date. A lathe has none (refused).
 - **Kind** (`kind`): `t_slot` (`slots` along X in the middle of the
   table, `pitch` between them, `width` of the opening), `grid_plate`
   (`pitch` of the holes, `first` the first hole from the front left
-  corner, `hole_diameter`, optional `counterbore` `[diameter, depth]`) or
-  `bed` (a flat router bed).
+  corner, `hole_diameter`, optional `counterbore` `[diameter, depth]`),
+  `bed` (a flat router bed) or `part` (the shape of a part file, FX2).
+- **From a part file** (`cam_table_from_file`): a MitCad design's visible
+  bodies, or a STEP, IGES, BRep, STL or OBJ file, with the axis that is
+  up in the file (Z, Y or X). The table's top is the height with the most
+  flat area facing up, so stops or a vise left on the table stand above
+  it; its front left corner is the origin and its size is read from it.
+  The shape (`file` its name, `mesh` packed as base64 binary) is kept
+  with the machine, so the file is not needed again and the machine
+  brings it to other designs and libraries. It is meshed for a picture:
+  at most 60,000 triangles, as coarse as 1 mm while it has more than
+  6,000; a part with more detail is refused.
 - **Size** (`size`): length in X, width in Y, thickness.
 - **Holes' names:** a letter for the column from the left and a number
   for the row from the front: A1 is the front left hole, C3 the third

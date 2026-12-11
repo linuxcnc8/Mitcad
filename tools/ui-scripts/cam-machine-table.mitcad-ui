@@ -59,4 +59,41 @@ wait-log '^CAM player at ([0-9.]+) s of \1: end$'
 key Escape
 wait-log '^CAM simulate closed$'
 wait-log '^CAM table overlay: none$'
+
+# A table from a STEP file drawn Y up (FX2): its top is the plate's, the
+# stop stands on it; the file is not asked for again.
+mark
+command make.cam_machines
+focus-dialog '^Machines and Tools$'
+button '.*' camEditMachine
+focus-dialog '^Edit Machine$'
+focus-widget camMachineTabs
+key Right
+key Right
+qt-choice camMachineTableKind 'From a Part File'
+button '.*' camMachineTableChoose
+focus-dialog '^Table from a Part File$'
+focus-widget fileNameEdit
+key ctrl+a
+type "${MITCAD_TEST_WORK}/my-table.step"
+key Return
+wait-log '^CAM machine table from my-table[.]step: '
+focus-dialog '^Edit Machine$'
+qt-choice camMachineTableUp 'Y'
+wait-log '^CAM machine table from my-table[.]step: 300[.]0 x 200[.]0 x 40[.]0 mm$'
+screenshot-dialog ${MITCAD_TEST_WORK}/table-part-page.png
+button '^OK$'
+wait-log '^CAM machine set: router$'
+focus-dialog '^Machines and Tools$'
+key Escape
+wait-log '^CAM machines dialog closed$'
+wait-idle
+expect-no-log 'Facing 1 out_of_date'
+mark
+command make.cam_simulate
+wait-log '^CAM table: part, under_stock, 0 hole\(s\), 24 triangles$' 30
+screenshot ${MITCAD_TEST_WORK}/table-part-player.png
+focus-widget camPlayerSlider
+key Escape
+wait-log '^CAM simulate closed$'
 expect-never 'TestDriver: FAIL|CAM machines: .* refused|no table:'

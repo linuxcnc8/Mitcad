@@ -23,6 +23,7 @@
 
 pub mod library;
 pub mod outline;
+pub(crate) mod part_table;
 // The stock simulation's options (mitcad#1013, phase 3).
 pub mod simulate;
 // Turn Finishing into undercuts: the Plunge choice (mitcad#2503).
@@ -1280,6 +1281,8 @@ impl CamMachine {
             }
             table
                 .validate()
+                .map_err(|e| e.to_string())
+                .and_then(|()| part_table::check(table))
                 .map_err(|e| format!("The machine {}: {e}", m.name))?;
         }
         for tool in &self.tools.tools {

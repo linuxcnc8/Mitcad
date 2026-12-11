@@ -13,6 +13,7 @@
 class QCheckBox;
 class QComboBox;
 class QFormLayout;
+class QLabel;
 class QLineEdit;
 class QSpinBox;
 
@@ -23,8 +24,12 @@ public:
   // Evaluates a typed length in the document's units; false: not one.
   using Length = std::function<bool(const QString& typed, double* value)>;
 
+  // The table a part file makes (the `cam_table_from_file` query's), `up`
+  // the way that is up in it ("z", "y", "x"); empty with why in `problem`.
+  using FromFile = std::function<QJsonObject(const QString& path, const QString& up, QString* problem)>;
+
   // `table` as the machine keeps it (empty: none).
-  explicit CamMachineTablePage(const QJsonObject& table);
+  CamMachineTablePage(const QJsonObject& table, FromFile fromFile);
 
   // The table as entered into `table` (empty: none); false with what is
   // wrong in `problem`.
@@ -32,6 +37,10 @@ public:
 
 private:
   void showRows();
+  // A part file's table (FX2).
+  void choosePart();
+  void readPart();
+  void showPart(const QString& problem = QString());
 
   QFormLayout* m_form = nullptr;
   QComboBox* m_kind = nullptr;
@@ -44,6 +53,12 @@ private:
   QLineEdit* m_hole = nullptr;
   QCheckBox* m_counterbored = nullptr;
   QLineEdit* m_counterbore[2] = {};
+  FromFile m_fromFile;
+  QJsonObject m_part;  // the table its file made, or the machine's
+  QString m_partPath;  // the file chosen here; empty: the machine's kept one
+  QWidget* m_partRow = nullptr;
+  QLabel* m_partLabel = nullptr;
+  QComboBox* m_partUp = nullptr;
   QCheckBox* m_placed = nullptr;
   QLineEdit* m_position[3] = {};
 };

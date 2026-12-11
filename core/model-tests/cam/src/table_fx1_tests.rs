@@ -152,3 +152,77 @@ fn a_table_that_cannot_be_is_refused_naming_the_machine() {
     );
     assert_eq!(table(&doc)["boxes"].as_array().unwrap().len(), 9);
 }
+
+/// A design of a table 300 x 200 x 40 with a stop on it, away from the
+/// origin, written to a file.
+fn table_design(name: &str) -> std::path::PathBuf {
+    let kernel = MockKernel::default();
+    kernel.box_faces.set(true);
+    let mut part = Document::new(kernel);
+    command(
+        &mut part,
+        json!([
+            {"cmd": "add_feature", "def": {"type": "box", "plane": "xy", "corner": [500, 70],
+             "length": 300, "width": 200, "height": 40, "operation": "new_body"}},
+        ]),
+    );
+    let path = mitcad_model::testing::unique_temp_dir("cam-table-part").join(name);
+    std::fs::write(&path, part.to_json()).unwrap();
+    path
+}
+
+#[test]
+fn a_part_files_shape_is_the_table_and_is_kept_with_the_machine() {
+    let mut doc = faced();
+    let path = table_design("My table.mitcad");
+    let made = doc.query(
+        &json!({"query": "cam_table_from_file", "path": path.display().to_string()}).to_string(),
+    );
+    let made: Value = serde_json::from_str(&made.unwrap()).unwrap();
+    assert_eq!(made["table"]["kind"], json!("part"), "{made}");
+    assert_eq!(made["table"]["file"], json!("My table.mitcad"));
+    assert_eq!(made["table"]["size"], json!([300.0, 200.0, 40.0]));
+    command(
+        &mut doc,
+        json!({"cmd": "cam_machine_put", "machine": mill(Some(made["table"].clone()))}),
+    );
+    // Its file is not needed any more.
+    std::fs::remove_file(&path).unwrap();
+    let drawn = table(&doc);
+    assert_eq!(drawn["kind"], json!("part"));
+    // The middle of its top under the middle of the stock (X 20, Y 15, Z-11).
+    assert_eq!(drawn["origin"], json!([-130.0, -85.0, -11.0]));
+    let v: Vec<f64> = serde_json::from_value(drawn["mesh"]["vertices"].clone()).unwrap();
+    let range = |k: usize| {
+        v.iter()
+            .skip(k)
+            .step_by(3)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| {
+                (lo.min(*c), hi.max(*c))
+            })
+    };
+    assert_eq!(
+        [range(0), range(1), range(2)],
+        [(-130.0, 170.0), (-85.0, 115.0), (-51.0, -11.0)]
+    );
+
+    // A shape that cannot be read, a file that is not there.
+    let mut broken = made["table"].clone();
+    broken["mesh"]["triangles"] = json!("AAAA");
+    let refused = doc
+        .command(&json!({"cmd": "cam_machine_put", "machine": mill(Some(broken))}).to_string())
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("choose its file again"), "{refused}");
+    let missing = doc
+        .query(
+            &json!({"query": "cam_table_from_file", "path": path.display().to_string()})
+                .to_string(),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        missing.contains("My table.mitcad cannot be read"),
+        "{missing}"
+    );
+}

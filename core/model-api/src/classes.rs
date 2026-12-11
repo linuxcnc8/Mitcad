@@ -1056,6 +1056,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_dialects", Model),
     ("cam_library", FileIo),
     ("cam_fixture_library", FileIo),
+    ("cam_table_from_file", FileIo),
     // The stock simulation (mitcad#1013, phase 3).
     ("cam_simulate", Model),
     // The design at values of a parameter, tried on a copy (mitcad#1730).
