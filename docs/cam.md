@@ -570,6 +570,36 @@ The work zero can be a point of a fixture (Work Zero's point), such as a
 dowel's center. A lathe setup has no fixtures. The query `cam_fixtures`
 gives them with their meshes.
 
+### The fixture library
+
+Fixtures of your own (FX2) are **ordinary design files** in the folder
+`cam/fixtures` of the user's CAM library, each named as its file: open
+one to change it, or put any design there.
+
+- **Save as Fixture…** (a body's, several bodies' or a component's menu,
+  in the view and the Browser; `cam_fixture_save`) writes the solid and
+  mesh bodies there under a name, as they are and without their features.
+  The design is unchanged; a fixture of that name is replaced only when
+  asked.
+- **Where it sits** is its file's origin. Bodies saved out of a setup
+  that has them as fixtures keep their place to its stock: the origin is
+  the middle of the stock's underside and the axes are the setup's. Other
+  bodies keep their component's coordinates, so a vise modeled in a file
+  of its own has its origin best where the stock sits, Z up.
+- **Insert Fixture…** (a setup's menu; Libraries › **Fixtures**;
+  `cam_fixture_insert`) copies it into the design as a component of its
+  own, with its origin on the middle of the underside of the setup's
+  stock and its axes along the setup's, and adds its bodies to the
+  setup's Fixtures: one undo step. A copy, not a link: changing the
+  library changes no job. Move it as any component; the jaws are not
+  closed onto the stock. A setup that names no bodies machines every body
+  that is not its own fixture, so another setup's new fixture too: the
+  insert says which setups those are.
+
+The query `cam_fixture_library` lists them, with the size and the meshes
+of one. Code: `core/model/src/document/cam/fixture_library.rs`,
+`core/model/src/cam/library.rs`, `app/cam/CamLibrariesDialog.cpp`.
+
 ### Speeds and feeds calculator
 
 The calculator gives a beginner conservative starting values for wet

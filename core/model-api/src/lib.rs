@@ -1964,6 +1964,8 @@ named_enum! {
         "cam_tool_bodies" => CamToolBodies(cam::ToolBodiesQuery),
         "cam_table" => CamTable(cam::TableQuery),
         "cam_fixtures" => CamFixtures(cam::FixturesQuery),
+        // The user's fixture library (FX2).
+        "cam_fixture_library" => CamFixtureLibrary(cam::FixtureLibraryQuery),
         // Minimum Radius: the smallest radius of curvature of faces and
         // those under a limit (mitcad#2518, `print.rs`).
         "min_radius_analysis" => MinRadiusAnalysis(print::MinRadiusQuery),
@@ -3182,6 +3184,9 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamToolBodies(query) => self.cam_tool_bodies_json(&query.setup)?,
             Query::CamTable(query) => self.cam_table_json(&query.setup)?,
             Query::CamFixtures(query) => self.cam_fixtures_json(&query.setup)?,
+            Query::CamFixtureLibrary(query) => {
+                self.cam_fixture_library_json(query.name.as_deref())?
+            }
             // Minimum Radius (mitcad#2518).
             Query::MinRadiusAnalysis(query) => self.min_radius_analysis_json(&query)?,
             // Construction sets (mitcad#2514).

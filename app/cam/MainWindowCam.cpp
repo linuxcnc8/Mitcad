@@ -2908,6 +2908,84 @@ void MainWindow::saveBodyAsHolder(const QString& body) {
 }
 
 // ---------------------------------------------------------------------------
+// Save as Fixture (FX2): what holds the stock (a vise, clamps, a plate)
+// saved as a design file of its own into the user's fixture library.
+
+void MainWindow::saveAsFixture(const Selection& items) {
+  QJsonArray bodies;
+  QJsonArray occurrences;
+  QString name;
+  for (const SelectionItem& item : items) {
+    if (item.kind == SelectKind::Component) {
+      if (!occurrences.contains(item.occurrence)) {
+        occurrences.append(item.occurrence);
+      }
+      if (name.isEmpty()) {
+        for (const DocumentSnapshot::Component& c : std::as_const(m_snapshot.components)) {
+          if (c.uid == item.owner) {
+            name = c.name;
+          }
+        }
+      }
+      continue;
+    }
+    const QJsonValue body =
+        item.occurrence.isEmpty()
+            ? QJsonValue(item.owner)
+            : QJsonValue(withOccurrence(QJsonObject{{QStringLiteral("body"), item.owner}}, item.occurrence));
+    if (!bodies.contains(body)) {
+      bodies.append(body);
+    }
+    if (name.isEmpty()) {
+      for (const DocumentSnapshot::Body& b : std::as_const(m_snapshot.bodies)) {
+        if (b.uid == item.owner) {
+          name = b.name;
+        }
+      }
+    }
+  }
+  bool accepted = false;
+  name = dialogText(this, tr("Save as Fixture"),
+                    tr("Saved in your fixture library as a design of its own: insert it into a job from a setup's "
+                       "Insert Fixture…, or from Libraries › Fixtures.\n\nName:"),
+                    name, &accepted)
+             .simplified();
+  if (!accepted || name.isEmpty()) {
+    return;
+  }
+  bool replace = false;
+  try {
+    const QJsonObject library =
+        query({{QStringLiteral("query"), QStringLiteral("cam_fixture_library")}}).toObject();
+    for (const QJsonValue& entry : library.value(QStringLiteral("fixtures")).toArray()) {
+      const QString has = str(entry.toObject(), "name");
+      if (has.simplified().compare(name, Qt::CaseInsensitive) == 0) {
+        if (sheetQuestion(this, tr("Save as Fixture"), tr("Your library has a fixture named %1. Replace it?").arg(has),
+                          QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+          return;
+        }
+        replace = true;
+      }
+    }
+  } catch (const std::exception&) {
+  }
+  QJsonObject saved;
+  if (!runCommand({{QStringLiteral("cmd"), QStringLiteral("cam_fixture_save")},
+                   {QStringLiteral("bodies"), bodies},
+                   {QStringLiteral("occurrences"), occurrences},
+                   {QStringLiteral("name"), name},
+                   {QStringLiteral("replace"), replace}},
+                  &saved)) {
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM fixture saved: %1, %2 bodies, %3")
+                           .arg(str(saved, "name"))
+                           .arg(saved.value(QStringLiteral("bodies")).toInt())
+                           .arg(str(saved, "path"));
+  showStatus(tr("Fixture %1 saved in your fixture library.").arg(str(saved, "name")), NoticeLevel::Success);
+}
+
+// ---------------------------------------------------------------------------
 // Select Chain (mitcad#3013)
 
 bool MainWindow::camChainOffered(const SelectionItem& item) const {
@@ -3026,7 +3104,7 @@ void MainWindow::registerCamCommands() {
   // Standard tool libraries and tool cribs (docs/cam.md), from CNC ›
   // Libraries and Tools › Libraries, also with no design open.
   CommandDef toolLibrary = action("tools.cam_tool_library", tr("Tool Library…"), "cnc-tool-library",
-                                  tr("The Libraries window: tool libraries and cribs, machines and holders"),
+                                  tr("The Libraries window: tools and cribs, machines, holders and fixtures"),
                                   [this] { openCamToolLibrary(); });
   toolLibrary.mode = CommandDef::Mode::Any;
   toolLibrary.keywords = {QStringLiteral("cam"),          QStringLiteral("cnc"),       QStringLiteral("tool"),
@@ -5041,6 +5119,8 @@ void MainWindow::runCamAction(const QString& action, int setup) {
   } else if (action == QStringLiteral("update_tools")) {
     // Tool Library… on the setup's machine, its Update from Crib… asked.
     openCamToolLibrary(str(m_snapshot.camSetup(setup), "machine"), true);
+  } else if (action == QStringLiteral("insert_fixture")) {
+    openCamFixtureLibrary(setup);
   }
 }
 
@@ -6376,6 +6456,24 @@ void MainWindow::editCamDesignMachine(const QString& machine) {
   prepareModal(&dialog);
   execDialog(&dialog);
   qInfo().noquote() << QStringLiteral("CAM machine library closed: design machine");
+  readCribChanges(true);
+  refreshScene();
+}
+
+void MainWindow::openCamFixtureLibrary(int setup) {
+  if (!designOpen() || m_mode != Mode::Idle || windowReadOnly()) {
+    return;
+  }
+  CamMachinesDialog::Host host;
+  host.lengthText = [this](double millimetres) { return cmd::lengthText(millimetres, *this); };
+  host.projectFolder = projectFolder();
+  host.query = [this](const QJsonObject& asked) { return query(asked); };
+  host.run = [this](const QJsonObject& command, QJsonObject* result) { return runModelCommand(command, result); };
+  host.lastError = [this] { return m_lastError; };
+  CamLibrariesDialog dialog(std::move(host), CamLibrariesDialog::Tab::Fixtures, this);
+  dialog.setFixtureSetup(setup);
+  prepareModal(&dialog);
+  execDialog(&dialog);
   readCribChanges(true);
   refreshScene();
 }

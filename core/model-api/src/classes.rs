@@ -644,6 +644,9 @@ const COMMANDS: &[(&str, ApiClass)] = &[
     ("cam_my_post_from_library", FileIo),
     ("cam_my_post_to_library", FileIo),
     ("cam_holder_save", FileIo),
+    // The user's fixture library (FX2): design files of its folder.
+    ("cam_fixture_save", FileIo),
+    ("cam_fixture_insert", FileIo),
     // Trace Image: an image reference traced into a sketch's curves
     // (mitcad#2674).
     ("trace_image_reference", Model),
@@ -1052,6 +1055,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_machines", Model),
     ("cam_dialects", Model),
     ("cam_library", FileIo),
+    ("cam_fixture_library", FileIo),
     // The stock simulation (mitcad#1013, phase 3).
     ("cam_simulate", Model),
     // The design at values of a parameter, tried on a copy (mitcad#1730).

@@ -2135,6 +2135,21 @@ Clear Selection, Undo, Set Orbit Center Here (over the model), Clear Orbit Cente
   when the body makes no holder (not round about Z, nothing below the
   gauge line). Logged `CAM holder saved: <name>, gauge length <mm>,
   <path>`; Edit Tool's Holder › Library lists it under **My Holders**.
+- **Save as Fixture…** (FX2, `MainWindow::saveAsFixture`,
+  `cam/MainWindowCam.cpp`) for bodies (or their faces, edges and
+  vertices) and placed components, one or several, in the view's menu and
+  the browser's body and component rows (not the root's) after Save as
+  Holder…: what holds the stock saved as a design of its own into the
+  user's fixture library (`cam_fixture_save`; docs/cam.md "The fixture
+  library"). Its dialog asks the name (the first one's to start); a name
+  the library has asks to replace it. Logged `CAM fixture saved: <name>,
+  <n> bodies, <path>`. A mill setup's **Insert Fixture…** in the browser
+  opens the Libraries window on its **Fixtures** tab for that setup: the
+  fixtures (`camFixtureList`), the one chosen with its size and picture,
+  **Insert for** (`camFixtureSetup`: a mill setup, or none) and **Insert
+  in Design** (`camInsertFixture`, `cam_fixture_insert`), which closes the
+  window. Logged `CAM libraries fixture shown: <name>, <n> bodies` and
+  `CAM fixture inserted: <name> as <component>, setup <id>`.
 - **Export…** (mitcad#2298, `MainWindow::exportItems`, the same `export`
   icon) just before Save as Mesh…, in the view's menu and the browser's
   body and component rows, for the same items: File › Export's dialog

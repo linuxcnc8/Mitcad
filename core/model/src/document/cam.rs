@@ -111,6 +111,7 @@ mod patterns;
 // Sort by Tool (PT3).
 mod sort;
 // Hole selection: the holes of a setup's bodies (H1a).
+mod fixture_library;
 mod fixtures;
 mod holes;
 
@@ -2854,9 +2855,7 @@ impl<K: Kernel> Document<K> {
             return Err(invalid(LATHE_AXES));
         }
         if on_lathe && !setup.fixtures.is_empty() {
-            return Err(invalid(
-                "Fixtures are for mill setups: a lathe holds the stock in its chuck.",
-            ));
+            return Err(invalid(fixture_library::ON_LATHE));
         }
         // A nest's sheet (mitcad#3362): kept by the nest, cut on a mill.
         if let Some(sheet) = &setup.nest {

@@ -735,6 +735,13 @@ void MainWindow::fillModelContextMenu(QMenu& menu, QStringList& entries, const S
     const QString body = first.owner;
     addCall(QStringLiteral("export"), tr("Save as Holder…"), [this, body] { saveBodyAsHolder(body); });
   }
+  // Save as Fixture… (FX2): the bodies and components selected, what holds
+  // the stock, into the user's fixture library.
+  if (!selection.isEmpty() && std::all_of(selection.begin(), selection.end(), [](const SelectionItem& item) {
+        return onBody(item) ? !item.owner.isEmpty() : item.kind == SelectKind::Component && !item.occurrence.isEmpty();
+      })) {
+    addCall(QStringLiteral("export"), tr("Save as Fixture…"), [this, selection] { saveAsFixture(selection); });
+  }
   // Save As Mesh (mitcad#734): the bodies of the bodies, faces, edges,
   // vertices and components selected to mesh files; disabled with the
   // reason when none is a solid or mesh body.

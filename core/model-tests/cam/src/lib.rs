@@ -192,4 +192,5 @@ mod my_post_4319_tests;
 // The machine's table (FX1).
 mod table_fx1_tests;
 // A setup's fixtures (FX2).
+mod fixture_library_tests;
 mod fixtures_fx2_tests;

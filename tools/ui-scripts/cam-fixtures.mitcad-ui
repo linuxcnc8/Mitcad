@@ -10,7 +10,11 @@
 #   3. Simulate draws the jaws and marks the crash on the timeline; gone
 #      when it closes;
 #   4. the back jaw taken out of the fixtures: the toolpath stays up to
-#      date, and Simulate is clean.
+#      date, and Simulate is clean;
+#   5. the front jaw saved as a fixture of the library (a bad name told,
+#      nothing written), then inserted for the setup from the Libraries
+#      window: a component of its own among the setup's fixtures, one undo
+#      step.
 wait-idle
 command view.fit
 wait-idle
@@ -82,6 +86,43 @@ mark
 command make.cam_simulate
 wait-log '^CAM fixtures: Body2; 12 triangles$' 30
 wait-log '^CAM problems: 0$'
+focus-widget camPlayerSlider
+key Escape
+wait-log '^CAM simulate closed$'
+
+# 5. The fixture library.
+mark
+context-menu-logged '^Browser Root/Bodies/Body2 at ' 'Save as Fixture…'
+focus-dialog '^Save as Fixture$'
+key ctrl+a
+type 'Front jaw'
+key Return
+wait-log '^CAM fixture saved: Front jaw, 1 bodies, .*/cam/fixtures/Front jaw[.]mitcad$'
+mark
+context-menu-logged '^Browser Root/CAM/Setup 1 at ' 'Insert Fixture…'
+focus-dialog '^Libraries$'
+wait-log '^CAM libraries fixtures: 1$'
+wait-log '^CAM libraries opened on fixtures$'
+focus-widget camFixtureList
+key Down
+wait-log '^CAM libraries fixture shown: Front jaw, 1 bodies$'
+screenshot-dialog ${MITCAD_TEST_WORK}/fixtures-library.png
+button '.*' camInsertFixture
+wait-log '^CAM fixture inserted: Front jaw as Front jaw, setup 1$'
+wait-idle
+mark
+command make.cam_simulate
+wait-log '^CAM fixtures: Body2, Front jaw:1; 24 triangles$' 30
+wait-log '^CAM problems: 0$'
+screenshot ${MITCAD_TEST_WORK}/fixtures-inserted.png
+focus-widget camPlayerSlider
+key Escape
+wait-log '^CAM simulate closed$'
+mark
+command edit.undo
+wait-idle
+command make.cam_simulate
+wait-log '^CAM fixtures: Body2; 12 triangles$' 30
 focus-widget camPlayerSlider
 key Escape
 wait-log '^CAM simulate closed$'

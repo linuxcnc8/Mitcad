@@ -4667,6 +4667,8 @@ private:
   // round the level face beside it (the `cam_edge_chain` query) to them.
   // Save as Holder… (TL6b): a body saved as a holder of the user's own.
   void saveBodyAsHolder(const QString& body) override;
+  // Save as Fixture… (FX2): bodies and placed components as one fixture.
+  void saveAsFixture(const Selection& items) override;
   bool camChainOffered(const SelectionItem& item) const;
   void selectCamEdgeChain(const SelectionItem& item);
   CommandDef camSetupCommand();
@@ -5001,6 +5003,8 @@ private:
   // Tool Library…; on a design machine (`machine`), its Update from Crib…
   // asked at once with `update` (a setup's Update Tools from Crib…).
   void openCamToolLibrary(const QString& machine = QString(), bool update = false);
+  // The Libraries window on its Fixtures tab, to insert one for a setup.
+  void openCamFixtureLibrary(int setup);
   // The design's tools whose crib changed (DocumentSnapshot::camCribChanged),
   // read again when the design's machines are not those last read
   // (`force`: a library window closed).

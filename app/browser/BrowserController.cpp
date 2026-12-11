@@ -4464,6 +4464,14 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
       const QString body = own.owner;
       menu.add(QStringLiteral("export"), tr("Save as Holder…"), [this, body] { m_host.saveBodyAsHolder(body); });
     }
+    // Save as Fixture… (FX2): the rows' bodies and placed components (not
+    // the root) into the user's fixture library.
+    if (std::all_of(meshItems.begin(), meshItems.end(), [](const SelectionItem& shown) {
+          return shown.kind == SelectKind::Body ? !shown.owner.isEmpty() : !shown.occurrence.isEmpty();
+        })) {
+      menu.add(QStringLiteral("export"), tr("Save as Fixture…"),
+               [this, meshItems] { m_host.saveAsFixture(meshItems); });
+    }
     menu.add(QStringLiteral("export"), tr("Export…"), [this, meshItems] { m_host.exportItems(meshItems); },
              exportReason);
     menu.add(QStringLiteral("export"), tr("Save as Mesh…"), [this, meshItems] { m_host.saveAsMesh(meshItems); },
@@ -5702,6 +5710,14 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
           }
         },
         turning ? tr("A lathe setup keeps its order") : QString());
+    // A vise or a plate of the user's library put under its stock (FX2).
+    menu.add(QStringLiteral("cnc-tool-library"), tr("Insert Fixture…"),
+             [this, id] {
+               if (canChange()) {
+                 m_host.runCamAction(QStringLiteral("insert_fixture"), id);
+               }
+             },
+             turning ? tr("Fixtures are for mill setups") : QString());
     // Its machine's tools against their crib (Tool Library…): the changes
     // shown, the design's tools updated when agreed.
     menu.add(QStringLiteral("cnc-tool-library"), tr("Update Tools from Crib…"),

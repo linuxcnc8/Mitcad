@@ -142,6 +142,27 @@ named_enum! {
             #[serde(default)]
             replace: bool,
         },
+        // Bodies saved as a fixture of the user's library (FX2); the design
+        // is unchanged.
+        "cam_fixture_save" => FixtureSave {
+            /// The bodies, as a setup names them.
+            #[serde(default)]
+            bodies: Vec<mitcad_model::cam::CamBody>,
+            /// With every visible body of components placed: their paths
+            /// from the root (uids `O1/O4` or names `Vise:1`).
+            #[serde(default)]
+            occurrences: Vec<String>,
+            name: String,
+            #[serde(default)]
+            replace: bool,
+        },
+        // A fixture of the user's library copied into the design and added
+        // to a setup's fixtures (FX2).
+        "cam_fixture_insert" => FixtureInsert {
+            name: String,
+            #[serde(default)]
+            setup: Option<SetupRef>,
+        },
         "cam_my_post_to_library" => MyPostToLibrary {
             id: String,
             /// `user` or `project`.
@@ -593,6 +614,25 @@ pub(super) fn run_cam_command<K: Kernel>(
             deviation,
             replace,
         } => doc.save_cam_holder(body, &name, deviation, replace)?,
+        CamCommand::FixtureSave {
+            bodies,
+            occurrences,
+            name,
+            replace,
+        } => {
+            let components = occurrences
+                .iter()
+                .map(|o| {
+                    doc.assembly()
+                        .find_path(o.trim())
+                        .ok_or_else(|| ApiError(format!("no occurrence path {o}")))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            doc.save_cam_fixture(&bodies, &components, &name, replace)?
+        }
+        CamCommand::FixtureInsert { name, setup } => {
+            doc.insert_cam_fixture(&name, setup.as_ref())?
+        }
         CamCommand::MyPostToLibrary {
             id,
             library: to,
@@ -1270,6 +1310,15 @@ pub(super) struct TableQuery {
 #[serde(deny_unknown_fields)]
 pub(super) struct FixturesQuery {
     pub(super) setup: SetupRef,
+}
+
+/// The `cam_fixture_library` query (FX2): the user's fixtures, and with
+/// `name` that one's size and bodies.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FixtureLibraryQuery {
+    #[serde(default)]
+    pub(super) name: Option<String>,
 }
 
 /// The `cam_holders` query (TL6a): the holder library's common holders,
