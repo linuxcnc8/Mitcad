@@ -2256,7 +2256,9 @@ map, a lathe setup's the turned section (below), a mill-turn's to come.
   with more than the tolerance, 0.01 mm by default, and the thickest
   places, apart by the smallest tool's diameter); a **gouge** where the
   stock is below the part's lowest height round the node (so that a node
-  on a wall the tool runs along is none); beside the part, the material
+  on a wall the tool runs along is none; on the grid's edge, beyond which
+  the part is not, the stock's bottom counts as round it, so that a tool
+  along a part as wide as its stock touches no part); beside the part, the material
   the stock keeps where the part is not.
 - **Heights out** (`cam_simulate`) go as runs to the micrometre: pairs of
   a height and a count of nodes, a snapshot as its changes from the one
