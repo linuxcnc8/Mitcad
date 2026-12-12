@@ -1550,6 +1550,18 @@ void CamMachinesDialog::editMachine() {
   changer->setCurrentIndex(std::max(0, changer->findData(changerKind)));
   changer->setToolTip(tr("Who changes the tools: the operator, or the controller's changer"));
   form->addRow(tr("Tool Changer"), changer);
+  // Where the spindle goes straight up to (G53) before each tool change and
+  // at the end, on the posts that write it (LinuxCNC, Mach3, Mach4):
+  // empty, machine zero (2026-12-13).
+  const QJsonValue changeZ = body.value(QStringLiteral("tool_change_z"));
+  QLineEdit* toolChangeZ =
+      field(QStringLiteral("camMachineToolChangeZ"), changeZ.isDouble() ? mm(changeZ.toDouble()) : QString(),
+            tr("The machine Z (G53) the spindle goes straight up to before each tool change and at the "
+               "program's end (LinuxCNC, Mach3, Mach4). Empty: machine zero. A little under it, as -2 mm, "
+               "keeps the spindle off the Z home switch."));
+  toolChangeZ->setPlaceholderText(tr("0 (machine zero)"));
+  form->addRow(tr("Tool Change Height (machine Z)"), toolChangeZ);
+  form->setRowVisible(toolChangeZ, !lathe);
   // The tool changer of a lathe is its turret.
   form->setRowVisible(changer, !lathe);
   // A lathe's own: the turret and the chuck (mitcad#2230).
@@ -2098,6 +2110,18 @@ void CamMachinesDialog::editMachine() {
       body.remove(QStringLiteral("table"));
     } else {
       body.insert(QStringLiteral("table"), table);
+    }
+    if (!lathe) {
+      const QString typed = toolChangeZ->text().trimmed();
+      double z = 0.0;
+      if (typed.isEmpty()) {
+        body.remove(QStringLiteral("tool_change_z"));
+      } else if (!evaluate(typed, QStringLiteral("length"), &z) || z > 0.0) {
+        message->setText(tr("The Tool Change Height must be a machine Z at or under zero (as -2 mm), or empty."));
+        return;
+      } else {
+        body.insert(QStringLiteral("tool_change_z"), z);
+      }
     }
     if (!lathe && changer->currentData().toString() != changerKind) {
       body.insert(QStringLiteral("tool_changer"),

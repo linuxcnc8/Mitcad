@@ -445,6 +445,7 @@ pub(super) fn sub_lathe() -> Machine {
             },
             ..Lathe::default()
         }),
+        tool_change_z: None,
     }
 }
 

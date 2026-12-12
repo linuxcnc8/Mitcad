@@ -717,26 +717,34 @@ impl<K: Kernel> Document<K> {
         machine: &crate::cam::CamMachine,
         program: &crate::cam::engine::Program,
     ) -> Vec<SpindleModel> {
-        let nose = &machine.machine.spindle;
         program
             .operations
             .iter()
-            .map(|op| {
-                machine
-                    .tools
-                    .tools
-                    .iter()
-                    .find(|t| t.number == op.tool.number)
-                    .and_then(|t| self.cam_holder_model(t))
-                    .unwrap_or_else(|| {
-                        if nose.nose_diameter > 0.0 && nose.nose_length > 0.0 {
-                            SpindleModel::from_nose(nose)
-                        } else {
-                            SpindleModel::default()
-                        }
-                    })
-            })
+            .map(|op| self.cam_spindle_model(machine, op.tool.number))
             .collect()
+    }
+
+    /// The spindle model of the tool `number` of the machine: its holder,
+    /// else the machine's spindle nose, else none.
+    pub(super) fn cam_spindle_model(
+        &self,
+        machine: &crate::cam::CamMachine,
+        number: u32,
+    ) -> SpindleModel {
+        let nose = &machine.machine.spindle;
+        machine
+            .tools
+            .tools
+            .iter()
+            .find(|t| t.number == number)
+            .and_then(|t| self.cam_holder_model(t))
+            .unwrap_or_else(|| {
+                if nose.nose_diameter > 0.0 && nose.nose_length > 0.0 {
+                    SpindleModel::from_nose(nose)
+                } else {
+                    SpindleModel::default()
+                }
+            })
     }
 
     /// A milling tool's holder as the spindle model of the collision

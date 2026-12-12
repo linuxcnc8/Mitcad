@@ -35,8 +35,12 @@ mod tool_library_2839_tests;
 mod standard_tool_library_tests;
 // Open outlines cut beside the line, away from the part or on its side,
 // with their tangential extension.
+#[path = "heights_from_model_tests.rs"]
+mod heights_from_model_tests;
 #[path = "open_contour_tests.rs"]
 mod open_contour_tests;
+#[path = "work_zero_box_points_tests.rs"]
+mod work_zero_box_points_tests;
 // H2a drilling cycles.
 #[path = "drill_cycle_h2a_tests.rs"]
 mod drill_cycle_h2a_tests;

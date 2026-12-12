@@ -3789,6 +3789,17 @@ void CommandSession::toggleElement(const QString& key, int element) {
     inputAction([this, key, element] { toggleElement(key, element); });
     return;
   }
+  // The input's own answer to the click (InputDef::onToggle).
+  if (const auto slot = slotOf(key); slot && slot->def->onToggle) {
+    if (m_done) {
+      return;
+    }
+    ++m_generation;
+    slot->def->onToggle(element, m_state);
+    qDebug().noquote() << QStringLiteral("%1 %2: toggle %3").arg(m_def.name, slot->def->label).arg(element);
+    inputsChanged();
+    return;
+  }
   // A selection's toggle picks its item, as a click on it in the view
   // would (InputDef::toggledItem, mitcad#3379: Bend Order's bend lines).
   if (const auto slot = slotOf(key); slot && slot->def->type == InputDef::Type::Selection) {

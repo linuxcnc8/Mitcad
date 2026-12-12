@@ -1410,35 +1410,103 @@ impl Default for Stock {
     }
 }
 
-/// A point of the stock's box in the work axes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StockPoint {
+/// A point of the stock's box in the work axes: a corner, the middle of
+/// an edge or of a face (the Setup panel's points on the stock). Each
+/// axis -1 (its lowest: left, front, bottom), 0 (the middle) or 1;
+/// written `<top|middle|bottom>[_<front|back>][_<left|right>]`, `center`
+/// for the middle of a face's both axes (`top_center`), as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StockPoint {
+    pub x: i8,
+    pub y: i8,
+    pub z: i8,
+}
+
+impl Default for StockPoint {
     /// The top's corner at the lowest X and Y (the usual router zero).
-    #[default]
-    TopFrontLeft,
-    TopFrontRight,
-    TopBackLeft,
-    TopBackRight,
-    /// The middle of the top.
-    TopCenter,
-    BottomFrontLeft,
-    BottomCenter,
+    fn default() -> Self {
+        StockPoint::TOP_FRONT_LEFT
+    }
 }
 
 impl StockPoint {
+    pub const TOP_FRONT_LEFT: StockPoint = StockPoint { x: -1, y: -1, z: 1 };
+    pub const TOP_CENTER: StockPoint = StockPoint { x: 0, y: 0, z: 1 };
+
     /// The point of a box `[min, max]`.
     pub fn of(self, min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
-        let mid = |k: usize| (min[k] + max[k]) / 2.0;
-        match self {
-            StockPoint::TopFrontLeft => [min[0], min[1], max[2]],
-            StockPoint::TopFrontRight => [max[0], min[1], max[2]],
-            StockPoint::TopBackLeft => [min[0], max[1], max[2]],
-            StockPoint::TopBackRight => [max[0], max[1], max[2]],
-            StockPoint::TopCenter => [mid(0), mid(1), max[2]],
-            StockPoint::BottomFrontLeft => [min[0], min[1], min[2]],
-            StockPoint::BottomCenter => [mid(0), mid(1), min[2]],
+        let at = |k: usize, s: i8| match s {
+            -1 => min[k],
+            1 => max[k],
+            _ => (min[k] + max[k]) / 2.0,
+        };
+        [at(0, self.x), at(1, self.y), at(2, self.z)]
+    }
+
+    /// Every point on the box's faces: 9 on the top, 8 round the middle,
+    /// 9 on the bottom.
+    pub fn all() -> Vec<StockPoint> {
+        let mut out = Vec::new();
+        for z in [1, 0, -1] {
+            for y in [-1, 0, 1] {
+                for x in [-1, 0, 1] {
+                    if (x, y, z) != (0, 0, 0) {
+                        out.push(StockPoint { x, y, z });
+                    }
+                }
+            }
         }
+        out
+    }
+
+    pub fn name(self) -> String {
+        let z = match self.z {
+            1 => "top",
+            -1 => "bottom",
+            _ => "middle",
+        };
+        let y = match self.y {
+            -1 => Some("front"),
+            1 => Some("back"),
+            _ => None,
+        };
+        let x = match self.x {
+            -1 => Some("left"),
+            1 => Some("right"),
+            _ => None,
+        };
+        match (y, x) {
+            (None, None) => format!("{z}_center"),
+            (y, x) => [Some(z), y, x]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("_"),
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<StockPoint> {
+        StockPoint::all()
+            .into_iter()
+            .chain([StockPoint { x: 0, y: 0, z: 0 }])
+            .find(|p| p.name() == name)
+    }
+}
+
+impl Serialize for StockPoint {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for StockPoint {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        StockPoint::parse(&name).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unknown stock point `{name}`: a corner, edge middle or face middle of the stock's box such as `top_front_left`, `top_front`, `middle_front_left` or `top_center`"
+            ))
+        })
     }
 }
 
@@ -1448,6 +1516,13 @@ impl StockPoint {
 pub enum WcsOrigin {
     /// A point of the stock's box.
     Stock {
+        #[serde(default)]
+        corner: StockPoint,
+    },
+    /// The same point of the machined bodies' own box (the model box, no
+    /// margins): the zero stays on the part when the stock has more round
+    /// it.
+    Model {
         #[serde(default)]
         corner: StockPoint,
     },
@@ -2808,6 +2883,10 @@ pub struct CamOperation {
     /// (the tangential extension), straight along it; none: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tangential_extension: Option<CamValue>,
+    /// The user's notes on the operation (B4): shown in its dialog and
+    /// written into the program as comment lines after its name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
     /// A Contour's Multiple Finishing Passes; none: one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finishing_passes: Option<FinishingPasses>,
@@ -4090,6 +4169,9 @@ impl CamSetupInput {
 pub struct CamOperationInput {
     #[serde(default)]
     pub name: Option<String>,
+    /// The operation's notes (B4); "" clears them.
+    #[serde(default)]
+    pub notes: Option<String>,
     #[serde(default)]
     pub kind: Option<OperationKind>,
     #[serde(default)]
@@ -4192,6 +4274,9 @@ impl CamOperationInput {
     pub fn apply(self, op: &mut CamOperation) {
         if let Some(name) = self.name {
             op.name = name.trim().to_owned();
+        }
+        if let Some(notes) = self.notes {
+            op.notes = notes.trim_end().to_owned();
         }
         if let Some(mut kind) = self.kind {
             kind.settle_tip_correction(Some(&op.kind));
@@ -5043,4 +5128,35 @@ pub(crate) fn count_operation_computed() {
 #[doc(hidden)]
 pub fn operations_computed_on_this_thread() -> u64 {
     OPERATIONS_COMPUTED.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+mod stock_point_tests {
+    use super::StockPoint;
+
+    #[test]
+    fn every_point_of_the_box_has_a_name_that_reads_back() {
+        let all = StockPoint::all();
+        assert_eq!(all.len(), 26);
+        for p in &all {
+            assert_eq!(StockPoint::parse(&p.name()), Some(*p), "{}", p.name());
+        }
+        // The names files have always had.
+        for name in [
+            "top_front_left",
+            "top_front_right",
+            "top_back_left",
+            "top_back_right",
+            "top_center",
+            "bottom_front_left",
+            "bottom_center",
+        ] {
+            assert!(StockPoint::parse(name).is_some(), "{name}");
+        }
+        assert_eq!(StockPoint::default().name(), "top_front_left");
+        let p: StockPoint = serde_json::from_str("\"middle_front_left\"").unwrap();
+        assert_eq!(p.of([0.0; 3], [10.0, 20.0, 30.0]), [0.0, 0.0, 15.0]);
+        assert_eq!(serde_json::to_string(&p).unwrap(), "\"middle_front_left\"");
+        assert!(serde_json::from_str::<StockPoint>("\"top_middle\"").is_err());
+    }
 }

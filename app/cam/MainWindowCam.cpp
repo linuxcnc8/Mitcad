@@ -938,6 +938,36 @@ Selection camItems(const QJsonArray& inputs, const CommandContext& context) {
 
 // The fields of cam_setup_add (and cam_setup_edit's changes) from a setup
 // panel; empty with `why` (and its input) when they are not complete.
+// The 26 points of a box a work zero may be on (the model's StockPoint):
+// the top's 9, the 8 round the middle, the bottom's 9.
+const QStringList& boxPointNames() {
+  static const QStringList names = [] {
+    QStringList out;
+    for (const char* z : {"top", "middle", "bottom"}) {
+      for (const char* y : {"front", "", "back"}) {
+        for (const char* x : {"left", "", "right"}) {
+          QStringList words{QString::fromLatin1(z)};
+          if (*y) {
+            words << QString::fromLatin1(y);
+          }
+          if (*x) {
+            words << QString::fromLatin1(x);
+          }
+          if (words.size() == 1) {
+            if (words[0] == QStringLiteral("middle")) {
+              continue; // the box's middle is on none of its faces
+            }
+            words << QStringLiteral("center");
+          }
+          out << words.join(QLatin1Char('_'));
+        }
+      }
+    }
+    return out;
+  }();
+  return names;
+}
+
 QJsonObject setupFields(const CommandState& state, QString* why, QString* input) {
   const bool edit = editing(state);
   QJsonObject setup;
@@ -1025,8 +1055,15 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
   } else if (lathe) {
     wcs.insert(QStringLiteral("origin"), QJsonObject{{QStringLiteral("kind"), origin}});
   } else {
-    wcs.insert(QStringLiteral("origin"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("stock")},
-                                                     {QStringLiteral("corner"), origin}});
+    // A point of the stock's box, or of the bodies' own (the model box):
+    // "stock:top_front_left", "model:top_center".
+    const QStringList parts = state.text(QStringLiteral("box_point")).split(QLatin1Char(':'));
+    const bool model = parts.size() == 2 && parts[0] == QStringLiteral("model");
+    const QString corner = parts.size() == 2 && boxPointNames().contains(parts[1]) ? parts[1]
+                                                                                   : QStringLiteral("top_front_left");
+    wcs.insert(QStringLiteral("origin"),
+               QJsonObject{{QStringLiteral("kind"), model ? QStringLiteral("model") : QStringLiteral("stock")},
+                           {QStringLiteral("corner"), corner}});
   }
   // The axes' picks with their occurrences (`z_occurrence`, ...): on a
   // mill the two its Orientation gives, with their flips (mitcad#3012;
@@ -1217,6 +1254,12 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   const QString name = state.text(QStringLiteral("name")).trimmed();
   if (!name.isEmpty()) {
     op.insert(QStringLiteral("name"), name);
+  }
+  // Notes (B4): sent when there are some, and on an edit also empty, to
+  // clear them.
+  const QString notes = state.text(QStringLiteral("notes")).trimmed();
+  if (!notes.isEmpty() || edit) {
+    op.insert(QStringLiteral("notes"), notes);
   }
   QJsonObject kind{{QStringLiteral("type"), type}};
   if (contour || chamfer) {
@@ -1880,6 +1923,67 @@ struct CamAutoValues {
   QByteArray asked;
   QJsonObject values;
 };
+
+// The operation panels' heights in the view: each a plane the size of the
+// stock's box at its work Z and a handle to drag it along the work's Z
+// (2026-12-12, as other CAM programs show them).
+struct CamWork {
+  std::array<double, 3> origin{0, 0, 0};
+  std::array<double, 3> x{1, 0, 0};
+  std::array<double, 3> y{0, 1, 0};
+  std::array<double, 3> z{0, 0, 1};
+  std::array<double, 3> lo{0, 0, 0};
+  std::array<double, 3> hi{0, 0, 0};
+  gp_Pnt at(double wx, double wy, double wz) const {
+    return gp_Pnt(origin[0] + wx * x[0] + wy * y[0] + wz * z[0], origin[1] + wx * x[1] + wy * y[1] + wz * z[1],
+                  origin[2] + wx * x[2] + wy * y[2] + wz * z[2]);
+  }
+};
+
+std::optional<CamWork> camWorkOf(const QJsonObject& setup) {
+  const QJsonObject work = setup.value(QStringLiteral("work")).toObject();
+  const auto vec = [&work](const char* key, std::array<double, 3>& out) {
+    const QJsonArray a = work.value(QLatin1String(key)).toArray();
+    if (a.size() != 3) {
+      return false;
+    }
+    out = {a[0].toDouble(), a[1].toDouble(), a[2].toDouble()};
+    return true;
+  };
+  CamWork w;
+  if (!vec("origin", w.origin) || !vec("x", w.x) || !vec("y", w.y) || !vec("z", w.z) || !vec("stock_min", w.lo) ||
+      !vec("stock_max", w.hi)) {
+    return std::nullopt;
+  }
+  return w;
+}
+
+// The heights shown, in order, with their colours.
+struct CamHeight {
+  const char* key;
+  ColorRole role;
+};
+const CamHeight kCamHeights[] = {{"clearance", ColorRole::Input1},
+                                 {"retract", ColorRole::Input2},
+                                 {"feed_height", ColorRole::Input3},
+                                 {"top", ColorRole::Input4},
+                                 {"bottom", ColorRole::PreviewTarget}};
+
+// A height's work Z: typed, else its Auto value as the model last gave it.
+std::optional<double> camHeightValue(const CamAutoValues& cache, const CommandState& state, const char* key) {
+  const QString id = QString::fromLatin1(key);
+  if (!state.text(id).trimmed().isEmpty()) {
+    const double v = state.value(id);
+    if (std::isfinite(v)) {
+      return v;
+    }
+  }
+  const QJsonValue v = cache.values.value(id).toObject().value(QStringLiteral("value"));
+  if (v.isDouble()) {
+    return v.toDouble();
+  }
+  return std::nullopt;
+}
 
 QJsonObject camAutoValues(CamAutoValues& cache, const CommandState& state, const CommandContext& context,
                           const QString& type) {
@@ -3215,6 +3319,9 @@ QJsonObject MainWindow::camPanelData() const {
                               {QStringLiteral("machine"), str(setup, "machine")},
                               {QStringLiteral("lathe"), setup.value(QStringLiteral("lathe"))},
                               {QStringLiteral("stock_material"), str(setup, "stock_material")},
+                              // Its frame and stock box: the operation
+                              // panels' height planes and handles.
+                              {QStringLiteral("work"), setup.value(QStringLiteral("work"))},
                               {QStringLiteral("operations"), operations}});
   }
   QJsonArray machines;
@@ -3303,15 +3410,73 @@ CommandDef MainWindow::camSetupCommand() {
       {QStringLiteral("part_back"), QStringLiteral("Back of the part")},
       {QStringLiteral("point"), QStringLiteral("A point or face picked")},
   };
+  // Work zero on a mill: a point of the stock's box or of the bodies' own
+  // (the model box), clicked as a dot in the view, or a point picked.
   const Choices origins = {
-      {QStringLiteral("top_front_left"), QStringLiteral("Stock top, front left corner")},
-      {QStringLiteral("top_front_right"), QStringLiteral("Stock top, front right corner")},
-      {QStringLiteral("top_back_left"), QStringLiteral("Stock top, back left corner")},
-      {QStringLiteral("top_back_right"), QStringLiteral("Stock top, back right corner")},
-      {QStringLiteral("top_center"), QStringLiteral("Middle of the stock's top")},
-      {QStringLiteral("bottom_front_left"), QStringLiteral("Stock bottom, front left corner")},
-      {QStringLiteral("bottom_center"), QStringLiteral("Middle of the stock's bottom")},
+      {QStringLiteral("box"), QStringLiteral("Box point")},
       {QStringLiteral("point"), QStringLiteral("A point picked")},
+  };
+  // The dots: both boxes' (or one's) corners and the middles of their edges
+  // and faces, from the work the panel's fields give (cam_setup_work), in
+  // the design's coordinates; elements 0-25 the stock's, 26-51 the model's.
+  const auto boxDots = [](const CommandState& state, const CommandContext& context, const QJsonObject&) {
+    std::vector<Manipulator> dots;
+    if (onLatheMachine(state) || state.choice(QStringLiteral("origin")) != QStringLiteral("box")) {
+      return dots;
+    }
+    QString why;
+    QString input;
+    const QJsonObject fields = setupFields(state, &why, &input);
+    if (fields.isEmpty()) {
+      return dots;
+    }
+    QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_setup_work")}, {QStringLiteral("changes"), fields}};
+    const QJsonObject edited = state.object(QStringLiteral("edited"));
+    if (!edited.isEmpty()) {
+      asked.insert(QStringLiteral("setup"), idOf(edited));
+    }
+    const QJsonObject work = context.query(asked).toObject().value(QStringLiteral("work")).toObject();
+    const auto vec = [&work](const char* key) {
+      const QJsonArray a = work.value(QLatin1String(key)).toArray();
+      return a.size() == 3 ? std::array<double, 3>{a[0].toDouble(), a[1].toDouble(), a[2].toDouble()}
+                           : std::array<double, 3>{0, 0, 0};
+    };
+    const auto o = vec("origin");
+    const auto ax = vec("x");
+    const auto ay = vec("y");
+    const auto az = vec("z");
+    const QString shown = state.choice(QStringLiteral("box_dots"));
+    const QString chosen = state.text(QStringLiteral("box_point"));
+    for (const bool model : {false, true}) {
+      if (shown == (model ? QStringLiteral("stock") : QStringLiteral("model"))) {
+        continue;
+      }
+      const QJsonArray lo = work.value(model ? QStringLiteral("model_min") : QStringLiteral("stock_min")).toArray();
+      const QJsonArray hi = work.value(model ? QStringLiteral("model_max") : QStringLiteral("stock_max")).toArray();
+      if (lo.size() != 3 || hi.size() != 3) {
+        continue;
+      }
+      const QStringList& points = boxPointNames();
+      for (int i = 0; i < points.size(); ++i) {
+        const QStringList words = points[i].split(QLatin1Char('_'));
+        const auto along = [&](int k, const QString& low, const QString& high) {
+          const double a = lo[k].toDouble();
+          const double b = hi[k].toDouble();
+          return words.contains(low) ? a : words.contains(high) ? b : (a + b) / 2.0;
+        };
+        const double x = along(0, QStringLiteral("left"), QStringLiteral("right"));
+        const double y = along(1, QStringLiteral("front"), QStringLiteral("back"));
+        const double z = along(2, QStringLiteral("bottom"), QStringLiteral("top"));
+        Manipulator dot;
+        dot.kind = Manipulator::Kind::Toggle;
+        dot.origin = gp_Pnt(o[0] + x * ax[0] + y * ay[0] + z * az[0], o[1] + x * ax[1] + y * ay[1] + z * az[1],
+                            o[2] + x * ax[2] + y * ay[2] + z * az[2]);
+        dot.element = (model ? points.size() : 0) + i;
+        dot.on = chosen == (model ? QStringLiteral("model:") : QStringLiteral("stock:")) + points[i];
+        dots.push_back(dot);
+      }
+    }
+    return dots;
   };
   // The work offsets by their codes, the same in every language; listed
   // for the catalogues as the other fixed choices are (CommandPanel's
@@ -3383,10 +3548,56 @@ CommandDef MainWindow::camSetupCommand() {
           .withAuto([](const CommandState&, const CommandContext&) { return MainWindow::tr("Solid bar"); })
           .withTooltip(tr("The diameter of the stock's hole: a tube or a drilled hole"))
           .withVisible(onLathe),
-      choiceInput(QStringLiteral("origin"), tr("Work Zero"), origins, QStringLiteral("top_front_left"))
-          .withHeading(tr("Work zero"))
-          .withTooltip(tr("Where the program's coordinates are zero in the design"))
-          .withVisible(onMill),
+      [&] {
+        InputDef origin =
+            choiceInput(QStringLiteral("origin"), tr("Work Zero"), origins, QStringLiteral("box"))
+                .withHeading(tr("Work zero"))
+                .withTooltip(tr("Where the program's coordinates are zero: click a dot on the stock's box or on "
+                                "the model's, or pick a point"))
+                .withVisible(onMill)
+                .withToggles(boxDots)
+                .withOnToggle([](int element, CommandState& state) {
+                  const QStringList& points = boxPointNames();
+                  if (element >= 0 && element < 2 * points.size()) {
+                    const bool model = element >= points.size();
+                    state.setText(QStringLiteral("box_point"),
+                                  (model ? QStringLiteral("model:") : QStringLiteral("stock:")) +
+                                      points[element % points.size()]);
+                  }
+                });
+        origin.togglesUnpreviewed = true; // the setup panel shows no preview
+        return origin;
+      }(),
+      choiceInput(QStringLiteral("box_dots"), tr("Show Points"),
+                  {{QStringLiteral("both"), QStringLiteral("Stock and model")},
+                   {QStringLiteral("stock"), QStringLiteral("Stock only")},
+                   {QStringLiteral("model"), QStringLiteral("Model only")}},
+                  QStringLiteral("both"))
+          .withTooltip(tr("The dots shown: the stock's box (with its margins), the model's own box, or both"))
+          .withVisible([onMill](const CommandState& state) {
+            return onMill(state) && state.choice(QStringLiteral("origin")) == QStringLiteral("box");
+          }),
+      textInput(QStringLiteral("box_point"), tr("Box Point"), QStringLiteral("stock:top_front_left"))
+          .withVisible([](const CommandState&) { return false; }),
+      noteInput(
+          QStringLiteral("box_point_note"),
+          [](const CommandState& state) {
+            InputNote note;
+            const QStringList parts = state.text(QStringLiteral("box_point")).split(QLatin1Char(':'));
+            if (parts.size() == 2) {
+              QString where = parts[1];
+              where.replace(QLatin1Char('_'), QLatin1Char(' '));
+              note.text = (parts[0] == QStringLiteral("model") ? MainWindow::tr("Model box: %1")
+                                                                 : MainWindow::tr("Stock box: %1"))
+                              .arg(where);
+            }
+            note.oneLine = true;
+            return note;
+          },
+          nullptr)
+          .withVisible([onMill](const CommandState& state) {
+            return onMill(state) && state.choice(QStringLiteral("origin")) == QStringLiteral("box");
+          }),
       choiceInput(QStringLiteral("lathe_origin"), tr("Work Zero"), latheOrigins, QStringLiteral("part_front"))
           .withHeading(tr("Work zero"))
           .withTooltip(tr("Where Z is zero along the spindle axis; X is zero on the axis"))
@@ -3621,7 +3832,10 @@ CommandDef MainWindow::camSetupCommand() {
       }
     } else {
       const QString corner = str(origin, "corner");
-      state.setChoice(QStringLiteral("origin"), corner.isEmpty() ? QStringLiteral("top_front_left") : corner);
+      state.setChoice(QStringLiteral("origin"), QStringLiteral("box"));
+      state.setText(QStringLiteral("box_point"),
+                    (kind == QStringLiteral("model") ? QStringLiteral("model:") : QStringLiteral("stock:")) +
+                        (corner.isEmpty() ? QStringLiteral("top_front_left") : corner));
     }
     // A mill's Orientation and flips (mitcad#3012): Z and X, none, when
     // the setup keeps none.
@@ -4817,6 +5031,179 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     def.inputs.append(checkInput(QStringLiteral("canned"), tr("Canned Cycle"))
                           .withTooltip(tr("Writes the controller's drilling cycle where its G-code has one")));
   }
+  // The heights in the view (2026-12-12): a handle on each height's field
+  // to drag it along the work's Z, spread along the stock's front edge,
+  // and its plane the size of the stock's box; a mill's only.
+  for (InputDef& input : def.inputs) {
+    for (std::size_t k = 0; k < std::size(kCamHeights); ++k) {
+      if (input.id != QLatin1String(kCamHeights[k].key)) {
+        continue;
+      }
+      const char* key = kCamHeights[k].key;
+      const double along = 0.15 + 0.175 * static_cast<double>(k);
+      input.withManipulators([autoCache, key, along](const CommandState& state, const CommandContext&) {
+        std::vector<Manipulator> handles;
+        if (setupOnLathe(state)) {
+          return handles;
+        }
+        const std::optional<CamWork> work =
+            camWorkOf(setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()));
+        if (!work) {
+          return handles;
+        }
+        Manipulator handle;
+        handle.kind = Manipulator::Kind::Arrow;
+        const double wx = work->lo[0] + along * (work->hi[0] - work->lo[0]);
+        handle.origin = work->at(wx, work->lo[1], 0.0);
+        handle.direction = gp_Dir(work->z[0], work->z[1], work->z[2]);
+        handle.base = 0.0;
+        if (state.text(QLatin1String(key)).trimmed().isEmpty()) {
+          const std::optional<double> v = camHeightValue(*autoCache, state, key);
+          if (!v) {
+            return handles;
+          }
+          handle.autoValue = *v;
+        }
+        handles.push_back(handle);
+        return handles;
+      });
+    }
+  }
+  // A height from the model (2026-12-12): a Pick box beside each height's
+  // field; ticked, the next click on a point, a level edge or a flat level
+  // face in the view gives that height its work Z (from the work zero).
+  {
+    const auto pickKey = [](const char* key) { return QStringLiteral("pick_") + QString::fromLatin1(key); };
+    const auto ticked = [pickKey](const CommandState& state) -> QString {
+      for (const CamHeight& h : kCamHeights) {
+        if (state.checked(pickKey(h.key))) {
+          return QString::fromLatin1(h.key);
+        }
+      }
+      return {};
+    };
+    int last = -1;
+    for (int i = 0; i < def.inputs.size(); ++i) {
+      for (const CamHeight& h : kCamHeights) {
+        if (def.inputs[i].id != QLatin1String(h.key)) {
+          continue;
+        }
+        const char* key = h.key;
+        InputDef box = checkInput(pickKey(key), tr("Pick"))
+                           .withBesidePrevious()
+                           .withTooltip(tr("Tick, then click a point, a level edge or a flat face in the view: "
+                                           "this height takes its Z from the work zero"))
+                           .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
+                           .withOnChange([pickKey, key](CommandState& state, const CommandContext&) {
+                             // One at a time.
+                             if (state.checked(pickKey(key))) {
+                               for (const CamHeight& other : kCamHeights) {
+                                 if (QLatin1String(other.key) != QLatin1String(key)) {
+                                   state.setChecked(pickKey(other.key), false);
+                                 }
+                               }
+                               state.setText(QStringLiteral("height_pick_why"), QString());
+                             }
+                           });
+        // Shown with its height only.
+        if (def.inputs[i].visible) {
+          box.visible = [shown = def.inputs[i].visible](const CommandState& state) {
+            return !setupOnLathe(state) && shown(state);
+          };
+        }
+        def.inputs.insert(i + 1, box);
+        last = i + 1;
+        ++i;
+        break;
+      }
+    }
+    InputDef pick = selectionInput(QStringLiteral("height_pick"), tr("Height From Model"),
+                                   SelectKind::Vertex | SelectKind::SketchPoint | SelectKind::Point |
+                                       SelectKind::Edge | SelectKind::Face,
+                                   0, 1)
+                        .withActiveWhenShown()
+                        .withTooltip(tr("A point, a level edge or a flat face: the ticked height takes its Z"))
+                        .withVisible([ticked](const CommandState& state) {
+                          return !setupOnLathe(state) && !ticked(state).isEmpty();
+                        })
+                        .withOnPick([ticked, pickKey](const SelectionItem& item, CommandState& state,
+                                                      const CommandContext& context) {
+                          const QString target = ticked(state);
+                          if (target.isEmpty()) {
+                            return;
+                          }
+                          QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_height_of")},
+                                            {QStringLiteral("setup"), state.choice(QStringLiteral("setup")).toInt()},
+                                            {QStringLiteral("at"), item.reference()}};
+                          asked = withOccurrence(asked, item.occurrence);
+                          try {
+                            const double z =
+                                context.query(asked).toObject().value(QStringLiteral("z")).toDouble();
+                            state.setText(target, QStringLiteral("%1 mm").arg(z, 0, 'f', 4));
+                            state.setValue(target, z);
+                            state.setText(QStringLiteral("height_pick_why"), QString());
+                            state.setChecked(pickKey(target.toLatin1().constData()), false);
+                            qInfo().noquote() << QStringLiteral("CAM height %1 from %2: %3 mm")
+                                                     .arg(target, item.logDescription())
+                                                     .arg(z);
+                          } catch (const std::exception& e) {
+                            state.setText(QStringLiteral("height_pick_why"), QString::fromUtf8(e.what()));
+                            qWarning().noquote()
+                                << QStringLiteral("CAM height from the model refused: %1").arg(QString::fromUtf8(e.what()));
+                          }
+                        });
+    InputDef why = noteInput(
+                       QStringLiteral("height_pick_note"),
+                       [](const CommandState& state) {
+                         // How to pick a height; why a pick was refused.
+                         InputNote note;
+                         const QString why = state.text(QStringLiteral("height_pick_why"));
+                         note.text = !why.isEmpty() ? why
+                                                    : tr("Tip: tick Pick beside a height, then click a point, a "
+                                                         "level edge or a flat face in the model. Its Z from the "
+                                                         "work zero goes in the field.");
+                         return note;
+                       },
+                       nullptr)
+                       .withVisible([](const CommandState& state) { return !setupOnLathe(state); });
+    // Under the heights, where the ticked box is.
+    const int at = last >= 0 ? last + 1 : def.inputs.size();
+    def.inputs.insert(at, why);
+    def.inputs.insert(at, pick);
+  }
+  def.viewZones = [autoCache](const CommandState& state, const CommandContext&) {
+    std::vector<ViewZone> zones;
+    if (setupOnLathe(state)) {
+      return zones;
+    }
+    const std::optional<CamWork> work =
+        camWorkOf(setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()));
+    if (!work) {
+      return zones;
+    }
+    for (const CamHeight& height : kCamHeights) {
+      const std::optional<double> z = camHeightValue(*autoCache, state, height.key);
+      if (!z) {
+        continue;
+      }
+      ViewZone zone;
+      zone.role = height.role;
+      zone.filled = true;
+      // Faint, and stronger while its field has the keyboard.
+      zone.fill = state.focusedValue() == QLatin1String(height.key) ? 0.30F : 0.07F;
+      zone.points = {work->at(work->lo[0], work->lo[1], *z), work->at(work->hi[0], work->lo[1], *z),
+                     work->at(work->hi[0], work->hi[1], *z), work->at(work->lo[0], work->hi[1], *z)};
+      zones.push_back(zone);
+    }
+    return zones;
+  };
+
+  // Notes (B4): the machinist's own words, kept with the operation and
+  // written as comments after its name in the program.
+  def.inputs.append(textInput(QStringLiteral("notes"), tr("Notes"))
+                        .withMultiLine()
+                        .withTooltip(tr("Your notes on the operation: written in the program as comment lines after "
+                                        "its name, where comments are on")));
 
   def.init = [this, type, autoCache, arrowCache](CommandState& state, const CommandContext&) {
     *autoCache = CamAutoValues();
@@ -4860,6 +5247,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     // On the Sub-Spindle (mitcad#2375).
     state.setChecked(QStringLiteral("sub_spindle"), op.value(QStringLiteral("sub_spindle")).toBool());
     state.setText(QStringLiteral("name"), str(op, "name"));
+    state.setText(QStringLiteral("notes"), str(op, "notes"));
     state.setItems(QStringLiteral("geometry"), camItems(op.value(QStringLiteral("inputs")).toArray(), context));
     // A Contour's flipped outlines, numbered for these picks (mitcad#3018).
     QStringList flippedTexts;

@@ -196,3 +196,6 @@ mod table_fx1_tests;
 // A setup's fixtures (FX2).
 mod fixture_library_tests;
 mod fixtures_fx2_tests;
+// Drilling hops along the retract height (B1).
+mod drill_hops_b1_tests;
+mod operation_notes_b4_tests;

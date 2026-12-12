@@ -37686,3 +37686,47 @@ in this program. Fix it, or write it anyway."), `checks` as
 listing them after the experimental notice (docs/cam.md "The post gate").
 Neither: written as before. Lathe setups are not checked. Tests:
 `core/model-tests/cam/src/post_gate_h8_tests.rs`.
+
+## CAM: an operation's notes (B4)
+
+`cam_operation_add` and `cam_operation_edit` take `notes` (a string, lines
+split by `\n`; `""` clears them, trailing blanks trimmed). Kept as the
+operation's `notes` (left out of the file and of `cam_data` when empty),
+written by every milling post as one comment line each after the
+operation's name comment (empty lines skipped; not where the post's
+comments are off). The fingerprint leaves them out: an edit of the notes
+alone keeps the toolpath up to date. Turning operations don't write them.
+Tests: `core/model-tests/cam/src/operation_notes_b4_tests.rs`.
+
+## CAM: a height picked in the model (2026-12-12)
+
+`{"query": "cam_height_of", "setup": <id>, "at": <reference>,
+"occurrence"?}` gives `{"z"}`: the work Z, in the setup's work
+coordinates, of a vertex, a sketch point or a point (`at` as an
+operation's inputs name them), of an edge level with the work plane (all
+of it at one Z) or of a flat face level with it. A face that is not flat
+or not level is refused with "A face for a height must be flat and level
+with the work plane.", an edge that is not level with "An edge for a
+height must be level with the work plane: pick a level edge, a point or
+a flat face." The operation panels' Pick boxes beside the heights use it.
+`cam_setups`' operations also give `tool_name`, the name of their tool
+in the setup's machine (left out where the machine has no such tool).
+Tests: `core/model-tests/cam/src/heights_from_model_tests.rs`.
+
+## CAM: work zero on a point of the stock's box or of the model's (2026-12-12)
+
+A mill setup's `wcs.origin` `{"kind": "stock", "corner"}` takes any of 26
+points of the stock's box, and `{"kind": "model", "corner"}` the same
+points of the machined bodies' own box (the model box: no margins, so the
+zero stays on the part however much stock is round it; refused with "A
+model box point needs bodies to machine." without bodies). `corner`:
+`<top|middle|bottom>[_<front|back>][_<left|right>]`, `<top|bottom>_center`
+for a face's middle: the corners (`top_front_left`), the middles of the
+edges (`top_front`, `middle_front_left`) and of the faces (`top_center`,
+`middle_front`); the 7 names of before keep their meaning. `cam_setups`'
+and `cam_setup_work`'s `work` gives `model_min` / `model_max` (work
+coordinates) where there are bodies. The Setup panel's Work Zero *Box
+point* shows both boxes' points as dots in the view (Show Points: both,
+the stock's or the model's), a click takes one (`InputDef::onToggle`).
+Tests: `core/model-tests/cam/src/work_zero_box_points_tests.rs`,
+`core/model/src/cam/mod.rs` `stock_point_tests`.

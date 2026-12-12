@@ -155,6 +155,10 @@ struct BrowserNode {
     // its setup's id, name its name. Edit and a double-click open Pattern
     // on it.
     CamPattern,
+    // An operation's tool (2026-12-12): a row under the operation's, "T3
+    // 6 mm flat end mill"; uid its operation's id, camSetup its setup's.
+    // A double-click opens the operation, as its own row does.
+    CamOperationTool,
     // Construction sets (mitcad#2514): a component's sets, before its
     // Bodies folder (uid and name the set's name; `active` the set new
     // items join), each with the rows of its items under it: the item's

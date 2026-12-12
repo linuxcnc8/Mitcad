@@ -372,8 +372,11 @@ struct ViewZone {
   ColorRole role = ColorRole::Hover;
   bool closed = true;
   bool filled = false;
+  // A filled zone's opacity (0-1).
+  float fill = 0.22F;
   friend bool operator==(const ViewZone& a, const ViewZone& b) {
-    if (a.role != b.role || a.closed != b.closed || a.filled != b.filled || a.points.size() != b.points.size()) {
+    if (a.role != b.role || a.closed != b.closed || a.filled != b.filled || a.fill != b.fill ||
+        a.points.size() != b.points.size()) {
       return false;
     }
     for (std::size_t i = 0; i < a.points.size(); ++i) {
@@ -780,6 +783,10 @@ struct InputDef {
   // whose flat faces do not tell its bends apart). None: the click does
   // nothing. A text input's toggles change its numbers instead.
   std::function<std::optional<SelectionItem>(int element, const CommandState&, const CommandContext&)> toggledItem;
+  // Any input with toggles: what a click on toggle `element` does, in
+  // place of a text's numbers or a selection's item (the Setup panel's
+  // points on the stock set its Work Zero).
+  std::function<void(int element, CommandState&)> onToggle;
 
   // Choice: (value, label) pairs.
   QVector<QPair<QString, QString>> choices;
@@ -1343,6 +1350,10 @@ struct InputDef {
     toggles = std::move(made);
     return *this;
   }
+  InputDef& withOnToggle(std::function<void(int element, CommandState&)> call) {
+    onToggle = std::move(call);
+    return *this;
+  }
   InputDef& withToggledItem(
       std::function<std::optional<SelectionItem>(int element, const CommandState&, const CommandContext&)> item) {
     toggledItem = std::move(item);
@@ -1691,6 +1702,18 @@ public:
   // Whether the panel is opening a fresh feature, rather than editing or repeating one.
   bool startsNewFeature() const { return m_startsNewFeature; }
   void setStartsNewFeature(bool fresh) { m_startsNewFeature = fresh; }
+  // The value field that has the keyboard, if any (the CAM panels' height
+  // plane drawn stronger while its field is in use); not one of the inputs.
+  const QString& focusedValue() const { return m_focusedValue; }
+  void setFocusedValue(const QString& key) {
+    m_focusedValue = key;
+    if (!key.isEmpty()) {
+      m_lastFocusedValue = key;
+    }
+  }
+  // The value field that had the keyboard last (a pick in the view for it
+  // once the keyboard left it: a CAM height from the model).
+  const QString& lastFocusedValue() const { return m_lastFocusedValue; }
 
   const Selection& items(const QString& id) const;
   Selection& items(const QString& id) { return m_items[key(id)]; }
@@ -1790,6 +1813,8 @@ private:
 
   QString m_prefix; // "<list>.<row>." in a row's state
   bool m_startsNewFeature = true;
+  QString m_focusedValue;
+  QString m_lastFocusedValue;
   QHash<QString, Selection> m_items;
   QHash<QString, QString> m_texts;
   QHash<QString, QJsonObject> m_objects;

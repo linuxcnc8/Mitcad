@@ -480,7 +480,10 @@ copied into the project with the setups that use it:
   axis, the gantry's sides. A zone is a box for now; meshes of a
   modelled machine (a design of the machine itself, its bodies placed by
   its joints at the axes' positions) come with the simulation phase;
-- `tool_changer` (below) and `park`, where the spindle goes at the end.
+- `tool_changer` (below) and `park`, where the spindle goes at the end;
+- `tool_change_z` (Tool Change Height, machine Z; empty: 0): where
+  LinuxCNC, Mach3 and Mach4 go straight up to (`G53 G0 Z`) before every
+  tool change and at the end (Post-processors).
 
 The setup's optional **placement** gives the machine coordinates of
 work zero as the operator sets it up. The work coordinate system places
@@ -1018,6 +1021,33 @@ plain *Auto*. A pocket whose regions lie at different depths shows their
 range (*Auto (−8 mm to −4 mm by region)*): each region is cut to its own
 floor.
 
+**Notes (B4):** every milling operation's dialog ends with *Notes*, a
+few lines of the machinist's own ("check the clamp before this", "deburr
+by hand after"). They are kept with the operation (`notes`, left out of
+the file when empty), written in the program as one comment line each
+after the operation's name (empty lines skipped; nothing where the post's
+comments are off), and changing them does not make the toolpath out of
+date. Turning operations have none yet (lathe programs stay as they
+were).
+
+**Heights in the view (2026-12-12):** while a milling operation's dialog
+is open, its Clearance, Retract, Feed Height, Top and Bottom are drawn
+as faint planes the size of the stock, each with an arrow handle that
+drags it (the field takes the dragged value; an empty field's handle
+sits at the automatic value). The plane of the field being typed in is
+drawn darker. Beside each height a **Pick** box: ticked, the next click
+in the view on a vertex, a sketch point, an edge level with the work
+plane or a flat face level with it gives that height its Z from the work
+zero (query `cam_height_of`), and the box unticks; anything sloped or
+upright is refused in a note under the heights, which otherwise says how
+to pick. Lathe setups have neither.
+
+**The tool in the operation tree (2026-12-12):** under each operation in
+the browser a row with its tool, `T3 6 mm flat end mill` (from
+`cam_setups`' operation `tool_name`), so the tools are seen without
+opening the operations; a double-click opens the operation; the warning
+colour where the machine has no such tool or its crib changed.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest
@@ -1452,6 +1482,23 @@ For the program-start and CAM changes in reports #1480 and #1481,
 the contributor checked the generated Mach3, Mach4, Haas and grbl programs
 by reading the posted text. They ran no controller tests on these systems.
 
+**Tool changes on LinuxCNC, Mach3 and Mach4 (2026-12-13):** the order
+of the big CAM systems' posts. Before every tool change (not only the
+first) and at the end the spindle goes straight up in machine
+coordinates, `G53 G0 Z<tool change height>`: the machine's **Tool Change
+Height (machine Z)** (`tool_change_z`; empty: 0, machine zero; -2 keeps
+the spindle off the Z home switch). After the change and its `G43 H` the
+tool stays up there: it moves across in X and Y first, then straight down
+to the operation's clearance, its feed height, and feeds. It never goes
+down at the place where the tool was changed, where a clamp may stand
+(the old order, `G0 Z<safe height>` right after `G43`, did; found on a
+customer job with 45 mm clamps). A machine's park ends the program with
+its own rise. A changer driven by the program (a rack) goes down to the
+safe height after its load as before, the load's own place being the
+rack's. A copy of these posts (Posts of your own) does the same where
+its first move up is a `G53` move, with its own lines. The other
+controllers are as they were.
+
 | | grbl | grblHAL | RepRapFirmware | MillenniumOS | Mach3, Mach4 | LinuxCNC | Carvera, Carvera Air | Estlcam | Haas pre-NGC |
 |---|---|---|---|---|---|---|---|---|---|
 | Header | `G90 G94 G17`, `G21`, `G54` | as grbl | `G90`, `G21`, `G17`, `G54` | `G90 G21 G94`, `M4000` per tool, `G28`, `G6600 W` when asked, `G54` | `G90 G94 G91.1 G40 G49 G17`, `G21`, `G54`, then `G53 G0 Z0` | `%`, `G17 G90 G94 G40 G80`, `G21`, `G64 P<tol>`, `G54`, then `G53 G0 Z0` (no `G49`; before the first `T M6` when the tool length offset is off) | `G90 G94`, `G17`, `G21`, `G54` | `G21` (skipped by Estlcam; a notice says which units to set) | `%`, `O1000`, `G0 G17 G40 G49 G80 G90`, `G21`, `G54` (no feed mode code); no move before the first `M6` |
@@ -1498,7 +1545,8 @@ break the chip; Q is the peck depth, R the retract height) beside its
 moves, which stay for the checks and the simulation. With
 `canned_cycles` on, grblHAL, Mach3, Mach4, LinuxCNC and Haas pre-NGC
 write it modally (`G98` and the first hole, the other holes by X and Y,
-`G80`; G98 takes the tool back to the clearance height between holes;
+`G80`; G98 takes the tool back to the clearance height between holes,
+G99 only to R where the way is clear ("Hops between holes" below);
 on Haas pre-NGC a hole across in X and Y together from the one before is
 reached by a `G1` at the clearance height, which ends the cycle, and the
 cycle is given again there) and MillenniumOS one
@@ -1516,6 +1564,39 @@ G0 X40 Y10                ; across at the clearance height
 G81 X40 Y10 Z-5 R2 F150   ; down to R at this hole, drill, back to R
 G0 Z15
 ```
+
+**Hops between holes (B1):** on a mill the tool goes from one hole to
+the next along the retract height instead of up to the clearance height
+when the way is clear (`ops::drill_with` with a `HopCheck`, built by
+`document/cam/drill_hops.rs`). Clear means: nothing taller than the
+retract height less 1 mm (`HOP_MARGIN`) comes within 1 mm of the parts
+of the tool that reach down to its top (the drill, its shank, the
+holder from the tool's stick-out up, or the spindle nose; a holder
+nobody described is taken 25 mm round from the gauge line up). What is
+checked: the setup's stock as it is before anything is cut (a box's top
+or the stock body; the drilling may run on its own and stock only loses
+material), at every copy of the setup's patterns, and the setup's
+fixtures; a drilling in a pattern is checked as seen from each of its
+copies. After the last hole the tool goes up to the clearance height as
+before. Where the check can't be made (a fixture that can't be meshed),
+every hop goes up as before; lathes are unchanged. The fixtures, the
+stock body's place and the tool's holder are in a drilling's
+fingerprint, so a fixture added or moved makes it out of date. Written
+out, the hop is a `G0` along the retract height. With modal canned
+cycles the controllers differ: Fanuc-like ones (Haas, Mach) go across
+at the height the last hole left the tool at, and G98/G99 only say where
+a hole goes back up to; LinuxCNC goes across at the higher of that and
+the next hole's own return height (checked with `rs274`: a `G98 X30 Y0`
+after a G99 hole climbs to the clearance height on the way there). Both
+follow the toolpath when the holes are `G98` until the hole before the
+first hop along the retract height, `G99` from there on (switched on the
+hole's own line, `G99 X30 Y0`), every later hop along it too, and the
+tool goes up after `G80` by its own `G0 Z`. A drilling whose hops go
+along and then up and over again can't be said so the same everywhere:
+it is written as moves. Where a `G1` carries the tool across (Haas
+pre-NGC, a hole across in X and Y together) the cycles start again from
+the height it feeds at; from the retract height every later hole is G99
+anyway. MillenniumOS's per-hole cycles take the hops as moves.
 
 The cycle's line stands for the toolpath's move down to the retract
 height above its hole, `G0 Z` for the move up after the hole and `G0 X Y`
@@ -1832,7 +1913,8 @@ repeat post that comes out different says so before it writes.
   limit*), the tool table, the probing, the notices by the units and one
   work zero (mitcad#2880), the next tool (mitcad#3014), and the first move up
   (`first_retract`: `G53 G0 Z0` in a new copy of LinuxCNC, Mach3 or Mach4; empty, as in
-  copies saved before: the safe height) with its *Disabled* box, the tool
+  copies saved before: the safe height; a `G53` move there is also written before every
+  later tool change and at the end, the tool moving across first after a change) with its *Disabled* box, the tool
   length offset and the length offset height (mitcad#4319, below). Save as My Post is in Post Process and beside
   Edit Machine's Controller, where the post kept is chosen as the
   machine's controller (a machine library's window writes it to that

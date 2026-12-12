@@ -4117,6 +4117,8 @@ QString BrowserPanel::keyOf(const BrowserNode& node) const {
     return QStringLiteral("cam-profile:") + node.uid;
   case BrowserNode::Type::CamPattern: // PT2: by its place in its setup's patterns
     return QStringLiteral("cam-pattern:") + node.uid;
+  case BrowserNode::Type::CamOperationTool: // 2026-12-12: by its operation
+    return QStringLiteral("cam-op-tool:") + node.uid;
   case BrowserNode::Type::BodyFolder: // mitcad#1802
     return QStringLiteral("body-folder:") + node.uid + at;
   case BrowserNode::Type::SketchCurve: // mitcad#1978: under each of its sketch's rows
@@ -6344,6 +6346,25 @@ void BrowserPanel::rebuild(const DocumentSnapshot& snapshot, bool originShown) {
                                               .arg(opTool);
         }
         QTreeWidgetItem* opItem = addRow(opParent, op, icon, opTip);
+        // Its tool under it (2026-12-12): which tool cuts it, without
+        // opening it.
+        {
+          BrowserNode toolRow;
+          toolRow.type = BrowserNode::Type::CamOperationTool;
+          toolRow.component = rootNode.uid;
+          toolRow.uid = op.uid;
+          toolRow.camSetup = row.uid;
+          const QString toolName = operation.value(QStringLiteral("tool_name")).toString();
+          toolRow.name = toolName.isEmpty() ? QStringLiteral("T%1").arg(opTool)
+                                            : QStringLiteral("T%1 %2").arg(opTool).arg(toolName);
+          QTreeWidgetItem* toolItem =
+              addRow(opItem, toolRow, QStringLiteral("cnc-tool-library"),
+                     toolName.isEmpty() ? tr("T%1: not in the setup's machine's tools").arg(opTool)
+                                        : tr("%1: the tool of %2").arg(toolRow.name, op.name));
+          if (toolName.isEmpty() || toolChanged) {
+            setNameRole(toolItem, ColorRole::WarningText);
+          }
+        }
         if (suppressed) {
           setNameRole(opItem, ColorRole::TextHidden);
         } else if (!problem.isEmpty() || failed) {

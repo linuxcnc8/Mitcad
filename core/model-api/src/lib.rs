@@ -1806,6 +1806,7 @@ named_enum! {
         // The work a setup would have with the fields given (the setup
         // panel's work zero while it is open).
         "cam_setup_work" => CamSetupWork(cam::SetupWorkQuery),
+        "cam_height_of" => CamHeightOf(cam::HeightOfQuery),
         "cam_operations" => CamOperations(cam::OperationsQuery),
         "cam_toolpaths" => CamToolpaths(cam::ToolpathsQuery),
         "cam_post" => CamPost(cam::PostQuery),
@@ -3080,6 +3081,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             // CAM (mitcad#1013).
             Query::CamSetups => self.cam_setups_json(),
             Query::CamSetupWork(query) => cam::setup_work(self, query)?,
+            Query::CamHeightOf(query) => cam::height_of(self, query)?,
             Query::CamOperations(query) => cam::operations(self, &query)?,
             Query::CamToolpaths(query) => cam::toolpaths(self, &query)?,
             Query::CamPost(query) => cam::post(self, &query)?,

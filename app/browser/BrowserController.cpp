@@ -2149,6 +2149,7 @@ void BrowserController::browserDoubleClicked(const BrowserNode& node) {
     m_host.editCamSetup(node.uid.toInt());
     break;
   case BrowserNode::Type::CamOperation:
+  case BrowserNode::Type::CamOperationTool:
     m_host.editCamOperation(node.uid.toInt());
     break;
   case BrowserNode::Type::CamManualCode: // mitcad#2506: its setup's panel, which lists the blocks

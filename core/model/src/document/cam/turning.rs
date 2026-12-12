@@ -742,6 +742,7 @@ impl<K: Kernel> Document<K> {
                 axes.to_work(self.turn_zero_point(at, occurrence, z)?)[2]
             }
             WcsOrigin::Stock { .. }
+            | WcsOrigin::Model { .. }
             | WcsOrigin::PartFront
             | WcsOrigin::StockFront
             | WcsOrigin::PartBack => hi[2],
@@ -834,7 +835,7 @@ impl<K: Kernel> Document<K> {
             WcsOrigin::PartFront => face,
             WcsOrigin::StockFront => stock_face,
             WcsOrigin::PartBack => back,
-            WcsOrigin::Stock { .. } | WcsOrigin::Point { .. } => 0.0,
+            WcsOrigin::Stock { .. } | WcsOrigin::Model { .. } | WcsOrigin::Point { .. } => 0.0,
         };
         let origin_z = match &lathe.origin_z {
             Some(v) => length(v)?,
@@ -913,6 +914,7 @@ impl<K: Kernel> Document<K> {
             // stock's front and the part's back move it along the axis
             // once the bar is known (below, mitcad#2761).
             WcsOrigin::Stock { .. }
+            | WcsOrigin::Model { .. }
             | WcsOrigin::PartFront
             | WcsOrigin::StockFront
             | WcsOrigin::PartBack => None,

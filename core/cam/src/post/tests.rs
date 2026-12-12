@@ -48,6 +48,7 @@ pub(super) fn program() -> Program {
             ],
             ..Toolpath::default()
         },
+        notes: String::new(),
     });
     p.operations.push(ProgramOp {
         copy: None,
@@ -74,6 +75,7 @@ pub(super) fn program() -> Program {
             ],
             ..Toolpath::default()
         },
+        notes: String::new(),
     });
     p
 }
@@ -280,6 +282,8 @@ M0
     assert_eq!(run("millenniumos"), expected);
 }
 
+/// Up in machine coordinates before every tool change and at the end;
+/// after a change across first, then down (2026-12-13).
 fn mach_like(header: &str, footer: &str) -> String {
     format!(
         "\
@@ -288,19 +292,23 @@ G53 G0 Z0
 (Contour 1)
 T1 M6
 G43 H1
-G0 Z15
 S18000 M3
 {CIRCLE}
 (Drill)
 M5
+G53 G0 Z0
 T2 M6
 G43 H2
-G0 Z15
 S10000 M3
 M8
-{HOLE}
+G0 X5 Y5
+G0 Z15
+G0 Z2
+G1 Z-5 F200
+G0 Z15
 M5
 M9
+G53 G0 Z0
 {footer}
 "
     )
@@ -663,6 +671,7 @@ fn machine(changer: ToolChanger) -> Machine {
         park: Some([5.0, 790.0, -2.0]),
         table: None,
         lathe: None,
+        tool_change_z: None,
     }
 }
 
@@ -745,7 +754,7 @@ fn a_tool_without_a_rack_slot_is_changed_by_hand() {
     .unwrap();
     assert!(
         g.contains(
-            "(Drill)\nM5\nG53 G0 X20 Y780\n(Change to tool 2: 3 mm flat end mill)\nM0\nG43 H2\n"
+            "(Drill)\nM5\nG53 G0 Z0\nG53 G0 X20 Y780\n(Change to tool 2: 3 mm flat end mill)\nM0\nG43 H2\n"
         ),
         "{g}"
     );
@@ -976,6 +985,7 @@ fn holes(peck: bool, chip_break: bool) -> Program {
         spindle: SpindleDirection::Cw,
         coolant: Coolant::Off,
         toolpath: crate::ops::drill(&op, &drill_tool()).unwrap(),
+        notes: String::new(),
     });
     p
 }
@@ -1176,6 +1186,7 @@ fn short_arcs() -> Program {
             ],
             ..Toolpath::default()
         },
+        notes: String::new(),
     });
     p
 }
@@ -1489,6 +1500,7 @@ fn drilling(name: &str, points: Vec<[f64; 2]>, peck: bool, chip_break: bool) -> 
         spindle: SpindleDirection::Cw,
         coolant: Coolant::Off,
         toolpath: crate::ops::drill(&op, &drill_tool()).unwrap(),
+        notes: String::new(),
     }
 }
 
@@ -1742,4 +1754,56 @@ fn the_failed_checks_notice_is_short_and_safe() {
             assert!(!upper.starts_with(word), "{line}");
         }
     }
+}
+
+/// The machine's Tool Change Height (2026-12-13): LinuxCNC and Mach go
+/// straight up to it in machine coordinates before every tool change and
+/// at the end; after a change the tool moves across at that height first,
+/// then down to the operation's clearance, never down at the change's
+/// place. A park at the end goes up by itself.
+#[test]
+fn every_change_and_the_end_go_up_to_the_machine_s_tool_change_height() {
+    for id in ["linuxcnc", "mach3", "mach4"] {
+        let mut m = machine(ToolChanger::Controller);
+        m.tool_change_z = Some(-2.0);
+        m.park = None;
+        let d = dialect(id).unwrap();
+        let g = post(&program(), d.as_ref(), &PostSettings::default(), Some(&m)).unwrap();
+        let lines: Vec<&str> = g.lines().collect();
+        assert_eq!(
+            lines.iter().filter(|l| **l == "G53 G0 Z-2").count(),
+            3,
+            "{id}: {g}"
+        );
+        assert!(g.contains("\nM5\nG53 G0 Z-2\nT2 M6\nG43 H2\n"), "{id}: {g}");
+        assert!(g.contains("\nG0 X5 Y5\nG0 Z15\nG0 Z2\n"), "{id}: {g}");
+        assert!(g.contains("\nM9\nG53 G0 Z-2\nM"), "{id}: {g}");
+        assert!(!g.contains("G53 G0 Z0"), "{id}: {g}");
+        // Never a Z move between a change and the first move across.
+        for (i, l) in lines.iter().enumerate() {
+            if l.ends_with(" M6") {
+                let next_move = lines[i + 1..]
+                    .iter()
+                    .find(|n| n.starts_with("G0") || n.starts_with("G1"))
+                    .unwrap();
+                assert!(next_move.contains('X'), "{id}: {next_move} after {l}");
+            }
+        }
+        // With a park, the park's own rise ends the program.
+        m.park = Some([5.0, 790.0, -2.0]);
+        let parked = post(&program(), d.as_ref(), &PostSettings::default(), Some(&m)).unwrap();
+        assert!(
+            parked.contains("\nM9\nG53 G0 Z-2\nG53 G0 X5 Y790\nM"),
+            "{id}: {parked}"
+        );
+    }
+    // The other controllers are as they were: up to the safe height.
+    let grbl = post(
+        &program(),
+        dialect("grbl").unwrap().as_ref(),
+        &PostSettings::default(),
+        None,
+    )
+    .unwrap();
+    assert!(!grbl.contains("G53"), "{grbl}");
 }

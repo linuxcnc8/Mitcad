@@ -63,6 +63,7 @@ fn square(name: &str, tool: u32) -> ProgramOp {
             ],
             ..Toolpath::default()
         },
+        notes: String::new(),
     }
 }
 

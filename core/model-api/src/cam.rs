@@ -350,6 +350,25 @@ pub(super) struct SetupWorkQuery {
     changes: Box<CamSetupInput>,
 }
 
+/// The `cam_height_of` query: the work Z of a point, a level edge or a
+/// flat level face picked for an operation's height.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HeightOfQuery {
+    setup: SetupRef,
+    at: mitcad_model::features::geom_ref::GeomRef,
+    #[serde(default)]
+    occurrence: mitcad_model::features::OccurrencePath,
+}
+
+/// The `cam_height_of` query.
+pub(super) fn height_of<K: Kernel>(
+    doc: &Document<K>,
+    query: HeightOfQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_height_of_json(&query.setup, &query.at, &query.occurrence)?)
+}
+
 /// The `cam_operation_auto` query (mitcad#2813).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{Depths, Heights};
 use crate::CamError;
+use crate::spindle::{PartShape, SpindleAssembly, SpindleModel};
 use crate::tool::{Cutting, Tool};
+use crate::toolpath::P3;
 use crate::toolpath::{CycleKind, DrillCycle, PathBuilder, Toolpath};
 
 /// A drilling operation.
@@ -93,8 +95,180 @@ pub fn reduced_levels(
     }
 }
 
-/// The toolpath of a drilling operation (plunges at the plunge feed).
+/// How far the tool keeps from anything on a hop between holes at the
+/// retract height (mm), above it and beside it (B1).
+pub const HOP_MARGIN: f64 = 1.0;
+
+/// The radius a holder nobody described is taken to have (mm), from the
+/// gauge line up: about an ER32 nut or a BT40 flange.
+pub const UNKNOWN_HOLDER_RADIUS: f64 = 25.0;
+
+/// Whether the tool may go from one hole to the next along the retract
+/// height instead of up to the clearance height (B1). The obstacles are
+/// what the tool must not meet, in work coordinates: the stock as it is
+/// before anything is cut (stock only loses material, and the drilling
+/// may run on its own) and the fixtures. A hop stays low only when every
+/// obstacle taller than the retract height less [`HOP_MARGIN`] keeps
+/// [`HOP_MARGIN`] away from each part of the tool and its holder that
+/// comes down as low as that obstacle's top.
+#[derive(Clone, Debug, Default)]
+pub struct HopCheck {
+    obstacles: Vec<[P3; 3]>,
+    /// The tool's parts: (their bottom above the tip, their widest
+    /// radius), lowest first.
+    reach: Vec<(f64, f64)>,
+}
+
+impl HopCheck {
+    /// The check for `tool` in `model`'s holder or spindle nose (none
+    /// known: a holder [`UNKNOWN_HOLDER_RADIUS`] wide from the gauge line
+    /// up) among `obstacles`.
+    pub fn new(obstacles: Vec<[P3; 3]>, model: &SpindleModel, tool: &Tool) -> HopCheck {
+        let mut reach: Vec<(f64, f64)> = SpindleAssembly::new(model, tool)
+            .parts
+            .iter()
+            .flat_map(|part| -> Vec<(f64, f64)> {
+                match &part.shape {
+                    PartShape::Revolved { sections } => sections
+                        .iter()
+                        .map(|s| (s.z0.min(s.z1), s.r0.max(s.r1) + part.margin))
+                        .collect(),
+                    PartShape::Mesh { triangles } => {
+                        let low = triangles
+                            .iter()
+                            .flatten()
+                            .map(|p| p[2])
+                            .fold(f64::INFINITY, f64::min);
+                        let wide = triangles
+                            .iter()
+                            .flatten()
+                            .map(|p| p[0].hypot(p[1]))
+                            .fold(0.0, f64::max);
+                        if low.is_finite() {
+                            vec![(low, wide + part.margin)]
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                }
+            })
+            .collect();
+        if model.parts.is_empty() {
+            reach.push((tool.length.max(0.0), UNKNOWN_HOLDER_RADIUS));
+        }
+        reach.push((0.0, tool.radius().max(0.0)));
+        reach.sort_by(|a, b| a.0.total_cmp(&b.0));
+        HopCheck { obstacles, reach }
+    }
+
+    /// The widest part of the tool that comes down to `height` above the
+    /// tip.
+    fn radius_up_to(&self, height: f64) -> f64 {
+        self.reach
+            .iter()
+            .take_while(|(bottom, _)| *bottom <= height)
+            .map(|(_, r)| *r)
+            .fold(0.0, f64::max)
+    }
+
+    /// Whether the tool's tip may go straight from `from` to `to` at the
+    /// height `z`.
+    pub fn clear(&self, from: [f64; 2], to: [f64; 2], z: f64) -> bool {
+        self.obstacles.iter().all(|t| {
+            let top = t[0][2].max(t[1][2]).max(t[2][2]);
+            if top <= z - HOP_MARGIN {
+                return true;
+            }
+            let r = self.radius_up_to(top - z + HOP_MARGIN) + HOP_MARGIN;
+            let lo = [
+                t[0][0].min(t[1][0]).min(t[2][0]),
+                t[0][1].min(t[1][1]).min(t[2][1]),
+            ];
+            let hi = [
+                t[0][0].max(t[1][0]).max(t[2][0]),
+                t[0][1].max(t[1][1]).max(t[2][1]),
+            ];
+            // Far off the hop's box: no need to measure.
+            if (0..2).any(|k| lo[k] > from[k].max(to[k]) + r || hi[k] < from[k].min(to[k]) - r) {
+                return true;
+            }
+            segment_triangle_distance(from, to, t) >= r
+        })
+    }
+}
+
+/// The distance in X and Y between the segment `a`-`b` and the triangle
+/// `t` seen from above (zero where they overlap).
+fn segment_triangle_distance(a: [f64; 2], b: [f64; 2], t: &[P3; 3]) -> f64 {
+    let v = [[t[0][0], t[0][1]], [t[1][0], t[1][1]], [t[2][0], t[2][1]]];
+    if inside_triangle(a, &v) || inside_triangle(b, &v) {
+        return 0.0;
+    }
+    (0..3)
+        .map(|i| segment_distance(a, b, v[i], v[(i + 1) % 3]))
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn cross(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+/// Whether `p` is inside (or on) a triangle of some area.
+fn inside_triangle(p: [f64; 2], v: &[[f64; 2]; 3]) -> bool {
+    if cross(v[0], v[1], v[2]).abs() <= 1e-12 {
+        return false;
+    }
+    let d = [
+        cross(v[0], v[1], p),
+        cross(v[1], v[2], p),
+        cross(v[2], v[0], p),
+    ];
+    d.iter().all(|x| *x >= 0.0) || d.iter().all(|x| *x <= 0.0)
+}
+
+fn point_segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let s = if len2 > 0.0 {
+        (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p[0] - a[0] - s * ab[0]).hypot(p[1] - a[1] - s * ab[1])
+}
+
+/// The distance between two segments in the plane (zero where they
+/// cross).
+fn segment_distance(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> f64 {
+    let d1 = cross(a, b, c);
+    let d2 = cross(a, b, d);
+    let d3 = cross(c, d, a);
+    let d4 = cross(c, d, b);
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    {
+        return 0.0;
+    }
+    point_segment_distance(a, c, d)
+        .min(point_segment_distance(b, c, d))
+        .min(point_segment_distance(c, a, b))
+        .min(point_segment_distance(d, a, b))
+}
+
+/// The toolpath of a drilling operation (plunges at the plunge feed),
+/// up to the clearance height between holes.
 pub fn drill(op: &DrillOp, tool: &Tool) -> Result<Toolpath, CamError> {
+    drill_with(op, tool, None)
+}
+
+/// [`drill`], with the hops between holes along the retract height where
+/// `hops` finds the way clear (B1); up to the clearance height elsewhere
+/// and after the last hole.
+pub fn drill_with(
+    op: &DrillOp,
+    tool: &Tool,
+    hops: Option<&HopCheck>,
+) -> Result<Toolpath, CamError> {
     tool.validate().map_err(CamError::new)?;
     op.cutting.validate().map_err(CamError::new)?;
     op.heights.validate(op.depths.top)?;
@@ -149,9 +323,16 @@ pub fn drill(op: &DrillOp, tool: &Tool) -> Result<Toolpath, CamError> {
             })
             .expect("a hole");
         let p = left.remove(i);
+        // After a hole the tool is at the retract height above it: on
+        // along it where the way is clear (B1), else up and over.
+        let low = !order.is_empty() && hops.is_some_and(|h| h.clear(at, p, op.heights.retract));
         order.push(p);
-        b.retract_to(p, op.heights.clearance);
-        b.rapid([p[0], p[1], op.heights.retract]);
+        if low {
+            b.rapid([p[0], p[1], op.heights.retract]);
+        } else {
+            b.retract_to(p, op.heights.clearance);
+            b.rapid([p[0], p[1], op.heights.retract]);
+        }
         let mut done = op.heights.retract;
         for (k, &z) in levels.iter().enumerate() {
             if chip_break {
@@ -304,6 +485,180 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A box's top and sides as triangles (what the hop check reads).
+    fn block(min: P3, max: P3) -> Vec<[P3; 3]> {
+        let c = |x: f64, y: f64, z: f64| [x, y, z];
+        let (a, b) = (min, max);
+        let quad = |p: [P3; 4]| vec![[p[0], p[1], p[2]], [p[0], p[2], p[3]]];
+        [
+            quad([
+                c(a[0], a[1], b[2]),
+                c(b[0], a[1], b[2]),
+                c(b[0], b[1], b[2]),
+                c(a[0], b[1], b[2]),
+            ]),
+            quad([
+                c(a[0], a[1], a[2]),
+                c(b[0], a[1], a[2]),
+                c(b[0], a[1], b[2]),
+                c(a[0], a[1], b[2]),
+            ]),
+            quad([
+                c(a[0], b[1], a[2]),
+                c(b[0], b[1], a[2]),
+                c(b[0], b[1], b[2]),
+                c(a[0], b[1], b[2]),
+            ]),
+            quad([
+                c(a[0], a[1], a[2]),
+                c(a[0], b[1], a[2]),
+                c(a[0], b[1], b[2]),
+                c(a[0], a[1], b[2]),
+            ]),
+            quad([
+                c(b[0], a[1], a[2]),
+                c(b[0], b[1], a[2]),
+                c(b[0], b[1], b[2]),
+                c(b[0], a[1], b[2]),
+            ]),
+        ]
+        .concat()
+    }
+
+    fn row_of_three() -> DrillOp {
+        let mut o = op(false);
+        o.points = vec![[30.0, 0.0], [10.0, 0.0], [50.0, 0.0]];
+        o
+    }
+
+    fn drill_tool() -> Tool {
+        // 5 mm: flutes 15 mm, 20 mm out of the holder.
+        let mut t = Tool::flat_end_mill(5, 5.0);
+        t.shape = crate::tool::ToolShape::Drill { point_angle: 118.0 };
+        t
+    }
+
+    /// The heights the tool goes across at between holes, in order.
+    fn hop_heights(p: &Toolpath) -> Vec<f64> {
+        // The first move comes in from wherever the tool was.
+        std::iter::once(p.moves[0].to()[2])
+            .chain(p.moves.windows(2).filter_map(|w| {
+                let (a, b) = (w[0].to(), w[1].to());
+                ((a[0] - b[0]).abs() > 1e-9 || (a[1] - b[1]).abs() > 1e-9).then_some(b[2])
+            }))
+            .collect()
+    }
+
+    const STOCK: (P3, P3) = ([-20.0, -20.0, -30.0], [80.0, 20.0, 0.0]);
+
+    #[test]
+    fn over_a_flat_stock_the_tool_goes_from_hole_to_hole_at_the_retract_height() {
+        let t = drill_tool();
+        let check = HopCheck::new(block(STOCK.0, STOCK.1), &SpindleModel::default(), &t);
+        let p = drill_with(&row_of_three(), &t, Some(&check)).unwrap();
+        // To the first hole at the clearance height, then along at 2.
+        assert_eq!(hop_heights(&p), vec![10.0, 2.0, 2.0]);
+        assert_eq!(p.moves.last().unwrap().to(), [50.0, 0.0, 10.0]);
+        // The same holes, the same cuts.
+        let cuts = |p: &Toolpath| -> Vec<Move> {
+            p.moves
+                .iter()
+                .filter(|m| matches!(m, Move::Line { .. }))
+                .cloned()
+                .collect()
+        };
+        let old = drill(&row_of_three(), &t).unwrap();
+        assert_eq!(cuts(&p), cuts(&old));
+        assert_eq!(hop_heights(&old), vec![10.0, 10.0, 10.0]);
+        assert_eq!(p.cycles[0].holes, old.cycles[0].holes);
+    }
+
+    #[test]
+    fn a_clamp_between_two_holes_sends_the_tool_up_and_over_it_only_there() {
+        let t = drill_tool();
+        let mut obstacles = block(STOCK.0, STOCK.1);
+        obstacles.extend(block([18.0, -5.0, -10.0], [22.0, 5.0, 15.0]));
+        let check = HopCheck::new(obstacles, &SpindleModel::default(), &t);
+        let p = drill_with(&row_of_three(), &t, Some(&check)).unwrap();
+        assert_eq!(hop_heights(&p), vec![10.0, 10.0, 2.0]);
+    }
+
+    #[test]
+    fn stock_within_the_margin_of_the_retract_height_keeps_the_hops_up() {
+        let t = drill_tool();
+        // Holes on a floor 10 mm down, stock not cut: the old program.
+        let mut o = row_of_three();
+        o.depths.top = -10.0;
+        o.depths.bottom = -14.0;
+        o.heights.retract = -8.0;
+        let check = HopCheck::new(block(STOCK.0, STOCK.1), &SpindleModel::default(), &t);
+        assert_eq!(
+            drill_with(&o, &t, Some(&check)).unwrap(),
+            drill(&o, &t).unwrap()
+        );
+        // Stock 1.5 mm under the retract height clears; 0.5 mm doesn't.
+        let o = row_of_three();
+        let near = |top: f64| {
+            let c = HopCheck::new(
+                block(STOCK.0, [STOCK.1[0], STOCK.1[1], top]),
+                &SpindleModel::default(),
+                &t,
+            );
+            hop_heights(&drill_with(&o, &t, Some(&c)).unwrap())
+        };
+        assert_eq!(near(0.5), vec![10.0, 2.0, 2.0]);
+        assert_eq!(near(1.5), vec![10.0, 10.0, 10.0]);
+    }
+
+    #[test]
+    fn the_holder_counts_where_an_obstacle_reaches_up_to_it() {
+        let t = drill_tool();
+        let holder = SpindleModel::from_holder("H", &[[10.0, 0.0], [10.0, 40.0]]).unwrap();
+        let heights = |clamp_top: f64, y: f64, model: &SpindleModel| {
+            let mut obstacles = block(STOCK.0, STOCK.1);
+            obstacles.extend(block([15.0, y, -10.0], [25.0, y + 4.0, clamp_top]));
+            let c = HopCheck::new(obstacles, model, &t);
+            hop_heights(&drill_with(&row_of_three(), &t, Some(&c)).unwrap())
+        };
+        // A low clamp 10 mm beside the way: only the drill comes down to
+        // its top, 3.5 mm wide with the margin.
+        assert_eq!(heights(15.0, 10.0, &holder), vec![10.0, 2.0, 2.0]);
+        assert_eq!(
+            heights(15.0, 10.0, &SpindleModel::default()),
+            vec![10.0, 2.0, 2.0]
+        );
+        // A tall one up to the holder (from 20 mm above the tip): 11 mm
+        // with the margin reaches it at 10 mm, not at 15 mm.
+        assert_eq!(heights(30.0, 10.0, &holder), vec![10.0, 10.0, 2.0]);
+        assert_eq!(heights(30.0, 15.0, &holder), vec![10.0, 2.0, 2.0]);
+        // A holder nobody described is taken 25 mm wide: the clamp is
+        // 15.8 mm from the second hop too.
+        assert_eq!(
+            heights(30.0, 15.0, &SpindleModel::default()),
+            vec![10.0, 10.0, 10.0]
+        );
+    }
+
+    #[test]
+    fn pecks_and_chip_breaks_hop_from_where_the_hole_ends() {
+        let t = drill_tool();
+        let check = HopCheck::new(block(STOCK.0, STOCK.1), &SpindleModel::default(), &t);
+        for chip_break in [false, true] {
+            let mut o = row_of_three();
+            o.peck = true;
+            o.chip_break = chip_break;
+            let p = drill_with(&o, &t, Some(&check)).unwrap();
+            assert_eq!(hop_heights(&p), vec![10.0, 2.0, 2.0], "{chip_break}");
+            // Never deeper than the retract height going across.
+            for w in p.moves.windows(2) {
+                let (a, b) = (w[0].to(), w[1].to());
+                if (a[0] - b[0]).abs() > 1e-9 {
+                    assert!(a[2] >= 2.0 && b[2] >= 2.0, "{a:?} {b:?}");
+                }
+            }
+        }
     }
 
     #[test]

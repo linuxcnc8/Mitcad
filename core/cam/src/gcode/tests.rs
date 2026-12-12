@@ -298,6 +298,7 @@ fn round_trip_program() -> Program {
             ],
             ..Toolpath::default()
         },
+        notes: String::new(),
     });
     p.operations.push(ProgramOp {
         copy: None,
@@ -324,6 +325,7 @@ fn round_trip_program() -> Program {
             ],
             ..Toolpath::default()
         },
+        notes: String::new(),
     });
     p
 }
@@ -352,6 +354,7 @@ fn machine(changer: ToolChanger) -> Machine {
         park: Some([5.0, 790.0, -2.0]),
         table: None,
         lathe: None,
+        tool_change_z: None,
     }
 }
 

@@ -441,6 +441,7 @@ fn mill_turn_lathe(mills: bool) -> Machine {
             chuck_length: 50.0,
             ..Lathe::default()
         }),
+        tool_change_z: None,
     }
 }
 

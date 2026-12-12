@@ -106,6 +106,7 @@ fn op(name: &str, tool: &Tool, rpm: f64, coolant: Coolant, toolpath: Toolpath) -
         spindle: SpindleDirection::Cw,
         coolant,
         toolpath,
+        notes: String::new(),
     }
 }
 
@@ -555,6 +556,7 @@ fn machine(changer: ToolChanger, park: Option<P3>) -> Machine {
         park,
         table: None,
         lathe: None,
+        tool_change_z: None,
     }
 }
 

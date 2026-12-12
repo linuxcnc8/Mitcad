@@ -49,6 +49,11 @@ pub struct ProgramOp {
     /// setup without patterns keeps its fingerprint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<crate::pattern::ProgramCopy>,
+    /// The user's notes on the operation (B4), written as comment lines
+    /// after its name; written into the program's JSON only when some,
+    /// so that a program without notes keeps its fingerprint.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 fn g54() -> u8 {

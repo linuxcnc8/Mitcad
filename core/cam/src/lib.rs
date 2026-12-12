@@ -195,6 +195,7 @@ mod tests {
                 spindle: SpindleDirection::Cw,
                 coolant: Coolant::Off,
                 toolpath: path,
+                notes: String::new(),
             });
         }
         let machine = Machine {
@@ -226,6 +227,7 @@ mod tests {
             park: None,
             table: None,
             lathe: None,
+            tool_change_z: None,
         };
         // The stock's corner at (100, 100), its top 100 mm down: the clamp
         // is 20 mm off the stock's left side and 20 mm above its top,

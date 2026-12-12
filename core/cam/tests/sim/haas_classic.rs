@@ -999,6 +999,7 @@ fn mini_mill() -> Machine {
         park: Some([-200.0, 0.0, 0.0]),
         table: None,
         lathe: None,
+        tool_change_z: None,
     }
 }
 
@@ -1011,6 +1012,7 @@ fn op(name: &str, tool: Tool, rpm: f64, coolant: Coolant, toolpath: Toolpath) ->
         spindle: SpindleDirection::Cw,
         coolant,
         toolpath,
+        notes: String::new(),
     }
 }
 

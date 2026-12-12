@@ -46,6 +46,13 @@ void CommandSession::valueFocused(const QString& key, bool focused) {
     return;
   }
   m_valueTyped = false; // nothing typed in the field with the keyboard now (mitcad#1421)
+  // The field in use, for what the command draws (CAM height planes).
+  if (focused) {
+    m_state.setFocusedValue(key);
+  } else if (m_state.focusedValue() == key) {
+    m_state.setFocusedValue(QString());
+  }
+  updateViewZones();
   if (focused) {
     m_valueKeyboard = true;
     const bool onOpen = std::exchange(m_openFocusPending, false);

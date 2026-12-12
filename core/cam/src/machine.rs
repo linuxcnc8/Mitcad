@@ -136,6 +136,12 @@ pub struct Machine {
     /// Simulate; none: not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<crate::table::Table>,
+    /// The machine Z (G53) the spindle goes straight up to before each
+    /// tool change and at the program's end, where the controller's post
+    /// writes such a move (LinuxCNC, Mach3, Mach4); none: machine zero.
+    /// A little under it (-2) keeps the spindle off the Z home switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_change_z: Option<f64>,
 }
 
 /// Where the work offset is on the machine: the machine position of the
@@ -422,6 +428,7 @@ mod tests {
             park: Some([0.0, 780.0, 0.0]),
             table: None,
             lathe: None,
+            tool_change_z: None,
         }
     }
 
@@ -438,6 +445,7 @@ mod tests {
                 moves,
                 ..Toolpath::default()
             },
+            notes: String::new(),
         });
         p
     }
@@ -664,6 +672,7 @@ mod tests {
             spindle_rpm: drill_op.cutting.spindle_rpm,
             spindle: SpindleDirection::Cw,
             coolant: Coolant::Off,
+            notes: String::new(),
         }
     }
 

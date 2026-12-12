@@ -431,6 +431,7 @@ pub(super) fn lathe() -> Machine {
             station_bodies: Vec::new(),
             change_g30: false,
         }),
+        tool_change_z: None,
     }
 }
 

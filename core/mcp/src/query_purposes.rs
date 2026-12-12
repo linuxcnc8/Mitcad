@@ -845,6 +845,10 @@ pub const QUERY_PURPOSES: &[(&str, &str)] = &[
         "Lists the design's welds with their kind, parts, size, side and process, their joint edges and welds, and their total length, filler volume and mass, with the totals of the welds that are built.",
     ),
     (
+        "cam_height_of",
+        "Gives the work Z of a vertex, point, level edge or flat level face in a CAM setup's work coordinates, for an operation's heights, or why it is not level.",
+    ),
+    (
         "cam_setup_work",
         "Gives the work zero, axes and stock a new or edited CAM setup would have with the fields given, or why those fields would be refused or could not be machined, without changing the design.",
     ),

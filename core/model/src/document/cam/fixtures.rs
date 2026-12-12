@@ -83,6 +83,23 @@ impl<K: Kernel> Document<K> {
             .collect()
     }
 
+    /// The setup's fixtures meshed in its work coordinates, named.
+    pub(super) fn cam_fixture_meshes(
+        &self,
+        setup: &CamSetup,
+        sf: &SetupFrame,
+    ) -> Result<Vec<Fixture>, String> {
+        self.cam_fixtures_placed(setup)?
+            .into_iter()
+            .map(|f| {
+                let mesh = self
+                    .cam_work_mesh(&[(f.body, f.placement)], sf, DEVIATION)
+                    .map_err(|_| format!("The fixture {} cannot be meshed.", f.name))?;
+                Ok(Fixture { name: f.name, mesh })
+            })
+            .collect()
+    }
+
     /// Where the tools of a program run into the setup's fixtures: the
     /// cutter, the shank, the holder or the spindle, at any speed.
     pub(super) fn cam_fixture_hits(
@@ -95,16 +112,7 @@ impl<K: Kernel> Document<K> {
         let Some(machine) = machine.filter(|_| !setup.fixtures.is_empty()) else {
             return Ok(Vec::new());
         };
-        let fixtures: Vec<Fixture> = self
-            .cam_fixtures_placed(setup)?
-            .into_iter()
-            .map(|f| {
-                let mesh = self
-                    .cam_work_mesh(&[(f.body, f.placement)], sf, DEVIATION)
-                    .map_err(|_| format!("The fixture {} cannot be meshed.", f.name))?;
-                Ok(Fixture { name: f.name, mesh })
-            })
-            .collect::<Result<_, String>>()?;
+        let fixtures = self.cam_fixture_meshes(setup, sf)?;
         let models: Vec<SpindleModel> = self.cam_spindle_models(machine, program);
         Ok(fixture_collisions(program, &models, &fixtures))
     }

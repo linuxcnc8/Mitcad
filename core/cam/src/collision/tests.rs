@@ -401,6 +401,7 @@ fn operation(name: &str, tool: Tool, moves: Vec<Move>) -> ProgramOp {
             moves,
             cycles: vec![],
         },
+        notes: String::new(),
     }
 }
 

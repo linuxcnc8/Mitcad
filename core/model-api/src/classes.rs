@@ -1169,6 +1169,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     // The work a CAM setup would have with the setup panel's fields
     // (mitcad#2762).
     ("cam_setup_work", Model),
+    ("cam_height_of", Model),
     // A CAM operation's Auto Bottom before it is kept (mitcad#2792).
     ("cam_auto_bottom", Model),
     // A linked circuit board's options (mitcad#2648).

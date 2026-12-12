@@ -113,6 +113,9 @@ mod sort;
 // Hole selection: the holes of a setup's bodies (H1a).
 mod fixture_library;
 mod fixtures;
+// B1: drilling hops along the retract height where the way is clear.
+mod drill_hops;
+mod heights;
 mod holes;
 // Post Process holds a program Simulate finds problems in (H8).
 mod post_gate;
@@ -126,6 +129,9 @@ struct SetupFrame {
     stock_max: [f64; 3],
     /// The highest work Z of the bodies it machines.
     bodies_top: f64,
+    /// The machined bodies' own box in work coordinates (the model box
+    /// points); none without bodies.
+    model_box: Option<([f64; 3], [f64; 3])>,
     /// Where tool changes and travel happen (work Z).
     safe_z: f64,
     /// The nest's sheet it machines (mitcad#3362): the indices of the
@@ -1097,6 +1103,10 @@ impl<K: Kernel> Document<K> {
         // or of the plane still counts.
         let origin = match &setup.wcs.origin {
             WcsOrigin::Stock { corner } => corner.of(min, max),
+            WcsOrigin::Model { corner } => match parts {
+                Some((lo, hi)) => corner.of(lo, hi),
+                None => return Err("A model box point needs bodies to machine.".to_owned()),
+            },
             WcsOrigin::Point { at, occurrence } => match self.cam_point(at, occurrence) {
                 Ok(point) => axes.to_work(point),
                 Err(e) => match self.cam_plane_origin(at, occurrence) {
@@ -1110,7 +1120,7 @@ impl<K: Kernel> Document<K> {
                 if !on_lathe {
                     return Err(LATHE_ZERO_ON_MILL.to_owned());
                 }
-                StockPoint::TopCenter.of(min, max)
+                StockPoint::TOP_CENTER.of(min, max)
             }
         };
         let frame = WorkFrame {
@@ -1120,12 +1130,14 @@ impl<K: Kernel> Document<K> {
         let stock_min = sub(min, origin);
         let stock_max = sub(max, origin);
         let bodies_top = parts.map_or(stock_max[2], |(_, hi)| hi[2] - origin[2]);
+        let model_box = parts.map(|(lo, hi)| (sub(lo, origin), sub(hi, origin)));
         let safe_z = stock_max[2] + setup.safe_height.evaluate(params, ValueKind::Length)?;
         Ok(SetupFrame {
             frame,
             stock_min,
             stock_max,
             bodies_top,
+            model_box,
             safe_z,
             nest,
         })
@@ -1496,9 +1508,12 @@ impl<K: Kernel> Document<K> {
         }
         let left = [-tangent[1] / length, tangent[0] / length];
         let bodies = self.cam_setup_bodies(setup)?;
-        // Whether straight down from beside the middle on `sign`'s side
-        // meets a body at once.
-        let part = |sign: f64| -> Result<bool, String> {
+        // What straight down from beside the middle on `sign`'s side
+        // meets: 0 nothing near (the opening), 1 a floor at the outline's
+        // height (a ledge it runs along), 2 material already over it (a
+        // wall rising from the outline).
+        let part = |sign: f64| -> Result<u8, String> {
+            let mut most = 0;
             let x = middle[0] + sign * STEP * left[0];
             let y = middle[1] + sign * STEP * left[1];
             let to_z = sf.stock_min[2] - 1.0;
@@ -1519,21 +1534,23 @@ impl<K: Kernel> Document<K> {
                     .segment_crossings(shape, local([x, y, z + STEP]), local([x, y, to_z]))
                     .map_err(|_| UNTOLD.to_owned())?;
                 let met = match crossings.first() {
-                    Some((_, false)) => true,
-                    Some((t, true)) => z + STEP + t * (to_z - z - STEP) >= z - STEP,
-                    None => false,
+                    Some((_, false)) => 2,
+                    Some((t, true)) if z + STEP + t * (to_z - z - STEP) >= z - STEP => 1,
+                    _ => 0,
                 };
-                if met {
-                    return Ok(true);
-                }
+                most = most.max(met);
             }
-            Ok(false)
+            Ok(most)
         };
-        match (part(1.0)?, part(-1.0)?) {
-            (true, false) => Ok(true),
-            (false, true) => Ok(false),
-            _ => Err(UNTOLD.to_owned()),
+        // The part is the side with more of it: an edge of a top face has
+        // the part on one side and nothing on the other, the foot of a wall
+        // on a ledge the wall on one side and the ledge the tool runs
+        // along on the other.
+        let (left_side, right_side) = (part(1.0)?, part(-1.0)?);
+        if left_side == right_side {
+            return Err(UNTOLD.to_owned());
         }
+        Ok(left_side > right_side)
     }
 
     /// One operation's toolpath with its tool and speeds; `done` the
@@ -2335,7 +2352,19 @@ impl<K: Kernel> Document<K> {
                         drill[key] = json!(value);
                     }
                 }
-                run::<DrillOp>(drill, &extra, |o| engine::ops::drill(o, &engine_tool))?
+                // B1: from hole to hole along the retract height where
+                // the stock and the fixtures leave room (on a mill; when
+                // the check can't be made, up to the clearance height as
+                // before).
+                let hops = if self.cam_on_lathe(setup) {
+                    None
+                } else {
+                    self.cam_drill_hops(setup, sf, machine, op, tool.number, &engine_tool)
+                        .ok()
+                };
+                run::<DrillOp>(drill, &extra, |o| {
+                    engine::ops::drill_with(o, &engine_tool, hops.as_ref())
+                })?
             }
             // A Router Edge's cut with its own bit (mitcad#2604, step 7):
             // from its face down to its depth, the step down the
@@ -2371,6 +2400,7 @@ impl<K: Kernel> Document<K> {
                 spindle: op.spindle,
                 coolant: op.coolant,
                 toolpath,
+                notes: op.notes.clone(),
             },
             bottom: resolved_bottom,
             notes: {
@@ -2402,14 +2432,17 @@ impl<K: Kernel> Document<K> {
         // The eye is display state (S4b).
         op_def.visible = true;
         op_def.name.clear();
+        op_def.notes.clear();
         let mut setup_def = setup.clone();
         setup_def.operations.clear();
         setup_def.name.clear();
         // The eye is display state.
         setup_def.visible = true;
         // The fixtures are only checked (FX2): no toolpath depends on them,
-        // but for the bodies machined when the setup names none.
-        if !setup_def.bodies.is_empty() {
+        // but for the bodies machined when the setup names none, and a
+        // drilling's hops between holes (B1, below).
+        let drilling = matches!(op.kind, OperationKind::Drill { .. });
+        if !setup_def.bodies.is_empty() && !drilling {
             setup_def.fixtures.clear();
         }
         // Of the setup's points profiles only the one the operation
@@ -2446,6 +2479,41 @@ impl<K: Kernel> Document<K> {
         });
         let _ = serde_json::to_writer(&mut f, &(bare.as_ref(), tool));
         let params = self.parameters();
+        // A drilling goes from hole to hole along the retract height where
+        // the stock and the fixtures leave room for the tool and its
+        // holder (B1): their shapes, places and the holder count.
+        if drilling {
+            let bodies = setup.fixtures.iter().cloned().chain(match &setup.stock {
+                Stock::Body { body, occurrence } => Some(CamBody {
+                    body: *body,
+                    occurrence: occurrence.clone(),
+                }),
+                _ => None,
+            });
+            for b in bodies {
+                f.option(self.body_version(b.body), |f, v| {
+                    f.u128(v);
+                });
+                match self.cam_body_placed(&b) {
+                    Ok((_, placement)) => {
+                        for c in placement
+                            .linear
+                            .iter()
+                            .flatten()
+                            .chain(&placement.translation)
+                        {
+                            f.f64(*c);
+                        }
+                    }
+                    Err(e) => {
+                        f.str(&e);
+                    }
+                }
+            }
+            if let (Some(m), Some(t)) = (machine, tool) {
+                let _ = serde_json::to_writer(&mut f, &self.cam_spindle_model(m, t.number));
+            }
+        }
         // A rest machining follows the bigger tool and what it left.
         if let OperationKind::Rest {
             from_tool: Some(from),
@@ -2706,7 +2774,13 @@ impl<K: Kernel> Document<K> {
                 (Ok(_), _) if refused.is_some() => Err(refused.clone().unwrap_or_default()),
                 (Ok(_), None) => Err(NO_MACHINE.to_owned()),
                 (Ok(sf), Some(m)) => match kept.get(key) {
-                    Some(milled) => Ok(milled),
+                    // The fingerprint leaves out the name and the notes
+                    // (B4): the kept toolpath takes today's.
+                    Some(mut milled) => {
+                        milled.program.name.clone_from(&op.name);
+                        milled.program.notes.clone_from(&op.notes);
+                        Ok(milled)
+                    }
                     None => {
                         let result = self.cam_compute_operation(setup, sf, m, op, &operations);
                         if let Ok(milled) = &result {
@@ -2793,16 +2867,24 @@ impl<K: Kernel> Document<K> {
     /// A setup's work frame as JSON (model coordinates), or its error.
     fn cam_frame_json(frame: &Result<SetupFrame, String>) -> Value {
         match frame {
-            Ok(sf) => json!({
-                "origin": sf.frame.origin,
-                "x": sf.frame.x,
-                "y": sf.frame.y,
-                "z": sf.frame.z,
-                "stock_min": sf.stock_min,
-                "stock_max": sf.stock_max,
-                "bodies_top": sf.bodies_top,
-                "safe_z": sf.safe_z,
-            }),
+            Ok(sf) => {
+                let mut out = json!({
+                    "origin": sf.frame.origin,
+                    "x": sf.frame.x,
+                    "y": sf.frame.y,
+                    "z": sf.frame.z,
+                    "stock_min": sf.stock_min,
+                    "stock_max": sf.stock_max,
+                    "bodies_top": sf.bodies_top,
+                    "safe_z": sf.safe_z,
+                });
+                // The machined bodies' own box (the model box points).
+                if let Some((lo, hi)) = sf.model_box {
+                    out["model_min"] = json!(lo);
+                    out["model_max"] = json!(hi);
+                }
+                out
+            }
             Err(e) => json!({"error": e}),
         }
     }
@@ -3609,6 +3691,7 @@ impl<K: Kernel> Document<K> {
             lead_out: None,
             entry_positions: Vec::new(),
             tangential_extension: None,
+            notes: String::new(),
             finishing_passes: None,
             finish_feedrate: None,
             repeat_finishing_pass: false,
@@ -4001,6 +4084,15 @@ impl<K: Kernel> Document<K> {
             .iter()
             .map(|op| self.cam_operation_json(op, self.cam_fingerprint(setup, &frame, machine, op)))
             .collect();
+        // Each operation's tool by name, for the browser's tool row under
+        // it (2026-12-12): none when the machine has no such tool.
+        if let Some(machine) = machine {
+            for (op, value) in setup.operations.iter().zip(operations.iter_mut()) {
+                if let Some(tool) = machine.tools.tools.iter().find(|t| t.number == op.tool) {
+                    value["tool_name"] = json!(tool.name);
+                }
+            }
+        }
         let lathe = self.cam_on_lathe(setup);
         if lathe {
             // An operation on the main spindle after the sub-spindle's: its

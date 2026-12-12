@@ -416,6 +416,7 @@ pub fn expand(
                     work_offset: (u32::from(work_offset) + copy.number - 1) as u8,
                     shift: copy.shift,
                 }),
+                notes: String::new(),
             },
         });
     }
