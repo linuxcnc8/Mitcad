@@ -1065,6 +1065,10 @@ public:
     m_invertedBefore.clear();
     m_invertedIsolation.clear();
   }
+  // Copy of CAM operations (idea C2): their ids, pasted into a setup of
+  // this design as copies (cam_operation_duplicate with setup and index).
+  void pasteCamOperations(int setup, int index);
+  QList<int> m_camCopied;
 };
 
 } // namespace mitcad

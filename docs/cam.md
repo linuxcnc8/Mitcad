@@ -1164,6 +1164,15 @@ part or the station (name, bodies, fixtures, picked points and axes, the
 machine position, the work offset, manual G-code), nor a lathe's own
 settings. Everything can be changed before OK.
 
+**Copy and Paste of operations (idea C2, 2026-12-13).** An operation row's
+**Copy** keeps the operations chosen (selected with it in its setup, else
+it alone); a setup row's **Paste Operations** puts copies of them last in
+that setup, an operation row's **Paste After** right after it. Each copy
+keeps its values and picks and gets the next free name; copies into
+another setup are checked as a move there is (the tool on that setup's
+machine). One undo step for the whole paste. Within one design; between
+designs comes with templates (C1), which match the tools.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

@@ -3827,9 +3827,28 @@ impl<K: Kernel> Document<K> {
     /// " (3)" when that is taken; a copy of a copy numbers from the same
     /// name), not generated yet. Returns the copy's id.
     pub fn duplicate_cam_operation(&mut self, operation: u32) -> Result<u32, ModelError> {
+        self.duplicate_cam_operation_to(operation, None, None)
+    }
+
+    /// [`Self::duplicate_cam_operation`], the copy put into `setup` (its
+    /// own when none) at `index` (past the end: last; none: right after
+    /// it): Copy and Paste of operations (idea C2). Into another setup it
+    /// is checked as a move into it is (its tool on that setup's machine,
+    /// the flips) and is in no pattern; a copy right after its operation in
+    /// a pattern is in the pattern too.
+    pub fn duplicate_cam_operation_to(
+        &mut self,
+        operation: u32,
+        setup: Option<&SetupRef>,
+        index: Option<usize>,
+    ) -> Result<u32, ModelError> {
         let (s, o) = self.cam_operation_index(operation)?;
+        let target = match setup {
+            Some(setup) => self.cam_setup_index(setup)?,
+            None => s,
+        };
         let mut cam = self.state.cam.clone();
-        if cam.setups[s].operations.len() >= MAX_OPERATIONS {
+        if cam.setups[target].operations.len() >= MAX_OPERATIONS {
             return Err(invalid(format!(
                 "A setup has at most {MAX_OPERATIONS} operations."
             )));
@@ -3837,15 +3856,27 @@ impl<K: Kernel> Document<K> {
         let mut copy = cam.setups[s].operations[o].clone();
         let name = duplicate_name(&cam, &copy.name);
         copy.id = cam.take_id();
-        // A copy of a pattern's operation is in the pattern too, right
-        // after it (PT1).
-        if let Some(p) = cam.setups[s].pattern_of(operation) {
-            cam.setups[s].patterns[p].operations.push(copy.id);
-        }
         copy.name = name;
         copy.generated = None;
         let id = copy.id;
-        cam.setups[s].operations.insert(o + 1, copy);
+        let right_after = target == s && index.is_none_or(|i| i == o + 1);
+        if target != s {
+            self.check_cam_operation(&cam, &cam.setups[target], &copy)?;
+            self.cam_check_flips(&cam.setups[target], &copy)?;
+        }
+        // A copy of a pattern's operation right after it is in the pattern
+        // too (PT1).
+        if right_after && let Some(p) = cam.setups[s].pattern_of(operation) {
+            cam.setups[s].patterns[p].operations.push(id);
+        }
+        let operations = &mut cam.setups[target].operations;
+        let to = index.unwrap_or(o + 1).min(operations.len());
+        operations.insert(to, copy);
+        cam.setups[target].check_patterns_together().map_err(|e| {
+            invalid(format!(
+                "{e} Paste it before or after the pattern's operations."
+            ))
+        })?;
         self.commit_cam(cam, "Duplicate CAM Operation", id)
     }
 

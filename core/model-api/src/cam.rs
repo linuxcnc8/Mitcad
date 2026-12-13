@@ -69,6 +69,13 @@ named_enum! {
         // A copy of an operation right after it (mitcad#3019).
         "cam_operation_duplicate" => OperationDuplicate {
             operation: u32,
+            /// Into another setup (idea C2: Paste); its own when left out.
+            #[serde(default)]
+            setup: Option<SetupRef>,
+            /// Its place there (past the end: last); right after the
+            /// operation when left out.
+            #[serde(default)]
+            index: Option<usize>,
         },
         // A mill setup's operations sorted by tool (PT3).
         "cam_setup_sort_by_tool" => SetupSortByTool {
@@ -587,8 +594,12 @@ pub(super) fn run_cam_command<K: Kernel>(
             doc.move_cam_operation(operation, setup.as_ref(), index)?;
             json!({})
         }
-        CamCommand::OperationDuplicate { operation } => {
-            json!({"operation": doc.duplicate_cam_operation(operation)?})
+        CamCommand::OperationDuplicate {
+            operation,
+            setup,
+            index,
+        } => {
+            json!({"operation": doc.duplicate_cam_operation_to(operation, setup.as_ref(), index)?})
         }
         CamCommand::SetupSortByTool { setup } => doc.sort_cam_setup_by_tool(&setup)?,
         CamCommand::MachinePut { machine } => {

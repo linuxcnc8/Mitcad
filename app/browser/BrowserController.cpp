@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include <limits>
+
 #include <QClipboard>
 #include <QColor>
 #include <QColorDialog>
@@ -5723,6 +5725,10 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     // shown, the design's tools updated when agreed.
     menu.add(QStringLiteral("cnc-tool-library"), tr("Update Tools from Crib…"),
              [this, id] { m_host.runCamAction(QStringLiteral("update_tools"), id); });
+    // The operations copied, pasted last in this setup (idea C2).
+    menu.add(QStringLiteral("paste"), tr("Paste Operations"),
+             [this, id] { pasteCamOperations(id, std::numeric_limits<int>::max()); },
+             m_camCopied.isEmpty() ? tr("Copy operations first") : QString());
     menu.separator();
     const int index = camIndex(node);
     const int count = static_cast<int>(m_snapshot.camSetups.size());
@@ -5915,6 +5921,16 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
         qDebug().noquote() << QStringLiteral("CAM operation %1 duplicated").arg(node.name);
       }
     });
+    // Copy and Paste (idea C2): the operations chosen (selected with it in
+    // its setup, else it alone) kept to paste as copies into any setup of
+    // this design; Paste After puts them right after this one.
+    menu.add(QStringLiteral("copy"), tr("Copy"), [this, chosen] {
+      m_camCopied = chosen();
+      qInfo().noquote() << QStringLiteral("CAM operations copied: %1").arg(m_camCopied.size());
+    });
+    menu.add(QStringLiteral("paste"), tr("Paste After"),
+             [this, node, index] { pasteCamOperations(node.camSetup.toInt(), index + 1); },
+             m_camCopied.isEmpty() ? tr("Copy operations first") : QString());
     menu.separator();
     renameEntry();
     menu.add(QStringLiteral("delete"), tr("Delete"), [this, node] { deleteNode(node); });
@@ -9320,6 +9336,29 @@ BrowserController::Inversion BrowserController::invertVisibility() {
   m_invertedIsolation = isolation;
   logged(QStringLiteral("inverted"), shown, hidden);
   return Inversion::Inverted;
+}
+
+void BrowserController::pasteCamOperations(int setup, int index) {
+  if (m_camCopied.isEmpty() || !canChange()) {
+    return;
+  }
+  // Each a copy at its place, in the order copied: one undo step.
+  QJsonArray commands;
+  int at = index;
+  for (const int operation : std::as_const(m_camCopied)) {
+    QJsonObject command{{QStringLiteral("cmd"), QStringLiteral("cam_operation_duplicate")},
+                        {QStringLiteral("operation"), operation},
+                        {QStringLiteral("setup"), setup}};
+    if (at != std::numeric_limits<int>::max()) {
+      command.insert(QStringLiteral("index"), at++);
+    } else {
+      command.insert(QStringLiteral("index"), 1000000);
+    }
+    commands.append(command);
+  }
+  if (m_host.runModelCommands(commands, tr("Paste CAM Operations"))) {
+    qInfo().noquote() << QStringLiteral("CAM operations pasted: %1 into setup %2").arg(commands.size()).arg(setup);
+  }
 }
 
 } // namespace mitcad
