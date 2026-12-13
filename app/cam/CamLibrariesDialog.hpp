@@ -31,12 +31,13 @@ namespace mitcad {
 class CamToolLibraryDialog;
 class CamHolderPicture;
 class CamFixturePicture;
+class CamCuttingDataPage;
 
 class CamLibrariesDialog : public QDialog {
   Q_OBJECT
 
 public:
-  enum class Tab { Tools, Machines, Holders, Fixtures };
+  enum class Tab { Tools, Machines, Holders, Fixtures, CuttingData };
 
   // `host` as the Tool Library takes it (a design's model, or one holding
   // no design with `design` false); the window opens on `tab`.
@@ -80,6 +81,7 @@ private:
   QComboBox* m_fixtureSetup = nullptr;
   QPushButton* m_insertFixture = nullptr;
   QString m_fixtureFolder;
+  CamCuttingDataPage* m_cuttingData = nullptr; // the shop's numbers (calculator C1)
 };
 
 } // namespace mitcad

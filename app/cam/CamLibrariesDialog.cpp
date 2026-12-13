@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "CamLibrariesDialog.hpp"
 
+#include "CamCuttingDataPage.hpp"
+
 #include "CamMachinesShared.hpp"
 #include "CamToolLibraryDialog.hpp"
 #include "../framework/Dialogs.hpp"
@@ -245,6 +247,8 @@ QString tabName(CamLibrariesDialog::Tab tab) {
     return QStringLiteral("holders");
   case CamLibrariesDialog::Tab::Fixtures:
     return QStringLiteral("fixtures");
+  case CamLibrariesDialog::Tab::CuttingData:
+    return QStringLiteral("cutting data");
   }
   return QString();
 }
@@ -356,6 +360,11 @@ CamLibrariesDialog::CamLibrariesDialog(CamMachinesDialog::Host host, Tab tab, QW
   m_tabs->addTab(fixturesPage(), tr("Fixtures"));
   fillFixtures();
 
+  // Cutting Data: the shop's own speeds and feeds (calculator C1), last so
+  // the other tabs keep their places.
+  m_cuttingData = new CamCuttingDataPage(m_host);
+  m_tabs->addTab(m_cuttingData, tr("Cutting Data"));
+
   auto* close = new QDialogButtonBox(QDialogButtonBox::Close);
   close->button(QDialogButtonBox::Close)->setAutoDefault(false);
   connect(close, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -371,6 +380,8 @@ CamLibrariesDialog::CamLibrariesDialog(CamMachinesDialog::Host host, Tab tab, QW
       if (auto* machines = qobject_cast<CamMachinesDialog*>(m_machineStack->currentWidget())) {
         machines->refresh();
       }
+    } else if (index == static_cast<int>(Tab::CuttingData)) {
+      m_cuttingData->refresh();
     }
   });
   showMachineSource();

@@ -1133,7 +1133,19 @@ table's; the answer says `shop` when one was used. The file also keeps the
 materials offered on mills (8 by default) and on routers (6). An
 operation's own Coolant slows steel and stainless: Mist 0.9 of the speed,
 Air or no coolant 0.8 (said in a note); flood is the table's. A tool's row
-is worked out with flood. The tab to edit the file comes next (S3).
+is worked out with flood.
+
+The **Cutting Data** tab of the Libraries window (the last tab) edits the
+file: Materials for Milling or Router, one row per material on that list,
+a column per number. A grey number is MitCad's; typing a number makes it
+the shop's (bold); emptying a cell or Reset to MitCad's Numbers (the
+row's menu) takes MitCad's again. Add Material… puts another material on
+the list, Remove from List takes one off. Save writes the file (refused
+in words when another save came in since it was opened). The Stock
+Material pickers (New Setup, the operation's Feeds and speeds) offer the
+list of the setup's machine (the router list on a machine whose rigidity
+is Router), and a material already chosen even when it is not on the list.
+Calculate… ends its line with "(shop numbers)" when one was used.
 
 ### Entries, tabs and leads
 

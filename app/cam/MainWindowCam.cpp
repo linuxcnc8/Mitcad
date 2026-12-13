@@ -1861,6 +1861,35 @@ QString camStockMaterialLabel(const QString& word) {
   return word;
 }
 
+// The materials a Stock Material picker offers for a machine (calculator
+// C1): the shop's mill list, or its router list on a machine whose rigidity
+// is Router, in the list's order; every material when the lists are not
+// known. `keep` (the value chosen now) is always offered, at the end when
+// it is not on the list, so that no design changes.
+QList<std::pair<QString, QString>> camStockMaterialsFor(const QJsonObject& data, const QString& machine,
+                                                        const QString& keep) {
+  const QJsonObject lists = data.value(QStringLiteral("cutting_data")).toObject();
+  const bool router = machineOf(data, machine)
+                          .value(QStringLiteral("machine"))
+                          .toObject()
+                          .value(QStringLiteral("rigidity"))
+                          .toString() == QStringLiteral("router");
+  const QJsonArray list =
+      lists.value(router ? QStringLiteral("router_materials") : QStringLiteral("mill_materials")).toArray();
+  if (list.isEmpty()) {
+    return camStockMaterials();
+  }
+  QList<std::pair<QString, QString>> materials;
+  for (const QJsonValue& value : list) {
+    materials.append({value.toString(), camStockMaterialLabel(value.toString())});
+  }
+  if (!keep.isEmpty() && std::none_of(materials.begin(), materials.end(),
+                                      [&keep](const auto& m) { return m.first == keep; })) {
+    materials.append({keep, camStockMaterialLabel(keep)});
+  }
+  return materials;
+}
+
 // Calculate… in a milling operation panel (`cam_cutting_calculate`): the
 // operation's speeds and, where it has them, its stepover and step down
 // filled in from the calculator for the stock material chosen (the
@@ -1919,6 +1948,10 @@ void calculateOperationSpeeds(CommandState& state, const CommandContext& context
   if (answer.value(QStringLiteral("power_kw")).isDouble()) {
     text += MainWindow::tr(", power %1 kW").arg(
         QLocale::system().toString(answer.value(QStringLiteral("power_kw")).toDouble(), 'f', 1));
+  }
+  // The shop's own numbers used (calculator C1, the Cutting Data tab).
+  if (answer.value(QStringLiteral("shop")).toBool()) {
+    text += MainWindow::tr(" (shop numbers)");
   }
   text += QLatin1Char('.');
   for (const QJsonValue& note : answer.value(QStringLiteral("notes")).toArray()) {
@@ -3406,9 +3439,20 @@ QJsonObject MainWindow::camPanelData() const {
   } catch (const std::exception& e) {
     qWarning().noquote() << QStringLiteral("CAM machines not read: %1").arg(QString::fromUtf8(e.what()));
   }
+  // The shop's material lists (calculator C1): what the Stock Material
+  // pickers offer on a mill and on a router. Not read: every material.
+  QJsonObject cuttingData;
+  try {
+    const QJsonObject data = query({{QStringLiteral("query"), QStringLiteral("cam_cutting_data")}}).toObject();
+    cuttingData = {{QStringLiteral("mill_materials"), data.value(QStringLiteral("mill_materials"))},
+                   {QStringLiteral("router_materials"), data.value(QStringLiteral("router_materials"))}};
+  } catch (const std::exception& e) {
+    qWarning().noquote() << QStringLiteral("CAM cutting data not read: %1").arg(QString::fromUtf8(e.what()));
+  }
   return {{QStringLiteral("setups"), setups},
           {QStringLiteral("machines"), machines},
           {QStringLiteral("dialects"), dialects},
+          {QStringLiteral("cutting_data"), cuttingData},
           {QStringLiteral("current"), camDefaultSetup()}};
 }
 
@@ -3608,6 +3652,16 @@ CommandDef MainWindow::camSetupCommand() {
           .withTooltip(tr("A body of the design that is the stock"))
           .withVisible(onBody),
       choiceInput(QStringLiteral("stock_material"), tr("Stock Material"), stockMaterials, QString())
+          .withChoices([](const CommandState& state) {
+            // The shop's list for the setup's machine (calculator C1).
+            Choices choices{qMakePair(QString(), QStringLiteral("Not given"))};
+            for (const auto& [word, label] :
+                 camStockMaterialsFor(camData(state), state.choice(QStringLiteral("machine")),
+                                      state.choice(QStringLiteral("stock_material")))) {
+              choices.append(qMakePair(word, label));
+            }
+            return choices;
+          })
           .withTooltip(tr("What the stock is made of: the operations take their tool's speeds for it"))
           .withVisible(onMill),
       // A lathe's stock bore (mitcad#1869), a tube or a drilled hole in
@@ -4735,7 +4789,11 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                                                    ? MainWindow::tr("The setup's (not given)")
                                                                    : MainWindow::tr("The setup's (%1)").arg(
                                                                          camStockMaterialLabel(setupMaterial)))};
-                          for (const auto& [word, label] : camStockMaterials()) {
+                          const QJsonObject data = camData(state);
+                          const QString machine =
+                              str(setupOf(data, state.choice(QStringLiteral("setup")).toInt()), "machine");
+                          for (const auto& [word, label] :
+                               camStockMaterialsFor(data, machine, state.choice(QStringLiteral("calc_material")))) {
                             choices.append(qMakePair(word, label));
                           }
                           return choices;
