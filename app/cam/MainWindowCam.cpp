@@ -2023,22 +2023,28 @@ QJsonObject camAutoValues(CamAutoValues& cache, const CommandState& state, const
 // The line under a Drill panel's Selection Mode (H1b): the holes the
 // drilling drills as cam_holes tells them, asked once for each state of
 // its fields; none with Selected Holes.
+// Its answer is kept for the holes lit in the view (A3, 2026-12-13), with
+// Selected Holes too.
 struct CamHoleCount {
   QByteArray asked;
   QString text;
+  QJsonObject answer;
 };
 
 QString camHoleCount(CamHoleCount& cache, const CommandState& state, const CommandContext& context,
                      const QString& type) {
   const int setup = state.choice(QStringLiteral("setup")).toInt();
-  if (state.choice(QStringLiteral("hole_mode")) == QStringLiteral("picked") || setupOf(camData(state), setup).isEmpty()) {
+  if (setupOnLathe(state) || setupOf(camData(state), setup).isEmpty()) {
+    cache.answer = QJsonObject();
     return {};
   }
+  const bool picked = state.choice(QStringLiteral("hole_mode")) == QStringLiteral("picked");
   QString why;
   QString input;
   const QJsonObject fields = operationFields(state, type, &why, &input, true);
   if (fields.isEmpty()) {
-    return why;
+    cache.answer = QJsonObject();
+    return picked ? QString() : why;
   }
   QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_holes")},
                     {QStringLiteral("setup"), setup},
@@ -2049,18 +2055,20 @@ QString camHoleCount(CamHoleCount& cache, const CommandState& state, const Comma
   }
   const QByteArray key = compactJson(asked);
   if (key == cache.asked) {
-    return cache.text;
+    return picked ? QString() : cache.text;
   }
   cache.asked = key;
   cache.text.clear();
+  cache.answer = QJsonObject();
   try {
-    const QJsonObject answer = context.query(asked).toObject();
-    cache.text = cam::holeSelectionWords(answer, [&context](double mm) { return cmd::lengthText(mm, context); });
+    cache.answer = context.query(asked).toObject();
+    cache.text =
+        cam::holeSelectionWords(cache.answer, [&context](double mm) { return cmd::lengthText(mm, context); });
   } catch (const std::exception& e) {
     cache.text = QString::fromUtf8(e.what());
   }
   qDebug().noquote() << QStringLiteral("CAM Drill panel holes: %1").arg(cache.text);
-  return cache.text;
+  return picked ? QString() : cache.text;
 }
 
 // A Contour panel's outlines with their arrows (cam_contour_outlines,
@@ -4284,10 +4292,12 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     });
   }
   def.inputs.append(geometry);
+  // A drilling's holes (cam_holes): the line under Selection Mode and the
+  // holes lit in the view (A3).
+  const auto holeCount = std::make_shared<CamHoleCount>();
   if (drill) {
     // Hole Selection (H1b): more holes of the setup's bodies by a rule,
     // with a line under it saying what it finds (cam_holes).
-    const auto holeCount = std::make_shared<CamHoleCount>();
     // A mill's setup only: a lathe drills the points picked.
     const auto byRule = [](const CommandState& state) {
       return !setupOnLathe(state) && state.choice(QStringLiteral("hole_mode")) != QStringLiteral("picked");
@@ -5171,7 +5181,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     def.inputs.insert(at, why);
     def.inputs.insert(at, pick);
   }
-  def.viewZones = [autoCache](const CommandState& state, const CommandContext&) {
+  def.viewZones = [autoCache, holeCount, drill, type](const CommandState& state, const CommandContext& context) {
     std::vector<ViewZone> zones;
     if (setupOnLathe(state)) {
       return zones;
@@ -5180,6 +5190,33 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
         camWorkOf(setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()));
     if (!work) {
       return zones;
+    }
+    if (drill) {
+      // The holes lit (A3, 2026-12-13): a disc at each hole's top that a
+      // tool reaches from the setup's side, coloured by its group of alike
+      // holes; strong for the holes this drilling drills, faint for the
+      // others, so Same Diameter or a Diameter Range shows what it takes.
+      camHoleCount(*holeCount, state, context, type);
+      // The eight colours of the components' palette, so up to eight
+      // groups each have their own.
+      constexpr ColorRole kGroupRoles[] = {ColorRole::Component0, ColorRole::Component1, ColorRole::Component2,
+                                           ColorRole::Component3, ColorRole::Component4, ColorRole::Component5,
+                                           ColorRole::Component6, ColorRole::Component7};
+      constexpr int kSides = 32;
+      constexpr double kPi = 3.14159265358979323846;
+      for (const cam::HoleMark& mark : cam::holeMarks(holeCount->answer)) {
+        ViewZone disc;
+        disc.role = kGroupRoles[static_cast<std::size_t>(mark.group) % std::size(kGroupRoles)];
+        disc.filled = true;
+        disc.fill = mark.drilled ? 0.55F : 0.10F;
+        disc.points.reserve(kSides);
+        for (int i = 0; i < kSides; ++i) {
+          const double a = 2.0 * kPi * static_cast<double>(i) / kSides;
+          disc.points.push_back(
+              work->at(mark.x + mark.radius * std::cos(a), mark.y + mark.radius * std::sin(a), mark.z));
+        }
+        zones.push_back(std::move(disc));
+      }
     }
     for (const CamHeight& height : kCamHeights) {
       const std::optional<double> z = camHeightValue(*autoCache, state, height.key);

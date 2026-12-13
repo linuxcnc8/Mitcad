@@ -1042,6 +1042,18 @@ zero (query `cam_height_of`), and the box unticks; anything sloped or
 upright is refused in a note under the heights, which otherwise says how
 to pick. Lathe setups have neither.
 
+**The holes lit in the view (2026-12-13):** while a Drill dialog is open
+on a milling setup, every hole `cam_holes` finds that a tool reaches from
+the setup's side (not a boss, not one under a ledge) is drawn as a disc
+at its top, as wide as its widest step (a counterbore's), in one colour
+per group of alike holes (the eight colours of the components' palette,
+repeated past eight groups). The
+holes this drilling drills, picked or added by its Hole Selection, are
+filled strongly; the others faintly, so Same Diameter or a Diameter
+Range shows at a glance what it takes and what it leaves. A hole whose
+top the kernel cannot test (`open` null) is drawn faint, never added.
+Nothing is changed: a picture only. Lathe setups have none.
+
 **The tool in the operation tree (2026-12-12):** under each operation in
 the browser a row with its tool, `T3 6 mm flat end mill` (from
 `cam_setups`' operation `tool_name`), so the tools are seen without
