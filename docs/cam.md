@@ -1071,6 +1071,9 @@ Retract under the Top (**Use Retract** at the Top), a Clearance under the
 Retract (**Use Clearance** at the Retract), a Feed Height over the Retract
 (**Clear Feed Height**, which then follows the Retract) or under the Top
 (**Use Feed Height** at the Top).
+Patterns: a Spacing typed closer than the stock is wide (the copies' stock
+overlaps) gets **Use Automatic Spacing**, which clears it to the automatic
+spacing, the stock's size plus 10 mm.
 
 **The tool in the operation tree (2026-12-12):** under each operation in
 the browser a row with its tool, `T3 6 mm flat end mill` (from
