@@ -8238,8 +8238,27 @@ void MainWindow::pasteCamOperations(int setup, int index) {
       }
       number = found;
     }
-    for (const char* key : {"id", "state", "error", "tool_name", "problem"}) {
-      op.remove(QLatin1String(key));
+    // Only the fields an operation is made from (the model's
+    // CamOperationInput): the snapshot adds its state, toolpath and more.
+    static const QStringList kept{
+        QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("background"), QStringLiteral("kind"),
+        QStringLiteral("tool"), QStringLiteral("inputs"), QStringLiteral("depths"),
+        QStringLiteral("auto_bottom_from_selection"), QStringLiteral("heights"), QStringLiteral("cutting"),
+        QStringLiteral("stepover"), QStringLiteral("stock_to_leave"), QStringLiteral("axial_stock_to_leave"),
+        QStringLiteral("direction"), QStringLiteral("spindle"), QStringLiteral("coolant"), QStringLiteral("entry"),
+        QStringLiteral("tabs"), QStringLiteral("lead"), QStringLiteral("lead_out"),
+        QStringLiteral("entry_positions"), QStringLiteral("tangential_extension"),
+        QStringLiteral("finishing_passes"), QStringLiteral("finish_feedrate"),
+        QStringLiteral("repeat_finishing_pass"), QStringLiteral("finishing_overlap"),
+        QStringLiteral("contour_ramp"), QStringLiteral("finishing_stepdowns"),
+        QStringLiteral("finish_only_at_final_depth"), QStringLiteral("order_by_depth"),
+        QStringLiteral("order_by_step"), QStringLiteral("stock_contours"), QStringLiteral("extension_method"),
+        QStringLiteral("stock_offset"), QStringLiteral("suppressed"), QStringLiteral("visible"),
+        QStringLiteral("turning"), QStringLiteral("live"), QStringLiteral("plane"), QStringLiteral("sub_spindle")};
+    for (const QString& key : op.keys()) {
+      if (!kept.contains(key)) {
+        op.remove(key);
+      }
     }
     op.insert(QStringLiteral("tool"), number);
     op.insert(QStringLiteral("inputs"), QJsonArray());
