@@ -810,7 +810,7 @@ impl<K: Kernel> Document<K> {
         setup: &CamSetup,
         op: &CamOperation,
         holes: &[FoundHole],
-    ) -> Result<(Vec<usize>, Vec<usize>), (String, Option<f64>)> {
+    ) -> Result<(Vec<usize>, Vec<usize>), SelectionRefusal> {
         let picked: Vec<usize> = op
             .inputs
             .iter()
@@ -1080,6 +1080,10 @@ impl<K: Kernel> Document<K> {
         Ok(answer)
     }
 }
+
+/// A Hole Selection refused: the words, and the Bottom that fixes it when
+/// one is known (idea A1).
+type SelectionRefusal = (String, Option<f64>);
 
 /// How far apart two coaxial walls may be and still be one hole: the
 /// height of a cone on their axis that meets the upper wall's bottom and
