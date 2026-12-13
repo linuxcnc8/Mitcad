@@ -4340,14 +4340,30 @@ impl<K: Kernel> Document<K> {
         dialect: Option<&str>,
         units: Option<engine::Units>,
         operations: Option<&[u32]>,
+        copies: Option<&[u32]>,
         gate: &crate::cam::simulate::PostGate,
     ) -> Result<Value, ModelError> {
         let index = self.cam_setup_index(setup)?;
         let selection = PostSelection::of(&self.state.cam.setups[index], operations)?;
         if self.cam_on_lathe(&self.state.cam.setups[index]) {
+            if copies.is_some() {
+                return Err(invalid(
+                    "A lathe setup has no toolpath patterns to post copies of.",
+                ));
+            }
             return self.turning_post_json(index, dialect, units, selection.as_ref());
         }
-        let setup = &self.state.cam.setups[index];
+        // Only some copies of the patterns (idea B3): the others skipped
+        // for this post alone.
+        let placed = match copies {
+            Some(copies) => Some(
+                self.state.cam.setups[index]
+                    .with_only_copies(copies)
+                    .map_err(invalid)?,
+            ),
+            None => None,
+        };
+        let setup = placed.as_ref().unwrap_or(&self.state.cam.setups[index]);
         let only = selection.as_ref().map(|s| s.ids.as_slice());
         let run = self.compute_cam_setup(index, only);
         let machine = run.machine.ok_or_else(|| invalid(NO_MACHINE))?;
@@ -4368,6 +4384,21 @@ impl<K: Kernel> Document<K> {
         let mut program = self.cam_program(setup, &run).map_err(invalid)?;
         if let Some(selection) = &selection {
             program.name = selection.name.clone();
+        }
+        if let Some(copies) = copies {
+            let mut numbers: Vec<u32> = copies.to_vec();
+            numbers.sort_unstable();
+            numbers.dedup();
+            let list = numbers
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            program.name = if numbers.len() == 1 {
+                format!("{} - copy {list} only", program.name)
+            } else {
+                format!("{} - copies {list} only", program.name)
+            };
         }
         // The post gate (H8), when asked (Post Process asks): held while
         // Simulate finds problems, unless written anyway with them listed

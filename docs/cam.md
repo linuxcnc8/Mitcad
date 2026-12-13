@@ -1075,6 +1075,14 @@ Patterns: a Spacing typed closer than the stock is wide (the copies' stock
 overlaps) gets **Use Automatic Spacing**, which clears it to the automatic
 spacing, the stock's size plus 10 mm.
 
+**Post some copies of a pattern (idea B3, 2026-12-13):** Post Process has
+a **Pattern Copies** field when the setup has a toolpath pattern (empty:
+all). "3" posts copy 3 only, "3, 4" those two, numbered as Skipped Copies
+counts them (to cut one part again after a broken tool). The other copies
+are skipped for that post alone, the setup is unchanged, and the program's
+name says so ("Setup 1 - copy 3 only"). The post gate still checks the
+whole setup.
+
 **The tool in the operation tree (2026-12-12):** under each operation in
 the browser a row with its tool, `T3 6 mm flat end mill` (from
 `cam_setups`' operation `tool_name`), so the tools are seen without

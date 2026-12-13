@@ -87,6 +87,7 @@
 #include "CamLibraryPick.hpp"
 #include "CamToolLibraryDialog.hpp"
 #include "CamHoles.hpp"
+#include "CamPatterns.hpp"
 #include "CamManualCode.hpp"
 #include "CamProgramUnits.hpp"
 #include "CamPlayerDock.hpp"
@@ -6735,6 +6736,24 @@ void MainWindow::postProcessCam(int setup, const QList<int>& operations) {
   units->addItem(tr("Millimeters"), QStringLiteral("millimetres"));
   units->addItem(tr("Inches"), QStringLiteral("inches"));
   form->addRow(tr("Units"), units);
+  // Some copies of the setup's patterns (idea B3, 2026-12-13): cut one part
+  // again after a broken tool; shown when the setup has a pattern.
+  auto* copies = new QLineEdit;
+  copies->setObjectName(QStringLiteral("camPostCopies"));
+  copies->setPlaceholderText(tr("All"));
+  copies->setToolTip(tr("Only these copies of the patterns, as Skipped Copies counts them (like 3, or 3, 4); "
+                        "empty: all"));
+  form->addRow(tr("Pattern Copies"), copies);
+  const auto showCopies = [this, setups, copies, form] {
+    const bool patterned =
+        !m_snapshot.camSetup(setups->currentData().toInt()).value(QStringLiteral("patterns")).toArray().isEmpty();
+    form->setRowVisible(copies, patterned);
+    if (!patterned) {
+      copies->clear();
+    }
+  };
+  showCopies();
+  connect(setups, &QComboBox::currentIndexChanged, &dialog, showCopies);
   const auto defaults = [this, setups, dialect, units] {
     const QJsonObject json = m_snapshot.camSetup(setups->currentData().toInt());
     // A stored controller this MitCad or this design does not have stays
@@ -6843,6 +6862,20 @@ void MainWindow::postProcessCam(int setup, const QList<int>& operations) {
       ids.append(operation);
     }
     asked.insert(QStringLiteral("operations"), ids);
+  }
+  if (!copies->text().trimmed().isEmpty()) {
+    QString why;
+    const QList<int> numbers = cam::skippedCopies(copies->text(), &why);
+    if (!why.isEmpty()) {
+      showStatus(tr("Post Process: Pattern Copies: %1").arg(why), NoticeLevel::Error);
+      return;
+    }
+    QJsonArray list;
+    for (const int n : numbers) {
+      list.append(n);
+    }
+    asked.insert(QStringLiteral("copies"), list);
+    qInfo().noquote() << QStringLiteral("CAM post copies: %1").arg(copies->text().trimmed());
   }
   // Checked on Simulate's grid (Stock Detail), so that the post gate (H8)
   // finds what Simulate shows, and from its session when it was just

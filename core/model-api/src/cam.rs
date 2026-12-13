@@ -458,6 +458,11 @@ pub(super) struct PostQuery {
     /// setup when left out.
     #[serde(default)]
     operations: Option<Vec<u32>>,
+    /// Only these copies of the setup's toolpath patterns, by number as
+    /// Skipped Copies counts them (idea B3: cut one part again after a
+    /// broken tool); every copy when left out.
+    #[serde(default)]
+    copies: Option<Vec<u32>>,
     /// Checked first as Simulate checks it (the post gate, H8): with
     /// problems, not written (`blocked`, `checks`). Post Process asks.
     #[serde(default)]
@@ -1168,6 +1173,7 @@ pub(super) fn post<K: Kernel>(doc: &Document<K>, query: &PostQuery) -> Result<Va
         query.dialect.as_deref(),
         query.units,
         query.operations.as_deref(),
+        query.copies.as_deref(),
         &PostGate {
             check: query.check,
             write_anyway: query.write_anyway,
