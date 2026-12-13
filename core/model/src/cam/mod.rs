@@ -21,6 +21,7 @@
 //! The machine library (a machine with its tools per file, in the user's
 //! folder and in the project's) is in [`library`].
 
+pub mod hole_tools;
 pub mod library;
 pub mod outline;
 pub(crate) mod part_table;

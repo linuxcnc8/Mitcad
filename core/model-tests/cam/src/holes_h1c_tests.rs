@@ -175,3 +175,50 @@ fn same_thread_adds_the_holes_tapped_alike_only() {
     let refused = added_by("F10:hole0.wall", "same_thread").unwrap_err();
     assert!(refused.contains("tapped hole"), "{refused}");
 }
+
+/// Hole recognition HR1: the drill for a drilling's holes. The M6x1
+/// holes' wall is their 5 mm bore; their tap drill is 6 less 1: the
+/// machine's 5 mm drill T2 (the shortest long enough of the two), not the
+/// 5.5 (never larger for a tapped hole).
+#[test]
+fn a_drilling_of_tapped_holes_is_given_their_tap_drill() {
+    let mut doc = tapped_plate();
+    for (number, d) in [(5, 5.5), (6, 5.0)] {
+        command(
+            &mut doc,
+            json!({"cmd": "cam_tool_put", "machine": "router", "tool": {
+                "number": number, "name": format!("{d} mm drill"),
+                "shape": {"kind": "drill", "point_angle": 118},
+                "diameter": d, "flute_length": 40, "length": 60}}),
+        );
+    }
+    let answer = query(
+        &doc,
+        json!({"query": "cam_holes", "setup": 1, "tool_search": {},
+               "changes": {"name": "Taps", "kind": {"type": "drill", "holes": {"mode": "same_thread"}}, "tool": 1,
+                           "inputs": [{"kind": "point", "at": {"body": "F1.b0", "face": "F9:hole0.wall"}}],
+                           "depths": {"bottom": 2}}}),
+    );
+    let tool = &answer["tool"];
+    assert_eq!(tool["pick"]["number"], json!(2), "{answer:#}");
+    assert_eq!(tool["threaded"], json!(true), "{tool:#}");
+    assert!(
+        tool.get("also").is_none() && tool.get("oversize").is_none(),
+        "{tool:#}"
+    );
+    assert!(
+        tool["message"]
+            .as_str()
+            .unwrap()
+            .contains("M6x1 - 6H holes (tap drill Ø5)"),
+        "{tool:#}"
+    );
+    // Without tool_search: no tool, as before.
+    let plain = query(
+        &doc,
+        json!({"query": "cam_holes", "setup": 1,
+               "changes": {"kind": {"type": "drill", "holes": {"mode": "same_thread"}}, "tool": 1,
+                           "inputs": [{"kind": "point", "at": {"body": "F1.b0", "face": "F9:hole0.wall"}}]}}),
+    );
+    assert!(plain.get("tool").is_none(), "{plain:#}");
+}

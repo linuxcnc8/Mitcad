@@ -452,6 +452,9 @@ pub(super) struct HolesQuery {
     operation: Option<u32>,
     #[serde(default)]
     changes: Option<Box<mitcad_model::cam::CamOperationInput>>,
+    /// The drill for the holes (HR1): `tool` in the answer.
+    #[serde(default)]
+    tool_search: Option<mitcad_model::cam::hole_tools::ToolSearch>,
 }
 
 /// The `cam_points_path` query.
@@ -1168,6 +1171,7 @@ pub(super) fn holes<K: Kernel>(doc: &Document<K>, query: &HolesQuery) -> Result<
         &query.setup,
         query.operation,
         query.changes.as_deref().cloned(),
+        query.tool_search.as_ref(),
     )?)
 }
 

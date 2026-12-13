@@ -1250,7 +1250,8 @@ revision, so a drilling's panel with many holes picked stays quick.
 **Paste into another open design (idea C2, user 2026-12-14).** Copied
 operations paste into a setup of another open design too: each keeps its
 settings; its tool is the same cutter of that setup's machine (shape,
-diameter, flutes' length), else the tool is copied into that machine, with
+diameter, flutes' length; one in the same holder first, another holder
+said so), else the tool is copied into that machine, with
 a new number when its own is taken there (said so). The picks stay behind
 (they are the other part's): pick the geometry of the pasted operations.
 
@@ -1265,6 +1266,22 @@ or added as for operations. Patterns and manual code are not copied (they
 name the operations; said so). In the Browser, **Ctrl+C** and **Ctrl+V**
 on a CAM row do what its right-click's Copy and Paste do (the menus show
 the keys).
+
+**The drill for the holes (hole recognition HR1a, user 2026-12-14).**
+`cam_holes` with `tool_search` (`smaller`, `larger`, `skip`) answers
+`tool`: the drill the drilling's holes call for, from this setup's tools,
+the machine's others, its crib and the user's tool libraries (`skip`
+names the places left out: `setup`, `machine`, `crib`, `user/<file>`).
+A drill from the holes' diameter less Smaller by up to (0.1 mm) to the
+diameter wins, the largest; else one up to Larger by up to (0.5 mm)
+larger, the smallest, as `oversize`; never larger for tapped holes,
+whose drill is the tap drill (major less pitch, up to 0.1 mm over: an
+M8 gets 6.8). Its flutes reach the deepest hole with the point and the
+Break-Through Depth. Several: the setup's, the machine's, the crib's,
+the libraries' in order, then the shortest. An in-range pick names the
+larger drill there is (`also`); in-range drills too short come as
+`short`; none: `make` (the diameter and flute length needed). Holes of
+several diameters get none.
 
 **New Operation on a setup's row (HR0, user 2026-12-14).** A setup's
 right-click has **New Operation ▸** the ribbon's operations (milling ones

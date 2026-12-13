@@ -1100,6 +1100,7 @@ impl<K: Kernel> Document<K> {
         setup: &SetupRef,
         operation: Option<u32>,
         changes: Option<CamOperationInput>,
+        tool_search: Option<&crate::cam::hole_tools::ToolSearch>,
     ) -> Result<Value, ModelError> {
         let index = self.cam_setup_index(setup)?;
         let setup = &self.state.cam.setups[index];
@@ -1117,13 +1118,83 @@ impl<K: Kernel> Document<K> {
         if operation.is_some() || changes.is_some() {
             let op = self.cam_operation_with(setup, operation, changes.unwrap_or_default())?;
             answer["drilled"] = match self.cam_hole_selection_fix(setup, &op, &holes) {
-                Ok((picked, added)) => json!({"picked": picked, "added": added}),
+                Ok((picked, added)) => {
+                    // The drill they call for (HR1).
+                    if let Some(search) = tool_search {
+                        answer["tool"] = self.cam_hole_tool(
+                            setup, operation, &op, &holes, &picked, &added, search,
+                        )?;
+                    }
+                    json!({"picked": picked, "added": added})
+                }
                 // The fix where one is known (idea A1): the Bottom to use.
                 Err((e, Some(bottom))) => json!({"error": e, "fix": {"bottom": bottom}}),
                 Err((e, None)) => json!({"error": e}),
             };
         }
         Ok(answer)
+    }
+}
+
+impl<K: Kernel> Document<K> {
+    /// The `tool` of `cam_holes` (HR1): the drill for the holes a drilling
+    /// drills, from its setup's tools, its machine's, the crib and the
+    /// user's libraries.
+    #[allow(clippy::too_many_arguments)]
+    fn cam_hole_tool(
+        &self,
+        setup: &CamSetup,
+        operation: Option<u32>,
+        op: &CamOperation,
+        holes: &[FoundHole],
+        picked: &[usize],
+        added: &[usize],
+        search: &crate::cam::hole_tools::ToolSearch,
+    ) -> Result<Value, ModelError> {
+        use crate::cam::hole_tools::{DrilledHole, places, suggest};
+        let drilled: Vec<DrilledHole> = picked
+            .iter()
+            .chain(added)
+            .filter_map(|&i| holes.get(i))
+            .map(|h| DrilledHole {
+                diameter: h.diameter,
+                depth: h.depth(),
+                point_below: matches!(
+                    h.end,
+                    Some(HoleBottom::DrillPoint) | Some(HoleBottom::Through)
+                ),
+                through: matches!(h.end, Some(HoleBottom::Through)),
+                tap_drill: h.thread.as_ref().map(|t| t.major - t.pitch),
+                thread: h.thread.as_ref().map(|t| t.designation.clone()),
+            })
+            .collect();
+        let break_through = match &op.kind {
+            OperationKind::Drill {
+                tip_through: true,
+                break_through,
+                ..
+            } => self
+                .cam_value(break_through, ValueKind::Length)
+                .map_err(invalid)?
+                .unwrap_or(0.0),
+            _ => 0.0,
+        };
+        let used: Vec<u32> = setup
+            .operations
+            .iter()
+            .filter(|o| Some(o.id) != operation)
+            .map(|o| o.tool)
+            .collect();
+        let machine = setup
+            .machine
+            .as_deref()
+            .and_then(|m| self.state.cam.machine(m));
+        Ok(suggest(
+            &drilled,
+            &places(machine, &used, None),
+            search,
+            break_through,
+        ))
     }
 }
 
