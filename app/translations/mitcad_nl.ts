@@ -535,6 +535,18 @@ Controleer de internetverbinding en open de tutorial opnieuw.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Langs X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Langs Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Langs de lange zijde</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Vaste maat</translation>
     </message>

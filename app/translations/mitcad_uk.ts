@@ -538,6 +538,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Уздовж X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Уздовж Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Уздовж довгої сторони</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Фіксований розмір</translation>
     </message>

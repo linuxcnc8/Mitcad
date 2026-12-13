@@ -538,6 +538,18 @@ Seiceáil an nasc idirlín agus oscail an teagaisc arís.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Feadh X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Feadh Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Feadh an taoibh fhada</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Méid sheasta</translation>
     </message>

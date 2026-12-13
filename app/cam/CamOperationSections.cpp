@@ -37,7 +37,7 @@ const QHash<QString, OpSection>& sectionTable() {
         {"step_down", "finishing_stepdowns", "finishing_stepdown", "stepover", "optimal_load", "max_engagement",
          "min_cutting_radius", "adaptive", "angle", "stock_to_leave", "axial_stock_to_leave", "finishing",
          "finishing_count", "finishing_stepover", "finish_feedrate", "repeat_finishing_pass", "finishing_overlap",
-         "finish_only_at_final_depth", "direction", "order_by_depth", "order_by_step"});
+         "finish_only_at_final_depth", "direction", "order_by_depth", "order_by_step", "facing_rows", "one_way"});
     put(OpSection::Drilling,
         {"drill_cycle", "drill_dwell", "peck_reduction", "min_peck", "tip_through", "break_through", "canned"});
     put(OpSection::Tabs, {"tabs", "tab_count", "tab_width", "tab_height"});

@@ -1303,6 +1303,17 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     op.insert(QStringLiteral("background"), QJsonValue::Null);
   }
   QJsonObject kind{{QStringLiteral("type"), type}};
+  if (type == QStringLiteral("facing")) {
+    // Facing options (idea I2): kept only when not today's (rows along X,
+    // back and forth).
+    const QString rows = state.choice(QStringLiteral("facing_rows"));
+    if (!rows.isEmpty() && rows != QStringLiteral("along_x")) {
+      kind.insert(QStringLiteral("rows"), rows);
+    }
+    if (state.checked(QStringLiteral("one_way"))) {
+      kind.insert(QStringLiteral("one_way"), true);
+    }
+  }
   if (contour || chamfer) {
     kind.insert(QStringLiteral("side"), state.choice(QStringLiteral("side")));
   } else if (drill) {
@@ -5053,6 +5064,19 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withAutoSource(source("stepover"))
                           .withTooltip(tr("The distance between rows or loops; empty: a share of the diameter")));
   }
+  if (facing) {
+    // Facing options (idea I2): which way the rows run, and every row cut
+    // the same way. Defaults: today's rows along X, back and forth.
+    def.inputs.append(choiceInput(QStringLiteral("facing_rows"), tr("Rows"),
+                                  {{QStringLiteral("along_x"), QStringLiteral("Along X")},
+                                   {QStringLiteral("along_y"), QStringLiteral("Along Y")},
+                                   {QStringLiteral("long_side"), QStringLiteral("Along the Long Side")}},
+                                  QStringLiteral("along_x"))
+                          .withTooltip(tr("Which way the rows run; along the long side: fewer turns")));
+    def.inputs.append(checkInput(QStringLiteral("one_way"), tr("One Way"))
+                          .withTooltip(tr("Every row cut the same way: the tool goes back above the retract "
+                                          "height")));
+  }
   if (type == QStringLiteral("adaptive")) {
     // Optimal Load, the width of cut, or the angle itself: one or
     // the other (the model refuses both).
@@ -5902,6 +5926,13 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     state.setChecked(QStringLiteral("sub_spindle"), op.value(QStringLiteral("sub_spindle")).toBool());
     state.setText(QStringLiteral("name"), str(op, "name"));
     state.setText(QStringLiteral("notes"), str(op, "notes"));
+    // Facing options (idea I2).
+    {
+      const QJsonObject kind = op.value(QStringLiteral("kind")).toObject();
+      const QString rows = str(kind, "rows");
+      state.setChoice(QStringLiteral("facing_rows"), rows.isEmpty() ? QStringLiteral("along_x") : rows);
+      state.setChecked(QStringLiteral("one_way"), kind.value(QStringLiteral("one_way")).toBool());
+    }
     state.setChecked(QStringLiteral("background"), op.value(QStringLiteral("background")).isBool()
                                                        ? op.value(QStringLiteral("background")).toBool()
                                                        : heavyOperation(str(op.value(QStringLiteral("kind")).toObject(),

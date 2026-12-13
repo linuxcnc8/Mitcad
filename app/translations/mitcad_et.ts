@@ -535,6 +535,18 @@ kontrollige internetiühendust ja avage õpetus uuesti.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Piki X-i</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Piki Y-i</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Piki pikemat külge</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Fikseeritud suurus</translation>
     </message>

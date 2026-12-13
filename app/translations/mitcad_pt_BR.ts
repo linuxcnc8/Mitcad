@@ -535,6 +535,18 @@ Verifique a conexão com a internet e abra o tutorial novamente.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Ao longo de X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Ao longo de Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Ao longo do lado maior</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Tamanho fixo</translation>
     </message>

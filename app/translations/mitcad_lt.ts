@@ -538,6 +538,18 @@ Patikrinkite interneto ryšį ir vėl atidarykite mokymo priemonę.</translation
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Išilgai X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Išilgai Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Išilgai ilgosios kraštinės</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Fiksuotas dydis</translation>
     </message>

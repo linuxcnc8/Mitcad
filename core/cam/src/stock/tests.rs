@@ -474,6 +474,8 @@ fn a_fully_faced_stock_leaves_nothing() {
         cutting: cutting(),
         direction: Direction::Climb,
         adaptive: None,
+        along_y: false,
+        one_way: false,
     };
     let path = ops::face(&op, &tool).unwrap();
     let p = program(vec![("Facing 1", tool, path)]);

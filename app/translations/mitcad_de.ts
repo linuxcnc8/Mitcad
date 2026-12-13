@@ -535,6 +535,18 @@ Prüfen Sie die Internetverbindung und öffnen Sie das Tutorial erneut.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Entlang X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Entlang Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Entlang der langen Seite</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Feste Größe</translation>
     </message>

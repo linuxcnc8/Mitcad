@@ -532,6 +532,18 @@ Ellenőrizze az internetkapcsolatot, majd nyissa meg újra az oktatóanyagot.</t
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>X mentén</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Y mentén</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>A hosszabb oldal mentén</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Rögzített méret</translation>
     </message>

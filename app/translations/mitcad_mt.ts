@@ -541,6 +541,18 @@ Iċċekkja l-konnessjoni tal-internet u tiftaħ it-tutorja mill-ġdid.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Tul X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Tul Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Tul il-ġenb it-twil</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Daqs fiss</translation>
     </message>

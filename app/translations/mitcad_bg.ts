@@ -535,6 +535,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>По X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>По Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>По дългата страна</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Фиксиран размер</translation>
     </message>

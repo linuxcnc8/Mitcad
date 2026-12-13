@@ -535,6 +535,18 @@ Tarkista internetyhteys ja avaa tutoriaali uudelleen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Pitkin X:ää</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Pitkin Y:tä</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Pitkää sivua pitkin</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Kiinteä koko</translation>
     </message>

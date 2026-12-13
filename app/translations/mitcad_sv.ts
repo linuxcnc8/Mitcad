@@ -535,6 +535,18 @@ Kontrollera internetanslutningen och öppna självstudien igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Längs X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Längs Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Längs den långa sidan</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Fast storlek</translation>
     </message>

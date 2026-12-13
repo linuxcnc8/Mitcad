@@ -538,6 +538,18 @@ Verificați conexiunea la internet și deschideți din nou tutorialul.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>De-a lungul X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>De-a lungul Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>De-a lungul laturii lungi</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Dimensiune fixă</translation>
     </message>

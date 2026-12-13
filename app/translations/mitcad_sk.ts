@@ -538,6 +538,18 @@ Skontrolujte internetové pripojenie a znova otvorte návod.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Pozdĺž X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Pozdĺž Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Pozdĺž dlhšej strany</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Pevná veľkosť</translation>
     </message>

@@ -1947,3 +1947,41 @@ fn generate_in_background_is_kept_and_leaves_the_toolpath_up_to_date() {
     assert!(op.get("background").is_none(), "{op}");
     assert!(!doc.to_json().contains("\"background\""));
 }
+
+#[test]
+fn facing_rows_and_one_way_change_the_program_only_when_chosen() {
+    // Idea I2. The block is wider in X than deep in Y: the long side is X.
+    let mut doc = machined();
+    let post = |doc: &Document<MockKernel>| {
+        query(doc, json!({"query": "cam_post", "setup": 1}))["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let facing = query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0].clone();
+    assert_eq!(
+        facing["kind"],
+        json!({"type": "facing"}),
+        "no new keys by default"
+    );
+    let id = facing["id"].clone();
+    let before = post(&doc);
+    let edit = |doc: &mut Document<MockKernel>, kind: Value| {
+        command(
+            doc,
+            json!({"cmd": "cam_operation_edit", "operation": id, "changes": {"kind": kind}}),
+        );
+    };
+    edit(&mut doc, json!({"type": "facing", "rows": "long_side"}));
+    assert_eq!(post(&doc), before, "the long side here is X: as before");
+    edit(&mut doc, json!({"type": "facing", "rows": "along_y"}));
+    assert_ne!(post(&doc), before);
+    edit(&mut doc, json!({"type": "facing", "one_way": true}));
+    let one_way = post(&doc);
+    assert_ne!(one_way, before);
+    let kind =
+        query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0]["kind"].clone();
+    assert_eq!(kind, json!({"type": "facing", "one_way": true}));
+    edit(&mut doc, json!({"type": "facing"}));
+    assert_eq!(post(&doc), before);
+}

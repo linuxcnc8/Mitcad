@@ -609,7 +609,9 @@ fn default_stepover(kind: &OperationKind, tool: &engine::Tool) -> Option<ToolSha
         share,
     };
     match kind {
-        OperationKind::Facing => Some(of("diameter", tool.diameter, face::DEFAULT_STEPOVER_SHARE)),
+        OperationKind::Facing { .. } => {
+            Some(of("diameter", tool.diameter, face::DEFAULT_STEPOVER_SHARE))
+        }
         OperationKind::Pocket => Some(of(
             "flat",
             tool.flat_width(),
@@ -1885,7 +1887,7 @@ impl<K: Kernel> Document<K> {
                 Ok(resolution.z)
             };
         let toolpath = match &op.kind {
-            OperationKind::Facing => {
+            OperationKind::Facing { rows, one_way } => {
                 let (min, max) = outlines.extent.unwrap_or((
                     [sf.stock_min[0], sf.stock_min[1]],
                     [sf.stock_max[0], sf.stock_max[1]],
@@ -1899,9 +1901,19 @@ impl<K: Kernel> Document<K> {
                         );
                     }
                 };
+                // Along the long side: along Y when the area is deeper in Y
+                // than it is wide in X (idea I2).
+                let along_y = match rows {
+                    crate::cam::FacingRows::AlongX => false,
+                    crate::cam::FacingRows::AlongY => true,
+                    crate::cam::FacingRows::LongSide => {
+                        (max[1] - min[1]).abs() > (max[0] - min[0]).abs() + 1e-9
+                    }
+                };
                 run::<FaceOp>(
                     json!({"min": min, "max": max, "depths": depths(bottom), "heights": heights,
-                           "stepover": stepover, "cutting": cutting}),
+                           "stepover": stepover, "cutting": cutting,
+                           "along_y": along_y, "one_way": one_way}),
                     &extra,
                     |o| engine::ops::face(o, &engine_tool),
                 )?
@@ -3353,7 +3365,7 @@ impl<K: Kernel> Document<K> {
             && matches!(
                 op.kind,
                 OperationKind::Drill { .. }
-                    | OperationKind::Facing
+                    | OperationKind::Facing { .. }
                     | OperationKind::Chamfer2d { .. }
                     | OperationKind::RasterFinish { .. }
                     | OperationKind::WaterlineFinish { .. }

@@ -541,6 +541,18 @@ Preverite internetno povezavo in znova odprite vaje.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Vzdolž X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Vzdolž Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Vzdolž daljše stranice</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Fiksna velikost</translation>
     </message>

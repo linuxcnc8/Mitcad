@@ -106,7 +106,7 @@ fn row_cut(tool: &CalcTool) -> CutKind {
 /// a pocket.
 fn op_cut(kind: &OperationKind) -> Result<CutKind, String> {
     Ok(match kind {
-        OperationKind::Facing => CutKind::Face,
+        OperationKind::Facing { .. } => CutKind::Face,
         OperationKind::Contour { .. } => CutKind::Slot,
         OperationKind::Pocket | OperationKind::Rest { .. } | OperationKind::Roughing3d { .. } => {
             CutKind::Pocket
@@ -199,7 +199,7 @@ impl<K: Kernel> Document<K> {
         };
         let has_stepover = matches!(
             op.kind,
-            OperationKind::Facing
+            OperationKind::Facing { .. }
                 | OperationKind::Pocket
                 | OperationKind::Adaptive { .. }
                 | OperationKind::Rest { .. }

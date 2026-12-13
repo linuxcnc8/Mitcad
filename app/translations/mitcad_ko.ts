@@ -532,6 +532,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>X 방향</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Y 방향</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>긴 변 방향</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>고정 크기</translation>
     </message>

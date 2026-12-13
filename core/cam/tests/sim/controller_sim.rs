@@ -205,6 +205,8 @@ fn plate() -> Program {
             cutting: cutting(18000.0, 1500.0, 300.0),
             direction: Direction::Climb,
             adaptive: None,
+            along_y: false,
+            one_way: false,
         },
         &t1,
     )
@@ -325,6 +327,8 @@ fn plate_of_many_ways() -> Program {
             cutting: cutting(18000.0, 1500.0, 300.0),
             direction: Direction::Climb,
             adaptive: Some(Adaptive::default()),
+            along_y: false,
+            one_way: false,
         },
         &t1,
     )

@@ -532,6 +532,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>沿 X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>沿 Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>沿长边</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>固定尺寸</translation>
     </message>

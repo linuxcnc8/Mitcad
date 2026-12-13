@@ -538,6 +538,18 @@ Pārbaudiet interneta savienojumu un vēlreiz atveriet pamācību.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along X</source>
+        <translation>Gar X</translation>
+    </message>
+    <message>
+        <source>Along Y</source>
+        <translation>Gar Y</translation>
+    </message>
+    <message>
+        <source>Along the Long Side</source>
+        <translation>Gar garāko malu</translation>
+    </message>
+    <message>
         <source>Fixed size</source>
         <translation>Fiksēts izmērs</translation>
     </message>

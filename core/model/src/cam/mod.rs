@@ -2191,12 +2191,37 @@ pub struct FinishingStepdowns {
     pub stepdown: CamValue,
 }
 
+/// Which way a facing's rows run (idea I2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FacingRows {
+    /// Along the work X, as facing always did.
+    #[default]
+    AlongX,
+    AlongY,
+    /// Along the longer side of the area faced: fewer turns.
+    LongSide,
+}
+
+impl FacingRows {
+    pub fn is_along_x(&self) -> bool {
+        *self == FacingRows::AlongX
+    }
+}
+
 /// What an operation does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OperationKind {
     /// Rows across the stock's top (or the inputs' extent).
-    Facing,
+    Facing {
+        /// Which way the rows run (idea I2); along X when left out.
+        #[serde(default, skip_serializing_if = "FacingRows::is_along_x")]
+        rows: FacingRows,
+        /// Every row cut the same way, back above the retract height.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        one_way: bool,
+    },
     /// Along outlines: outside, inside or on the line.
     Contour {
         #[serde(default = "outside")]
@@ -2623,7 +2648,7 @@ impl OperationKind {
     /// The kind's id as the operation's JSON names it.
     pub fn id(&self) -> &'static str {
         match self {
-            OperationKind::Facing => "facing",
+            OperationKind::Facing { .. } => "facing",
             OperationKind::Contour { .. } => "contour",
             OperationKind::Pocket => "pocket",
             OperationKind::Chamfer2d { .. } => "chamfer_2d",
@@ -2705,7 +2730,7 @@ impl OperationKind {
     pub fn cuts_live(&self) -> bool {
         matches!(
             self,
-            OperationKind::Facing
+            OperationKind::Facing { .. }
                 | OperationKind::Contour { .. }
                 | OperationKind::Pocket
                 | OperationKind::Adaptive { .. }
@@ -2725,7 +2750,7 @@ impl OperationKind {
     /// The default name, before its number: `Pocket 2`.
     pub fn words(&self) -> &'static str {
         match self {
-            OperationKind::Facing => "Facing",
+            OperationKind::Facing { .. } => "Facing",
             OperationKind::Contour { .. } => "Contour",
             OperationKind::Pocket => "Pocket",
             OperationKind::Chamfer2d { .. } => "2D Chamfer",
@@ -4012,7 +4037,7 @@ pub fn check_operation(op: &CamOperation) -> Result<(), String> {
         }
         if place == LivePlace::Diameter {
             let drill = matches!(op.kind, OperationKind::Drill { .. });
-            if matches!(op.kind, OperationKind::Facing) {
+            if matches!(op.kind, OperationKind::Facing { .. }) {
                 return Err(
                     "A live tool faces the part's face: on the diameter, contour or pocket the faces round the spindle axis."
                         .to_owned(),

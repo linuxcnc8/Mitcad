@@ -1196,6 +1196,14 @@ fit in is refused in words, with the size it needs. A new setup like the
 last one takes its fixed size too. A lathe's stock stays a bar. Round bar
 stock (upright and lying) comes later.
 
+**Facing options (idea I2, 2026-12-14).** Facing's **Rows** run **Along
+X** (as before), **Along Y**, or **Along the Long Side** of the area faced
+(fewer turns). **One Way** cuts every row the same way: after each row
+the tool rises to the retract height, goes back above the faced area and
+comes down again beside it. With neither set, programs are as before.
+Adaptive facing (loops) ignores both. Not yet: rows at any angle, a picked
+area, a finish pass.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest
