@@ -1340,6 +1340,12 @@ pub enum Stock {
         z: CamValue,
         #[serde(default = "zero")]
         top: CamValue,
+        /// X Offset and Y Offset (user 2026-12-14): the stock's centre
+        /// moved this far from the bodies' centre along X and Y.
+        #[serde(default = "zero")]
+        x_offset: CamValue,
+        #[serde(default = "zero")]
+        y_offset: CamValue,
     },
 }
 
@@ -3514,12 +3520,22 @@ impl CamSetup {
                 (bottom, ValueKind::Length),
             ]);
         }
-        if let Stock::Fixed { x, y, z, top } = &self.stock {
+        if let Stock::Fixed {
+            x,
+            y,
+            z,
+            top,
+            x_offset,
+            y_offset,
+        } = &self.stock
+        {
             out.extend([
                 (x, ValueKind::Length),
                 (y, ValueKind::Length),
                 (z, ValueKind::Length),
                 (top, ValueKind::Length),
+                (x_offset, ValueKind::Length),
+                (y_offset, ValueKind::Length),
             ]);
         }
         if let Some(lathe) = &self.lathe {
@@ -3538,11 +3554,20 @@ impl CamSetup {
                 (top, ValueKind::Length),
                 (bottom, ValueKind::Length),
             ]),
-            Stock::Fixed { x, y, z, top } => out.extend([
+            Stock::Fixed {
+                x,
+                y,
+                z,
+                top,
+                x_offset,
+                y_offset,
+            } => out.extend([
                 (x, ValueKind::Length),
                 (y, ValueKind::Length),
                 (z, ValueKind::Length),
                 (top, ValueKind::Length),
+                (x_offset, ValueKind::Length),
+                (y_offset, ValueKind::Length),
             ]),
             Stock::Body { .. } => {}
         }

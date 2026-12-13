@@ -30,7 +30,7 @@ const QHash<QString, OpSection>& sectionTable() {
          "rest_operation", "from_tool", "slope", "chamfer_width", "chamfer_tip_offset", "chamfer_clearance"});
     put(OpSection::Tool, {"tool"});
     put(OpSection::FeedsAndSpeeds,
-        {"calc_material", "calc_note", "spindle_rpm", "feed", "plunge_feed", "feed_per_rev"});
+        {"coolant", "calc_material", "calc_note", "spindle_rpm", "feed", "plunge_feed", "feed_per_rev"});
     put(OpSection::Depths, {"top", "bottom", "auto_bottom_from_selection", "legacy_auto_bottom", "pick_top",
                             "pick_bottom", "chamfer_diameter", "height_pick", "height_pick_note", "height_fix"});
     put(OpSection::Passes,
@@ -49,7 +49,9 @@ const QHash<QString, OpSection>& sectionTable() {
     put(OpSection::Heights,
         {"clearance", "retract", "feed_height", "pick_clearance", "pick_retract", "pick_feed_height"});
     put(OpSection::Linking, {"transition_type", "no_engagement_feed", "lift_height"});
-    put(OpSection::SpindleAndCoolant, {"spindle", "coolant"});
+    // Coolant sits over Calculate… (user 2026-12-14): chosen first, the
+    // calculator takes it.
+    put(OpSection::SpindleAndCoolant, {"spindle"});
     put(OpSection::More, {"copy_from", "background", "notes"});
     return t;
   }();
@@ -92,7 +94,7 @@ QString operationSectionHeading(OpSection section) {
   case OpSection::Linking:
     return tr("Linking");
   case OpSection::SpindleAndCoolant:
-    return tr("Spindle and coolant");
+    return tr("Spindle");
   case OpSection::More:
     return tr("More");
   }
@@ -172,8 +174,14 @@ void arrangeOperationSections(
     input.headingSummary = nullptr;
     input.headingRemember.clear();
   }
-  std::stable_sort(keyed.begin(), keyed.end(),
-                   [](const auto& a, const auto& b) { return static_cast<int>(a.first) < static_cast<int>(b.first); });
+  // By section; Coolant first in its section, over the calculator.
+  const auto coolantFirst = [&inputs](int index) { return inputs[index].id == QStringLiteral("coolant") ? 0 : 1; };
+  std::stable_sort(keyed.begin(), keyed.end(), [&coolantFirst](const auto& a, const auto& b) {
+    if (a.first != b.first) {
+      return static_cast<int>(a.first) < static_cast<int>(b.first);
+    }
+    return coolantFirst(a.second) < coolantFirst(b.second);
+  });
   QVector<InputDef> sorted;
   sorted.reserve(inputs.size());
   bool first = true;

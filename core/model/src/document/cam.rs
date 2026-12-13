@@ -116,7 +116,7 @@ mod fixtures;
 // B1: drilling hops along the retract height where the way is clear.
 mod drill_hops;
 mod heights;
-mod holes;
+pub(crate) mod holes;
 // Post Process holds a program Simulate finds problems in (H8).
 mod post_gate;
 
@@ -1096,7 +1096,14 @@ impl<K: Kernel> Document<K> {
             }
             // A bought size (idea I6a): the bodies' box centred across, its
             // top `top` under the stock's top; the bodies must fit in it.
-            Stock::Fixed { x, y, z, top } => {
+            Stock::Fixed {
+                x,
+                y,
+                z,
+                top,
+                x_offset,
+                y_offset,
+            } => {
                 let (lo, hi) =
                     parts.ok_or_else(|| "The setup has no bodies to machine.".to_owned())?;
                 let size = [
@@ -1108,7 +1115,17 @@ impl<K: Kernel> Document<K> {
                 if size.iter().any(|v| !(v.is_finite() && *v > 0.0)) || !top.is_finite() {
                     return Err("The stock's size must be more than zero.".to_owned());
                 }
-                let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+                let shift = [
+                    x_offset.evaluate(params, ValueKind::Length)?,
+                    y_offset.evaluate(params, ValueKind::Length)?,
+                ];
+                if shift.iter().any(|v| !v.is_finite()) {
+                    return Err("The stock's X and Y Offset must be numbers.".to_owned());
+                }
+                let mid = [
+                    (lo[0] + hi[0]) / 2.0 + shift[0],
+                    (lo[1] + hi[1]) / 2.0 + shift[1],
+                ];
                 let stock_top = hi[2] + top;
                 let min = [
                     mid[0] - size[0] / 2.0,
@@ -1137,6 +1154,22 @@ impl<K: Kernel> Document<K> {
                         (size[1] * 1000.0).round() / 1000.0,
                         (size[2] * 1000.0).round() / 1000.0,
                         short.join(", ")
+                    ));
+                }
+                // Big enough, but moved so the bodies stick out a side.
+                let out: Vec<String> = ["X", "Y"]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, axis)| {
+                        let over = (min[k] - lo[k]).max(hi[k] - max[k]);
+                        (over > 1e-6)
+                            .then(|| format!("{axis} by {}", (over * 1000.0).ceil() / 1000.0))
+                    })
+                    .collect();
+                if !out.is_empty() {
+                    return Err(format!(
+                        "The stock's offset leaves the bodies sticking out of it: {}. Make the offset smaller.",
+                        out.join(", ")
                     ));
                 }
                 (min, max)

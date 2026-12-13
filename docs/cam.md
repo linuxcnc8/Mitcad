@@ -1237,6 +1237,16 @@ diameter is left out. Refused when no picked hole has a thread. Kind drill
 Tool list shows the tools the setup's operations already cut with first,
 then a line, then the machine's other tools that fit.
 
+**User's morning list (2026-12-14).** A new milling operation's Coolant
+starts at **Flood**, and Coolant is the first row of Feeds and speeds,
+over Calculate…, so the calculator takes it (saved operations keep
+theirs). A **Fixed size** stock has **X Offset** and **Y Offset** (the
+stock's centre moved from the bodies' centre; refused when the bodies then
+stick out), and starts from the box Around the bodies gives when chosen.
+Calculate… on a Drill no longer leaves the hidden Feed per Minute
+unreadable ("check the value"). The holes of a setup are found once per
+revision, so a drilling's panel with many holes picked stays quick.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

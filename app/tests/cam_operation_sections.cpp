@@ -55,8 +55,10 @@ int camOperationSectionsTests() {
   for (const InputDef& def : inputs) {
     ids << def.id;
   }
-  CHECK(ids == QStringList({"setup", "name", "geometry", "tool", "spindle_rpm", "feed", "top", "pick_top", "bottom",
-                            "step_down", "stepover", "tabs", "clearance", "retract", "coolant", "notes", "mystery"}));
+  // Coolant first under Feeds and speeds, over the calculator (user
+  // 2026-12-14).
+  CHECK(ids == QStringList({"setup", "name", "geometry", "tool", "coolant", "spindle_rpm", "feed", "top", "pick_top",
+                            "bottom", "step_down", "stepover", "tabs", "clearance", "retract", "notes", "mystery"}));
   // One heading per section, on its first input; none on the header or
   // on the box beside Top.
   QStringList headings;
@@ -65,19 +67,18 @@ int camOperationSectionsTests() {
       headings << def.id + QLatin1Char('=') + def.heading;
     }
   }
-  CHECK(headings == QStringList({"geometry=Geometry", "tool=Tool", "spindle_rpm=Feeds and speeds", "top=Depths",
-                                 "step_down=Passes", "tabs=Tabs", "clearance=Heights",
-                                 "coolant=Spindle and coolant", "notes=More"}));
+  CHECK(headings == QStringList({"geometry=Geometry", "tool=Tool", "coolant=Feeds and speeds", "top=Depths",
+                                 "step_down=Passes", "tabs=Tabs", "clearance=Heights", "notes=More"}));
   // Folded: feeds, heights (not on a drilling), tabs while off; open:
   // depths. Remembered: not tabs.
   CommandState state;
   CHECK(inputs[4].headingFolded && inputs[4].headingFolded(state));
-  CHECK(inputs[6].headingFolded && !inputs[6].headingFolded(state));
-  CHECK(inputs[11].headingFolded && inputs[11].headingFolded(state));
+  CHECK(inputs[7].headingFolded && !inputs[7].headingFolded(state));
+  CHECK(inputs[12].headingFolded && inputs[12].headingFolded(state));
   state.setChecked(QStringLiteral("tabs"), true);
-  CHECK(!inputs[11].headingFolded(state));
-  CHECK(inputs[11].headingRemember.isEmpty());
-  CHECK(inputs[12].headingRemember == QStringLiteral("cam_op.heights"));
+  CHECK(!inputs[12].headingFolded(state));
+  CHECK(inputs[12].headingRemember.isEmpty());
+  CHECK(inputs[13].headingRemember == QStringLiteral("cam_op.heights"));
   CHECK(cam::operationSectionRemembered(cam::OpSection::Heights, true) == QStringLiteral("cam_op.heights_drill"));
   CHECK(!cam::operationSectionFolded(cam::OpSection::Heights, true, state));
   // Every section heading has its summary.

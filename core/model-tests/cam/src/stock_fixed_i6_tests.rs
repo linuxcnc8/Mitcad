@@ -95,3 +95,34 @@ fn a_fixed_box_too_small_is_refused_in_words() {
             .contains("Top Offset must be 0 or more")
     );
 }
+
+#[test]
+fn a_fixed_box_moves_by_its_x_and_y_offset() {
+    let mut doc = part();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_setup_add", "setup": {"machine": "mill",
+               "stock": {"kind": "fixed", "x": 50, "y": 40, "z": 12, "top": 1,
+                         "x_offset": 3, "y_offset": -2}}}),
+    )
+    .unwrap();
+    // Centred the part would start 5 in from the stock's corner on X and
+    // Y; the stock moved +3 on X and -2 on Y leaves it 2 and 7 in.
+    let w = work(&doc);
+    assert!(w.get("error").is_none(), "{w}");
+    let near = |v: &Value, x: f64| (v.as_f64().unwrap() - x).abs() < 1e-6;
+    assert!(
+        near(&w["model_min"][0], 2.0) && near(&w["model_min"][1], 7.0),
+        "{w}"
+    );
+    // Moved so far the part sticks out: refused in words.
+    let mut doc = part();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_setup_add", "setup": {"machine": "mill",
+               "stock": {"kind": "fixed", "x": 50, "y": 40, "z": 12, "top": 1, "x_offset": 8}}}),
+    )
+    .unwrap();
+    let text = work(&doc).to_string();
+    assert!(text.contains("sticking out of it: X by 3"), "{text}");
+}

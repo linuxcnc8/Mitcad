@@ -1048,8 +1048,10 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
     const std::pair<const char*, QString> sizes[] = {{"stock_x", MainWindow::tr("Size X")},
                                                      {"stock_y", MainWindow::tr("Size Y")},
                                                      {"stock_z", MainWindow::tr("Size Z")},
-                                                     {"stock_top_offset", MainWindow::tr("Top Offset")}};
-    const char* keys[] = {"x", "y", "z", "top"};
+                                                     {"stock_top_offset", MainWindow::tr("Top Offset")},
+                                                     {"stock_x_offset", MainWindow::tr("X Offset")},
+                                                     {"stock_y_offset", MainWindow::tr("Y Offset")}};
+    const char* keys[] = {"x", "y", "z", "top", "x_offset", "y_offset"};
     int k = 0;
     for (const auto& [id, label] : sizes) {
       const QJsonValue size = value(id, ValueKind::Length, label);
@@ -1985,16 +1987,24 @@ void calculateOperationSpeeds(CommandState& state, const CommandContext& context
   }
   const QJsonObject changes = answer.value(QStringLiteral("changes")).toObject();
   const QJsonObject cutting = changes.value(QStringLiteral("cutting")).toObject();
-  state.setText(QStringLiteral("spindle_rpm"), cam::shortNumber(cutting.value(QStringLiteral("spindle_rpm")).toDouble()));
-  state.setText(QStringLiteral("feed"), cmd::lengthText(cutting.value(QStringLiteral("feed")).toDouble(), context));
-  state.setText(QStringLiteral("plunge_feed"),
-                cmd::lengthText(cutting.value(QStringLiteral("plunge_feed")).toDouble(), context));
+  // Text and value both: a field the panel hides (a drilling's Feed per
+  // Minute) is never read from its text, and Finish refused it as "check
+  // the value" (user 2026-12-14).
+  const auto put = [&state, &context](const char* key, double value, bool length) {
+    const QString text = length ? cmd::lengthText(value, context) : cam::shortNumber(value);
+    state.setText(QLatin1String(key), text);
+    state.setExpression(QLatin1String(key), text);
+    state.setValue(QLatin1String(key), value);
+  };
+  put("spindle_rpm", cutting.value(QStringLiteral("spindle_rpm")).toDouble(), false);
+  put("feed", cutting.value(QStringLiteral("feed")).toDouble(), true);
+  put("plunge_feed", cutting.value(QStringLiteral("plunge_feed")).toDouble(), true);
   if (changes.value(QStringLiteral("stepover")).isDouble()) {
-    state.setText(QStringLiteral("stepover"), cmd::lengthText(changes.value(QStringLiteral("stepover")).toDouble(), context));
+    put("stepover", changes.value(QStringLiteral("stepover")).toDouble(), true);
   }
   const QJsonValue stepDown = changes.value(QStringLiteral("depths")).toObject().value(QStringLiteral("step_down"));
   if (stepDown.isDouble()) {
-    state.setText(QStringLiteral("step_down"), cmd::lengthText(stepDown.toDouble(), context));
+    put("step_down", stepDown.toDouble(), true);
   }
   QString text = MainWindow::tr("Worked out for %1: cutting speed %2 m/min, chip load %3 mm")
                      .arg(camStockMaterialLabel(answer.value(QStringLiteral("material")).toString()),
@@ -2230,6 +2240,7 @@ void camApplyChamferDiameter(CamAutoValues& cache, CommandState& state, const Co
   const double depth = (diameter - cone->tip) / 2.0 / std::tan(cone->halfAngle);
   const double bottom = std::round((*top - depth) * 10000.0) / 10000.0;
   state.setText(QStringLiteral("bottom"), cmd::lengthText(bottom, context));
+  state.setExpression(QStringLiteral("bottom"), cmd::lengthText(bottom, context));
   state.setValue(QStringLiteral("bottom"), bottom);
   qInfo().noquote() << QStringLiteral("CAM chamfer diameter %1 mm: bottom %2 mm (depth %3)")
                            .arg(diameter)
@@ -2255,6 +2266,7 @@ void camApplyFeedPerRev(CamAutoValues& cache, CommandState& state, const Command
   }
   const double plunge = std::max(1.0, std::floor(perRev * *rpm + 1e-9));
   state.setText(QStringLiteral("plunge_feed"), cmd::lengthText(plunge, context));
+  state.setExpression(QStringLiteral("plunge_feed"), cmd::lengthText(plunge, context));
   state.setValue(QStringLiteral("plunge_feed"), plunge);
   qInfo().noquote() << QStringLiteral("CAM drill feed per rev %1 mm at %2 rpm: plunge %3 mm/min")
                            .arg(perRev)
@@ -3830,6 +3842,46 @@ CommandDef MainWindow::camSetupCommand() {
             choices.append(qMakePair(QStringLiteral("body"), QStringLiteral("A body")));
             return choices;
           })
+          // Fixed size starts from the box Around the bodies gives now
+          // (user 2026-12-14): its size and top margin, centred.
+          .withOnChange([](CommandState& state, const CommandContext& context) {
+            if (state.choice(QStringLiteral("stock")) != QStringLiteral("fixed") ||
+                !state.text(QStringLiteral("stock_x")).trimmed().isEmpty()) {
+              return;
+            }
+            state.setChoice(QStringLiteral("stock"), QStringLiteral("around"));
+            QString why;
+            QString input;
+            const QJsonObject fields = setupFields(state, &why, &input);
+            state.setChoice(QStringLiteral("stock"), QStringLiteral("fixed"));
+            if (fields.isEmpty()) {
+              return;
+            }
+            QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_setup_work")},
+                              {QStringLiteral("changes"), fields}};
+            const QJsonObject edited = state.object(QStringLiteral("edited"));
+            if (!edited.isEmpty()) {
+              asked.insert(QStringLiteral("setup"), idOf(edited));
+            }
+            const QJsonObject work = context.query(asked).toObject().value(QStringLiteral("work")).toObject();
+            const QJsonArray lo = work.value(QStringLiteral("stock_min")).toArray();
+            const QJsonArray hi = work.value(QStringLiteral("stock_max")).toArray();
+            const QJsonArray top = work.value(QStringLiteral("model_max")).toArray();
+            if (lo.size() != 3 || hi.size() != 3 || top.size() != 3) {
+              return;
+            }
+            const auto mm = [](double v) {
+              return QStringLiteral("%1 mm").arg(QString::number(std::round(v * 100.0) / 100.0, 'g', 10));
+            };
+            const char* ids[] = {"stock_x", "stock_y", "stock_z"};
+            for (int k = 0; k < 3; ++k) {
+              state.setText(QLatin1String(ids[k]), mm(hi[k].toDouble() - lo[k].toDouble()));
+            }
+            state.setText(QStringLiteral("stock_top_offset"), mm(hi[2].toDouble() - top[2].toDouble()));
+            qInfo().noquote() << QStringLiteral("CAM fixed stock from around the bodies: %1 x %2 x %3")
+                                     .arg(state.text(QStringLiteral("stock_x")), state.text(QStringLiteral("stock_y")),
+                                          state.text(QStringLiteral("stock_z")));
+          })
           .withHeading(tr("Stock")),
       // A fixed-size box (idea I6a): the bought size along the work axes,
       // the bodies centred across, their top the Top Offset under its top.
@@ -3849,7 +3901,18 @@ CommandDef MainWindow::camSetupCommand() {
             return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
           }),
       valueInput(QStringLiteral("stock_top_offset"), tr("Top Offset"), ValueKind::Length, QStringLiteral("0 mm"))
-          .withTooltip(tr("How far the bodies' top is under the stock's top; the bodies are centred across"))
+          .withTooltip(tr("How far the bodies' top is under the stock's top"))
+          .withVisible([](const CommandState& state) {
+            return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
+          }),
+      // The box moved off the bodies' centre (user 2026-12-14).
+      valueInput(QStringLiteral("stock_x_offset"), tr("X Offset"), ValueKind::Length, QStringLiteral("0 mm"))
+          .withTooltip(tr("How far the stock's centre is from the bodies' centre along X"))
+          .withVisible([](const CommandState& state) {
+            return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
+          }),
+      valueInput(QStringLiteral("stock_y_offset"), tr("Y Offset"), ValueKind::Length, QStringLiteral("0 mm"))
+          .withTooltip(tr("How far the stock's centre is from the bodies' centre along Y"))
           .withVisible([](const CommandState& state) {
             return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
           }),
@@ -4149,7 +4212,12 @@ CommandDef MainWindow::camSetupCommand() {
           // The same bought size (idea I6a).
           state.setChoice(QStringLiteral("stock"), QStringLiteral("fixed"));
           const std::pair<const char*, const char*> sizes[] = {
-              {"stock_x", "x"}, {"stock_y", "y"}, {"stock_z", "z"}, {"stock_top_offset", "top"}};
+              {"stock_x", "x"},
+              {"stock_y", "y"},
+              {"stock_z", "z"},
+              {"stock_top_offset", "top"},
+              {"stock_x_offset", "x_offset"},
+              {"stock_y_offset", "y_offset"}};
           for (const auto& [id, key] : sizes) {
             loadCamValue(state, QString::fromLatin1(id), stock.value(QLatin1String(key)), ValueKind::Length,
                          context);
@@ -4223,7 +4291,12 @@ CommandDef MainWindow::camSetupCommand() {
     } else if (str(stock, "kind") == QStringLiteral("fixed")) {
       state.setChoice(QStringLiteral("stock"), QStringLiteral("fixed"));
       const std::pair<const char*, const char*> sizes[] = {
-          {"stock_x", "x"}, {"stock_y", "y"}, {"stock_z", "z"}, {"stock_top_offset", "top"}};
+          {"stock_x", "x"},
+              {"stock_y", "y"},
+              {"stock_z", "z"},
+              {"stock_top_offset", "top"},
+              {"stock_x_offset", "x_offset"},
+              {"stock_y_offset", "y_offset"}};
       for (const auto& [id, key] : sizes) {
         loadCamValue(state, QString::fromLatin1(id), stock.value(QLatin1String(key)), ValueKind::Length, context);
       }
@@ -5286,7 +5359,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                  {QStringLiteral("flood"), QStringLiteral("Flood")},
                                  {QStringLiteral("mist"), QStringLiteral("Mist")},
                                  {QStringLiteral("air"), QStringLiteral("Air Blast")}},
-                                QStringLiteral("off")));
+                                // A new operation floods (user 2026-12-14):
+                                // the calculator's speeds then hold. Saved
+                                // ones keep theirs; Make Default overrides.
+                                QStringLiteral("flood")));
   if (contour || clearing || roughing) {
     // A Contour's ramp down the contour (mitcad#3017) takes the entry's
     // place: first under the heading, the entry's inputs hidden (their
@@ -5899,6 +5975,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
           switch (section) {
           case cam::OpSection::FeedsAndSpeeds: {
             const QString rpm = shown("spindle_rpm", ValueKind::Unitless, state, context);
+            // The coolant leads (it sits first in the section).
+            if (!state.choice(QStringLiteral("coolant")).isEmpty()) {
+              parts << words(state.choice(QStringLiteral("coolant")));
+            }
             if (drill && !setupOnLathe(state)) {
               // A drilling: its feed per rev and the plunge feed it makes.
               const QString plunge = shown("plunge_feed", ValueKind::Length, state, context);
@@ -5972,9 +6052,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
             return parts.join(dot);
           }
           case cam::OpSection::SpindleAndCoolant:
-            return QStringList{state.choice(QStringLiteral("spindle")).toUpper(),
-                               words(state.choice(QStringLiteral("coolant")))}
-                .join(dot);
+            return state.choice(QStringLiteral("spindle")).toUpper();
           case cam::OpSection::More: {
             if (state.checked(QStringLiteral("background"))) {
               parts << tr("Background on");
