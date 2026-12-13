@@ -28,7 +28,7 @@ const QHash<QString, OpSection>& sectionTable() {
          "hole_mode", "hole_min", "hole_max", "hole_same_depth", "hole_same_top", "hole_partial", "hole_fix",
          "stock_contours", "extension_method", "stock_offset", "side", "flipped_outlines", "rest_source",
          "rest_operation", "from_tool", "slope", "chamfer_width", "chamfer_tip_offset", "chamfer_clearance"});
-    put(OpSection::Tool, {"tool"});
+    put(OpSection::Tool, {"tool", "tool_from_holes", "oversize_ok"});
     put(OpSection::FeedsAndSpeeds,
         {"coolant", "calc_material", "calc_note", "spindle_rpm", "feed", "plunge_feed", "feed_per_rev"});
     put(OpSection::Depths, {"top", "bottom", "auto_bottom_from_selection", "legacy_auto_bottom", "pick_top",
@@ -52,7 +52,7 @@ const QHash<QString, OpSection>& sectionTable() {
     // Coolant sits over Calculate… (user 2026-12-14): chosen first, the
     // calculator takes it.
     put(OpSection::SpindleAndCoolant, {"spindle"});
-    put(OpSection::More, {"copy_from", "background", "notes"});
+    put(OpSection::More, {"copy_from", "background", "notes", "suggest_tool", "drill_smaller", "drill_larger"});
     return t;
   }();
   return table;

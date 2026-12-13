@@ -1290,6 +1290,20 @@ as before and the app says it after writing; it never holds the post.
 The drilling's **Accept Oversize** (`oversize_ok`) says it is meant
 (clearance holes) and ends the warning.
 
+**The Drill panel's suggested tool (HR1c).** Under the Tool, a line
+says the drill the holes call for ("Suggested: T6 Ø6.8 drill for the 2
+M8x1.25 - 6H holes (tap drill Ø6.75)"), with **Use T6**, **Add the
+Crib's T7** or **Add from <library>…** (the library's tools of that
+diameter), and **Search…** (the places looked in, ticked; kept for every
+design). Without a fitting drill: **Make This Tool** puts a drill of the
+holes' diameter with long enough flutes in the machine (its lengths and
+holder to check), or **Pick a Tool…**. A drill larger than plain holes
+of one diameter is a warning there, with **Accept Oversize**. A new
+drilling takes the suggested drill while its tool is still the one put
+in, and only from the setup or the machine; a saved drilling's tool is
+never changed. More: **Suggest Tool from Holes** (on; the off switch),
+**Smaller by up to** (0.1 mm) and **Larger by up to** (0.5 mm).
+
 **New Operation on a setup's row (HR0, user 2026-12-14).** A setup's
 right-click has **New Operation ▸** the ribbon's operations (milling ones
 on a mill setup, turning ones on a lathe setup), with their names and

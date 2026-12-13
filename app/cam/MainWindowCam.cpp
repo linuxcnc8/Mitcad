@@ -36,6 +36,9 @@
 #include <utility>
 
 #include <QCheckBox>
+#include <QCursor>
+#include <QMenu>
+#include <QSettings>
 #include <QComboBox>
 #include <QSet>
 #include <QCoreApplication>
@@ -1340,6 +1343,10 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     if (!holeOrder.isEmpty() && holeOrder != QStringLiteral("nearest")) {
       kind.insert(QStringLiteral("order"), holeOrder);
     }
+    // Accept Oversize (HR1): kept only when ticked.
+    if (state.checked(QStringLiteral("oversize_ok"))) {
+      kind.insert(QStringLiteral("oversize_ok"), true);
+    }
     // Cycle Type (H2a); the old peck / chip_break written to match, so the
     // design still drills the same way where `cycle` isn't read.
     const QString cycle = state.choice(QStringLiteral("drill_cycle"));
@@ -2309,6 +2316,100 @@ QJsonObject camAutoValues(CamAutoValues& cache, const CommandState& state, const
   return cache.values;
 }
 
+// The places a Drill's suggested tool is not looked for in (HR1: its
+// Search list's unticked places), kept for every design.
+QStringList holeToolSkip() {
+  return QSettings().value(QStringLiteral("cam/holeToolSkip")).toStringList();
+}
+
+// A Drill panel's tool for its holes (HR1), from cam_holes' `tool`: what
+// its note row offers. Each action's id with its words.
+struct HoleToolOffer {
+  QString text;
+  QString notice;
+  QList<QPair<QString, QString>> actions; // {id, words}
+};
+
+// The diameter of the panel's tool (0: none found).
+double panelToolDiameter(const CommandState& state) {
+  const QJsonObject setup = setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt());
+  for (const QJsonValue& m : camData(state).value(QStringLiteral("machines")).toArray()) {
+    if (str(m.toObject(), "id") != str(setup, "machine")) {
+      continue;
+    }
+    for (const QJsonValue& t :
+         m.toObject().value(QStringLiteral("tools")).toObject().value(QStringLiteral("tools")).toArray()) {
+      if (QString::number(t.toObject().value(QStringLiteral("number")).toInt()) == state.choice(QStringLiteral("tool"))) {
+        return t.toObject().value(QStringLiteral("diameter")).toDouble();
+      }
+    }
+  }
+  return 0.0;
+}
+
+// How far the panel's drill is over its holes (plain holes of one
+// diameter; 0: not over, or not known).
+double panelToolOver(const QJsonObject& answer, const CommandState& state) {
+  const QJsonObject tool = answer.value(QStringLiteral("tool")).toObject();
+  const QJsonArray diameters = tool.value(QStringLiteral("diameters")).toArray();
+  if (diameters.size() != 1 || tool.value(QStringLiteral("threaded")).toBool()) {
+    return 0.0;
+  }
+  const double over = panelToolDiameter(state) - diameters.at(0).toDouble();
+  return over > 1e-3 ? over : 0.0;
+}
+
+HoleToolOffer holeToolOffer(const QJsonObject& answer, const CommandState& state) {
+  HoleToolOffer offer;
+  const QJsonObject tool = answer.value(QStringLiteral("tool")).toObject();
+  if (tool.isEmpty() || tool.value(QStringLiteral("holes")).toInt() == 0) {
+    return offer;
+  }
+  const QString message = modelMessage(userText(str(tool, "message")));
+  const QJsonObject pick = tool.value(QStringLiteral("pick")).toObject();
+  const QString from = str(pick, "from");
+  const QString current = state.choice(QStringLiteral("tool"));
+  const bool here = from == QStringLiteral("setup") || from == QStringLiteral("machine");
+  const QString number = QString::number(pick.value(QStringLiteral("number")).toInt());
+  const bool chosen = here && number == current;
+  // The panel's own drill over plain holes, not accepted: said first.
+  const double over = panelToolOver(answer, state);
+  if (over > 0.0 && !state.checked(QStringLiteral("oversize_ok"))) {
+    offer.notice = QCoreApplication::translate("CamHoleTool",
+                                               "This drill is %1 mm over the Ø%2 holes. OK for clearance holes? "
+                                               "Tick Accept Oversize.")
+                       .arg(over, 0, 'g', 4)
+                       .arg(tool.value(QStringLiteral("diameters")).toArray().at(0).toDouble(), 0, 'g', 6);
+  }
+  if (pick.isEmpty()) {
+    // Nothing fits: make it, or pick another; nothing guessed.
+    offer.notice = offer.notice.isEmpty() ? message : offer.notice + QLatin1Char(' ') + message;
+    if (tool.contains(QStringLiteral("make"))) {
+      offer.actions.append({QStringLiteral("make"), QCoreApplication::translate("CamHoleTool", "Make This Tool")});
+    }
+    offer.actions.append({QStringLiteral("pick"), QCoreApplication::translate("CamHoleTool", "Pick a Tool…")});
+  } else {
+    if (tool.contains(QStringLiteral("oversize")) && offer.notice.isEmpty() && !chosen) {
+      offer.notice = message;
+    } else if (chosen) {
+      offer.text = QCoreApplication::translate("CamHoleTool", "Suggested and chosen: %1").arg(message);
+    } else {
+      offer.text = QCoreApplication::translate("CamHoleTool", "Suggested: %1").arg(message);
+    }
+    if (here && !chosen) {
+      offer.actions.append({QStringLiteral("use"), QCoreApplication::translate("CamHoleTool", "Use T%1").arg(number)});
+    } else if (from == QStringLiteral("crib")) {
+      offer.actions.append(
+          {QStringLiteral("crib"), QCoreApplication::translate("CamHoleTool", "Add the Crib's T%1").arg(number)});
+    } else if (!here) {
+      offer.actions.append({QStringLiteral("library"),
+                            QCoreApplication::translate("CamHoleTool", "Add from %1…").arg(str(pick, "place"))});
+    }
+  }
+  offer.actions.append({QStringLiteral("search"), QCoreApplication::translate("CamHoleTool", "Search…")});
+  return offer;
+}
+
 // The line under a Drill panel's Selection Mode (H1b): the holes the
 // drilling drills as cam_holes tells them, asked once for each state of
 // its fields; none with Selected Holes.
@@ -2341,6 +2442,17 @@ QString camHoleCount(CamHoleCount& cache, const CommandState& state, const Comma
   const QJsonObject edited = state.object(QStringLiteral("edited"));
   if (!edited.isEmpty()) {
     asked.insert(QStringLiteral("operation"), idOf(edited));
+  }
+  // The drill for the holes (HR1), while Suggest Tool from Holes is on.
+  if (type == QStringLiteral("drill") && state.checked(QStringLiteral("suggest_tool"))) {
+    QJsonObject search{{QStringLiteral("skip"), QJsonArray::fromStringList(holeToolSkip())}};
+    for (const char* key : {"smaller", "larger"}) {
+      const QString id = QStringLiteral("drill_") + QLatin1String(key);
+      if (!state.text(id).trimmed().isEmpty() && std::isfinite(state.value(id))) {
+        search.insert(QLatin1String(key), state.value(id));
+      }
+    }
+    asked.insert(QStringLiteral("tool_search"), search);
   }
   const QByteArray key = compactJson(asked);
   if (key == cache.asked) {
@@ -4763,6 +4875,12 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                                                                : QStringLiteral("plane"));
                               })
                           .withTooltip(pickTip);
+  if (drill) {
+    // A new drilling takes the drill its holes call for (HR1).
+    geometry.withOnChange([this, type](CommandState& state, const CommandContext& context) {
+      autoHoleTool(state, context, type);
+    });
+  }
   if (contour || chamfer) {
     // A click on a sketch text in Outlines: what to pick instead
     // (mitcad#2588), on the face, the diameter or a plane alike.
@@ -4801,6 +4919,9 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
             });
     // Read from the model while it is idle, as the Auto values are.
     holeMode.autoFromModel = true;
+    holeMode.withOnChange([this, type](CommandState& state, const CommandContext& context) {
+      autoHoleTool(state, context, type);
+    });
     def.inputs.append(holeMode);
     // The refusal's fix as a button (idea A1, 2026-12-13): a found blind
     // hole too shallow for the Bottom offers the deepest Bottom it takes;
@@ -4839,9 +4960,15 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       return !setupOnLathe(state) && state.choice(QStringLiteral("hole_mode")) == QStringLiteral("diameter_range");
     };
     def.inputs.append(valueInput(QStringLiteral("hole_min"), tr("Minimum Diameter"), ValueKind::Length, QString())
+                          .withOnCommit([this, type](CommandState& state, const CommandContext& context) {
+                            autoHoleTool(state, context, type);
+                          })
                           .withVisible(inRange)
                           .withTooltip(tr("The smallest hole taken (its narrowest step); empty: no smallest")));
     def.inputs.append(valueInput(QStringLiteral("hole_max"), tr("Maximum Diameter"), ValueKind::Length, QString())
+                          .withOnCommit([this, type](CommandState& state, const CommandContext& context) {
+                            autoHoleTool(state, context, type);
+                          })
                           .withVisible(inRange)
                           .withTooltip(tr("The largest hole taken (its narrowest step); empty: no largest")));
     def.inputs.append(checkInput(QStringLiteral("hole_same_depth"), tr("Only Same Hole Depth"))
@@ -4853,6 +4980,24 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     def.inputs.append(checkInput(QStringLiteral("hole_partial"), tr("Include Partial Holes"))
                           .withVisible(byRule)
                           .withTooltip(tr("Also holes cut open at an edge (not a whole circle)")));
+    // Suggest Tool from Holes (HR1): the off switch, and the drills taken
+    // as fitting (Make Default keeps them).
+    const auto suggestOn = [](const CommandState& state) {
+      return !setupOnLathe(state) && state.checked(QStringLiteral("suggest_tool"));
+    };
+    def.inputs.append(checkInput(QStringLiteral("suggest_tool"), tr("Suggest Tool from Holes"), true)
+                          .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
+                          .withTooltip(tr("Says which drill the holes call for, in this setup, the machine, its "
+                                          "crib and your tool libraries; a new drilling takes one of the machine's")));
+    def.inputs.append(valueInput(QStringLiteral("drill_smaller"), tr("Smaller by up to"), ValueKind::Length,
+                                 QStringLiteral("0.1 mm"))
+                          .withVisible(suggestOn)
+                          .withTooltip(tr("A drill this much smaller than the holes still fits")));
+    def.inputs.append(valueInput(QStringLiteral("drill_larger"), tr("Larger by up to"), ValueKind::Length,
+                                 QStringLiteral("0.5 mm"))
+                          .withVisible(suggestOn)
+                          .withTooltip(tr("Without a drill that fits, one this much larger is suggested and "
+                                          "flagged (never for tapped holes)")));
   }
   if (type == QStringLiteral("pocket") || type == QStringLiteral("adaptive")) {
     // Stock Contours: the picked area's outer outline open, the
@@ -4976,6 +5121,46 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     }
   });
   def.inputs.append(toolInput);
+  // The drill for the holes (HR1): what the holes call for, with what to
+  // do about it; never changed unasked on a saved drilling.
+  if (drill) {
+    const auto suggesting = [](const CommandState& state) {
+      return !setupOnLathe(state) && state.checked(QStringLiteral("suggest_tool"));
+    };
+    def.inputs.append(
+        noteInput(
+            QStringLiteral("tool_from_holes"),
+            [holeCount](const CommandState& state) {
+              const HoleToolOffer offer = holeToolOffer(holeCount->answer, state);
+              InputNote note;
+              note.text = offer.text;
+              if (!offer.notice.isEmpty()) {
+                note.notice = offer.notice;
+                note.noticeLevel = NoticeLevel::Warning;
+              }
+              for (const auto& action : offer.actions) {
+                note.actions << action.second;
+              }
+              return note;
+            },
+            nullptr)
+            .withNoteEdit([this, holeCount, type](int action, CommandState& state, const CommandContext& context) {
+              const HoleToolOffer offer = holeToolOffer(holeCount->answer, state);
+              if (action < 0 || action >= offer.actions.size()) {
+                return;
+              }
+              camHoleToolAction(offer.actions.at(action).first, holeCount->answer, state, context, type);
+            })
+            .withVisible(suggesting));
+    def.inputs.append(
+        checkInput(QStringLiteral("oversize_ok"), tr("Accept Oversize"))
+            .withVisible([holeCount](const CommandState& state) {
+              return !setupOnLathe(state) &&
+                     (state.checked(QStringLiteral("oversize_ok")) || panelToolOver(holeCount->answer, state) > 0.0);
+            })
+            .withTooltip(tr("The drill larger than the holes is meant (clearance holes): Post Process no longer "
+                            "warns of it")));
+  }
   // The setup's tools larger than the Tool, none chosen at first: the
   // panel asks for one and OK waits (mitcad#2822, GitHub mitcad/Mitcad#881).
   if (type == QStringLiteral("rest")) {
@@ -6105,6 +6290,11 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                .arg(state.items(QStringLiteral("geometry")).size());
     }
     state.setText(QStringLiteral("tool_kept"), state.choice(QStringLiteral("tool")));
+    // A new drilling's tool follows its holes while it is the tool put in
+    // (HR1): another chosen, it stays.
+    state.setText(QStringLiteral("tool_auto"), type == QStringLiteral("drill") && !m_camNextOp
+                                                   ? state.choice(QStringLiteral("tool"))
+                                                   : QString());
     qInfo().noquote() << QStringLiteral("CAM operation panel %1: setup %2, tool %3")
                              .arg(type, str(setupOf(camData(state), setup), "name"), state.choice(QStringLiteral("tool")));
     // A live tool on a lathe with a C axis (mitcad#2067).
@@ -6213,6 +6403,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       state.setChoice(QStringLiteral("drill_cycle"), cycle);
       const QString holeOrder = str(kind, "order");
       state.setChoice(QStringLiteral("hole_order"), holeOrder.isEmpty() ? QStringLiteral("nearest") : holeOrder);
+      state.setChecked(QStringLiteral("oversize_ok"), kind.value(QStringLiteral("oversize_ok")).toBool());
       loadCamValue(state, QStringLiteral("drill_dwell"), kind.value(QStringLiteral("dwell")), ValueKind::Unitless,
                    context);
       loadCamValue(state, QStringLiteral("peck_reduction"), kind.value(QStringLiteral("peck_reduction")),
@@ -7949,7 +8140,8 @@ QString MainWindow::pickCamLibraryMachine() {
   return campick::machineFromLibrary(this, host, machines);
 }
 
-int MainWindow::pickCamLibraryTool(const QString& machine, const QString& type, const QString& side) {
+int MainWindow::pickCamLibraryTool(const QString& machine, const QString& type, const QString& side,
+                                   double diameter) {
   if (!designOpen() || windowReadOnly()) {
     return 0;
   }
@@ -7976,8 +8168,10 @@ int MainWindow::pickCamLibraryTool(const QString& machine, const QString& type, 
     return 0;
   }
   const cam::Cutters cutters = cam::cuttersOf(type, side);
-  return campick::toolFromLibrary(this, host, entry,
-                                  [cutters](const QJsonObject& tool) { return cam::toolFits(tool, cutters); });
+  return campick::toolFromLibrary(this, host, entry, [cutters, diameter](const QJsonObject& tool) {
+    return cam::toolFits(tool, cutters) &&
+           (diameter <= 0.0 || std::abs(tool.value(QStringLiteral("diameter")).toDouble() - diameter) < 1e-3);
+  });
 }
 
 void MainWindow::editCamDesignMachine(const QString& machine) {
@@ -8495,6 +8689,156 @@ void MainWindow::pasteCamSetup() {
     if (str(value.toObject(), "name") == name) {
       editCamSetup(idOf(value.toObject()));
       break;
+    }
+  }
+}
+
+// A new drilling's tool from its holes (HR1): the suggested drill when it
+// is one of the machine's, until the user chooses a tool; a saved
+// drilling's never.
+void MainWindow::autoHoleTool(CommandState& state, const CommandContext& context, const QString& type) {
+  if (type != QStringLiteral("drill") || state.text(QStringLiteral("tool_auto")).isEmpty() ||
+      state.text(QStringLiteral("tool_auto")) != state.choice(QStringLiteral("tool")) ||
+      !state.object(QStringLiteral("edited")).isEmpty() || !state.checked(QStringLiteral("suggest_tool"))) {
+    qDebug().noquote() << QStringLiteral("CAM Drill tool from holes: not now (auto %1, tool %2)")
+                              .arg(state.text(QStringLiteral("tool_auto")), state.choice(QStringLiteral("tool")));
+    return;
+  }
+  CamHoleCount count;
+  camHoleCount(count, state, context, type);
+  const QJsonObject pick =
+      count.answer.value(QStringLiteral("tool")).toObject().value(QStringLiteral("pick")).toObject();
+  const QString from = str(pick, "from");
+  if (from != QStringLiteral("setup") && from != QStringLiteral("machine")) {
+    qDebug().noquote() << QStringLiteral("CAM Drill tool from holes: none from the machine: %1")
+                              .arg(QString::fromUtf8(compactJson(count.answer.value(QStringLiteral("tool")).toObject())).left(300));
+    return;
+  }
+  const QString number = QString::number(pick.value(QStringLiteral("number")).toInt());
+  if (number != state.choice(QStringLiteral("tool"))) {
+    state.setChoice(QStringLiteral("tool"), number);
+    state.setText(QStringLiteral("tool_kept"), number);
+    state.setText(QStringLiteral("tool_auto"), number);
+    qInfo().noquote() << QStringLiteral("CAM Drill tool from holes: T%1").arg(number);
+  }
+}
+
+void MainWindow::camHoleToolAction(const QString& action, const QJsonObject& answer, CommandState& state,
+                                   const CommandContext& context, const QString& type) {
+  Q_UNUSED(context);
+  const QJsonObject tool = answer.value(QStringLiteral("tool")).toObject();
+  const QJsonObject pick = tool.value(QStringLiteral("pick")).toObject();
+  const QJsonObject setup = setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt());
+  const QString machineId = str(setup, "machine");
+  const auto choose = [&state](int number) {
+    state.setChoice(QStringLiteral("tool"), QString::number(number));
+    state.setText(QStringLiteral("tool_kept"), QString::number(number));
+    state.setText(QStringLiteral("tool_auto"), QString());
+  };
+  // A tool put in the design's machine: its own number when free, else the
+  // next one.
+  const auto addToMachine = [this, &machineId, &state](QJsonObject added) -> int {
+    QJsonObject machine;
+    try {
+      for (const QJsonValue& m : query({{QStringLiteral("query"), QStringLiteral("cam_machines")}})
+                                     .toObject()
+                                     .value(QStringLiteral("machines"))
+                                     .toArray()) {
+        if (str(m.toObject(), "id") == machineId) {
+          machine = m.toObject();
+        }
+      }
+    } catch (const std::exception&) {
+    }
+    if (machine.isEmpty()) {
+      showStatus(tr("The setup has no machine to add the tool to."), NoticeLevel::Warning);
+      return 0;
+    }
+    machine.remove(QStringLiteral("used_by"));
+    QJsonObject tools = machine.value(QStringLiteral("tools")).toObject();
+    QJsonArray list = tools.value(QStringLiteral("tools")).toArray();
+    int number = added.value(QStringLiteral("number")).toInt();
+    int highest = 0;
+    bool taken = number <= 0;
+    for (const QJsonValue& t : list) {
+      const int n = t.toObject().value(QStringLiteral("number")).toInt();
+      highest = std::max(highest, n);
+      taken = taken || n == number;
+    }
+    if (taken) {
+      number = highest + 1;
+    }
+    added.insert(QStringLiteral("number"), number);
+    list.append(added);
+    tools.insert(QStringLiteral("tools"), list);
+    machine.insert(QStringLiteral("tools"), tools);
+    if (!runModelCommand(
+            {{QStringLiteral("cmd"), QStringLiteral("cam_machine_put")}, {QStringLiteral("machine"), machine}})) {
+      showStatus(tr("Could not add the tool: %1").arg(modelMessage(userText(m_lastError))), NoticeLevel::Warning);
+      return 0;
+    }
+    state.setObject(QStringLiteral("cam"), camPanelData());
+    return number;
+  };
+  if (action == QStringLiteral("use")) {
+    choose(pick.value(QStringLiteral("number")).toInt());
+  } else if (action == QStringLiteral("crib")) {
+    if (const int n = addToMachine(pick.value(QStringLiteral("tool")).toObject()); n > 0) {
+      choose(n);
+      showStatus(tr("Added the crib's %1 as T%2.").arg(str(pick, "name")).arg(n), NoticeLevel::Success);
+    }
+  } else if (action == QStringLiteral("library") || action == QStringLiteral("pick")) {
+    // The library's tools of that diameter (any drill for Pick a Tool…),
+    // added to the machine and its crib as From Tool Library… adds them.
+    const double diameter = action == QStringLiteral("library") ? pick.value(QStringLiteral("diameter")).toDouble() : 0.0;
+    const int added = machineId.isEmpty() ? 0 : pickCamLibraryTool(machineId, type, QString(), diameter);
+    state.setObject(QStringLiteral("cam"), camPanelData());
+    if (added > 0) {
+      choose(added);
+    }
+  } else if (action == QStringLiteral("make")) {
+    // The drill the holes need: their diameter, flutes long enough, 118°
+    // point; its other values to check in the Libraries window.
+    const QJsonObject make = tool.value(QStringLiteral("make")).toObject();
+    const double d = make.value(QStringLiteral("diameter")).toDouble();
+    const double flutes = make.value(QStringLiteral("flute_length")).toDouble();
+    const QJsonObject made{{QStringLiteral("number"), 0},
+                           {QStringLiteral("name"), tr("%1 mm drill").arg(d, 0, 'g', 6)},
+                           {QStringLiteral("shape"), QJsonObject{{QStringLiteral("kind"), QStringLiteral("drill")},
+                                                                 {QStringLiteral("point_angle"), 118.0}}},
+                           {QStringLiteral("diameter"), d},
+                           {QStringLiteral("flute_length"), flutes},
+                           {QStringLiteral("length"), std::ceil(flutes + 20.0)},
+                           {QStringLiteral("flutes"), 2}};
+    if (const int n = addToMachine(made); n > 0) {
+      choose(n);
+      showStatus(tr("Made T%1, a %2 mm drill with %3 mm of flute and a 118° point: check its lengths and holder "
+                    "in the Libraries window.")
+                     .arg(n)
+                     .arg(d, 0, 'g', 6)
+                     .arg(flutes, 0, 'g', 6),
+                 NoticeLevel::Warning);
+    }
+  } else if (action == QStringLiteral("search")) {
+    // The places looked in, ticked; kept for every design.
+    QMenu menu(this);
+    QStringList skip = holeToolSkip();
+    for (const QJsonValue& value : tool.value(QStringLiteral("sources")).toArray()) {
+      const QJsonObject source = value.toObject();
+      QAction* entry = menu.addAction(str(source, "name"));
+      entry->setCheckable(true);
+      entry->setChecked(!skip.contains(str(source, "key")));
+      entry->setData(str(source, "key"));
+    }
+    if (QAction* chosen = menu.exec(QCursor::pos())) {
+      const QString key = chosen->data().toString();
+      if (chosen->isChecked()) {
+        skip.removeAll(key);
+      } else if (!skip.contains(key)) {
+        skip << key;
+      }
+      QSettings().setValue(QStringLiteral("cam/holeToolSkip"), skip);
+      qInfo().noquote() << QStringLiteral("CAM Drill tool search skips: %1").arg(skip.join(QStringLiteral(", ")));
     }
   }
 }

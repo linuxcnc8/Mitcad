@@ -5009,7 +5009,13 @@ private:
   // tool into the design's machine `machine` and its crib (its number, 0:
   // none), the Libraries window on the design's machine `machine`.
   QString pickCamLibraryMachine();
-  int pickCamLibraryTool(const QString& machine, const QString& type, const QString& side);
+  // `diameter` more than 0: only the tools of that diameter (HR1).
+  int pickCamLibraryTool(const QString& machine, const QString& type, const QString& side, double diameter = 0.0);
+  // A Drill panel's suggested tool (HR1): put in while its tool is the
+  // suggested one's to choose, and its note row's actions.
+  void autoHoleTool(CommandState& state, const CommandContext& context, const QString& type);
+  void camHoleToolAction(const QString& action, const QJsonObject& answer, CommandState& state,
+                         const CommandContext& context, const QString& type);
   void editCamDesignMachine(const QString& machine);
   // Tool Library… (CNC › Setup, Tools › Libraries): standard tool
   // libraries, tool cribs and the design's copies (CamToolLibraryDialog).
