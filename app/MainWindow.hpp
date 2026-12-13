@@ -4780,6 +4780,9 @@ private:
   void copyCamOperations(const QList<int>& operations) override;
   bool hasCamOperationsCopied() const override;
   void pasteCamOperations(int setup, int index) override;
+  void copyCamSetup(int setup) override;
+  bool hasCamSetupCopied() const override;
+  void pasteCamSetup() override;
   void generateCamOperations(int setup, const QList<int>& operations) override;
   void setCurrentCamOperation(int operation) override;
   void patternCamOperations(int setup, const QList<int>& operations) override;

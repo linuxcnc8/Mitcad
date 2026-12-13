@@ -1254,6 +1254,18 @@ diameter, flutes' length), else the tool is copied into that machine, with
 a new number when its own is taken there (said so). The picks stay behind
 (they are the other part's): pick the geometry of the pasted operations.
 
+**Copy and Paste of a whole setup (C2b, user 2026-12-14).** A setup's
+right-click has **Copy**; **Paste Setup** (on a setup's or the CAM
+folder's right-click) makes it a new setup, "Setup 2 (copy)". In the same
+design it is the whole setup with copies of its operations. In another
+open design its bodies, fixtures and work zero stay behind (they are the
+other part's): its panel opens to choose them; its machine comes with it
+when that design has none of its id, else the operations' tools are found
+or added as for operations. Patterns and manual code are not copied (they
+name the operations; said so). In the Browser, **Ctrl+C** and **Ctrl+V**
+on a CAM row do what its right-click's Copy and Paste do (the menus show
+the keys).
+
 **New Operation on a setup's row (HR0, user 2026-12-14).** A setup's
 right-click has **New Operation ▸** the ribbon's operations (milling ones
 on a mill setup, turning ones on a lathe setup), with their names and

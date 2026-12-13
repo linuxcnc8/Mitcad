@@ -852,6 +852,9 @@ signals:
   // The Delete key: the selected rows rowsToDelete gives for the current
   // row (a selection set's member rows alone on a member row, mitcad#2219).
   void deleteRequested(const QVector<mitcad::BrowserNode>& nodes);
+  // Ctrl+C or Ctrl+V on a CAM row (idea C2, user 2026-12-14): its copy or
+  // paste, as its right-click has them.
+  void camClipboardRequested(const mitcad::BrowserNode& node, bool paste);
   void contextMenuRequested(const mitcad::BrowserNode& node, const QPoint& globalPosition);
   // Ctrl+F (Cmd+F on macOS) in the rows: the timeline's search (mitcad#179).
   void searchRequested();

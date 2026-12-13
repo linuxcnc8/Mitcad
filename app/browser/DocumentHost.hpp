@@ -456,6 +456,11 @@ public:
   virtual void copyCamOperations(const QList<int>& /*operations*/) {}
   virtual bool hasCamOperationsCopied() const { return false; }
   virtual void pasteCamOperations(int /*setup*/, int /*index*/) {}
+  // A whole setup (C2b): copied with its operations and machine; pasted
+  // as a new setup of this design.
+  virtual void copyCamSetup(int /*setup*/) {}
+  virtual bool hasCamSetupCopied() const { return false; }
+  virtual void pasteCamSetup() {}
   virtual void setCurrentCamOperation(int /*operation*/) {}
   // Toolpath patterns (PT2, cam/MainWindowCamPattern.cpp): Pattern on some
   // of a mill setup's operations (their Browser rows, in the setup's

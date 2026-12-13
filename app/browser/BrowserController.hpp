@@ -1068,6 +1068,8 @@ public:
   // Copy of CAM operations (idea C2): their ids, pasted into a setup of
   // this design as copies (cam_operation_duplicate with setup and index).
   void pasteCamOperations(int setup, int index);
+  void camClipboardKeyed(const BrowserNode& node, bool paste);
+  QList<int> camChosenOperations(const BrowserNode& node) const;
   QList<int> m_camCopied;
 };
 

@@ -128,6 +128,17 @@ public:
     }
   }
 
+  // The keys of the entry added last, shown beside it (C2: Ctrl+C, Ctrl+V);
+  // the Browser takes the keys themselves.
+  void keysOfLast(const QKeySequence& keys) {
+    if (!m_menu.actions().isEmpty()) {
+      QAction* action = m_menu.actions().last();
+      action->setShortcut(keys);
+      action->setShortcutContext(Qt::WidgetShortcut);
+      action->setShortcutVisibleInContextMenu(true);
+    }
+  }
+
   // The entries with this icon are left out, unlogged (mitcad#2219: a
   // selection set's member row has none of its item's Delete entries).
   void leaveOut(const QString& icon) { m_leftOut << icon; }
@@ -491,6 +502,7 @@ BrowserController::BrowserController(DocumentHost& host, QWidget* window)
   follow(m_browser, &BrowserPanel::nameFormulaRequested, &BrowserController::editNameFormula); // mitcad#3861
   follow(m_browser, &BrowserPanel::doubleClicked, &BrowserController::browserDoubleClicked);
   follow(m_browser, &BrowserPanel::deleteRequested, &BrowserController::deleteKeyed);
+  follow(m_browser, &BrowserPanel::camClipboardRequested, &BrowserController::camClipboardKeyed);
   follow(m_browser, &BrowserPanel::contextMenuRequested, &BrowserController::browserMenu, true);
   // CAM (mitcad#1013): an operation dragged onto another or a setup, and
   // the operation whose row is selected.
@@ -5685,6 +5697,15 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
         m_host.startCommand(QStringLiteral("make.cam_setup"), {}, nullptr);
       }
     });
+    // A copied setup pasted as a new one (C2b).
+    menu.add(QStringLiteral("paste"), tr("Paste Setup"),
+             [this] {
+               if (canChange()) {
+                 m_host.pasteCamSetup();
+               }
+             },
+             m_host.hasCamSetupCopied() ? QString() : tr("Copy a setup first"));
+    menu.keysOfLast(QKeySequence(QKeySequence::Paste));
     menu.add(QStringLiteral("cnc-generate"), tr("Generate"), [this] { m_host.runCamAction(QStringLiteral("generate"), 0); });
     break;
   case BrowserNode::Type::CamSetup: {
@@ -5744,10 +5765,30 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
         delete submenu;
       }
     }
+    // The whole setup copied (C2b), to paste as a new setup here or in
+    // another open design.
+    menu.add(QStringLiteral("copy"), tr("Copy"), [this, id] {
+      m_host.copyCamSetup(id);
+      qInfo().noquote() << QStringLiteral("CAM setup copied: %1").arg(id);
+    });
+    menu.keysOfLast(QKeySequence(QKeySequence::Copy));
     // The operations copied, pasted last in this setup (idea C2).
     menu.add(QStringLiteral("paste"), tr("Paste Operations"),
              [this, id] { pasteCamOperations(id, std::numeric_limits<int>::max()); },
              m_host.hasCamOperationsCopied() ? QString() : tr("Copy operations first"));
+    if (!m_host.hasCamSetupCopied()) {
+      menu.keysOfLast(QKeySequence(QKeySequence::Paste));
+    }
+    menu.add(QStringLiteral("paste"), tr("Paste Setup"),
+             [this] {
+               if (canChange()) {
+                 m_host.pasteCamSetup();
+               }
+             },
+             m_host.hasCamSetupCopied() ? QString() : tr("Copy a setup first"));
+    if (m_host.hasCamSetupCopied()) {
+      menu.keysOfLast(QKeySequence(QKeySequence::Paste));
+    }
     menu.separator();
     const int index = camIndex(node);
     const int count = static_cast<int>(m_snapshot.camSetups.size());
@@ -5835,17 +5876,7 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     const bool suppressed = node.camState == QStringLiteral("suppressed");
     menu.add(QStringLiteral("edit"), tr("Edit"), [this, id] { m_host.editCamOperation(id); });
     // The operations of its setup selected with it, else it alone.
-    const auto chosen = [this, node] {
-      QList<int> operations;
-      bool withIt = false;
-      for (const BrowserNode& selected : m_browser->selectedNodes()) {
-        if (selected.type == BrowserNode::Type::CamOperation && selected.camSetup == node.camSetup) {
-          operations.append(selected.uid.toInt());
-          withIt = withIt || selected.uid == node.uid;
-        }
-      }
-      return withIt ? operations : QList<int>{node.uid.toInt()};
-    };
+    const auto chosen = [this, node] { return camChosenOperations(node); };
     // Generate of them only (idea C3), with the earlier operations they may
     // follow; the setup's row generates the whole setup.
     menu.add(QStringLiteral("cnc-generate"), tr("Generate"), [this, node, chosen] {
@@ -5948,9 +5979,11 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
       m_host.copyCamOperations(m_camCopied);
       qInfo().noquote() << QStringLiteral("CAM operations copied: %1").arg(m_camCopied.size());
     });
+    menu.keysOfLast(QKeySequence(QKeySequence::Copy));
     menu.add(QStringLiteral("paste"), tr("Paste After"),
              [this, node, index] { pasteCamOperations(node.camSetup.toInt(), index + 1); },
              m_host.hasCamOperationsCopied() ? QString() : tr("Copy operations first"));
+    menu.keysOfLast(QKeySequence(QKeySequence::Paste));
     // New Operation After (idea C9): a kind's panel with this one's setup,
     // tool and picks, the new one right after it. A milling setup's.
     {
@@ -9380,6 +9413,58 @@ BrowserController::Inversion BrowserController::invertVisibility() {
   m_invertedIsolation = isolation;
   logged(QStringLiteral("inverted"), shown, hidden);
   return Inversion::Inverted;
+}
+
+// The operations of its setup selected with an operation's row, else it
+// alone (Copy, Generate, Simulate, Post Process on its right-click).
+QList<int> BrowserController::camChosenOperations(const BrowserNode& node) const {
+  QList<int> operations;
+  bool withIt = false;
+  for (const BrowserNode& selected : m_browser->selectedNodes()) {
+    if (selected.type == BrowserNode::Type::CamOperation && selected.camSetup == node.camSetup) {
+      operations.append(selected.uid.toInt());
+      withIt = withIt || selected.uid == node.uid;
+    }
+  }
+  return withIt ? operations : QList<int>{node.uid.toInt()};
+}
+
+// Ctrl+C and Ctrl+V on a CAM row (C2, user 2026-12-14), as its
+// right-click: an operation copies the operations chosen and pastes after
+// itself; a setup copies itself and pastes a copied setup as a new one,
+// else the copied operations last in it; the CAM folder pastes a setup.
+void BrowserController::camClipboardKeyed(const BrowserNode& node, bool paste) {
+  switch (node.type) {
+  case BrowserNode::Type::CamOperation:
+    if (!paste) {
+      m_camCopied = camChosenOperations(node);
+      m_host.copyCamOperations(m_camCopied);
+      qInfo().noquote() << QStringLiteral("CAM operations copied: %1").arg(m_camCopied.size());
+    } else if (m_host.hasCamOperationsCopied()) {
+      const int index = camIndex(node);
+      pasteCamOperations(node.camSetup.toInt(), index + 1);
+    }
+    break;
+  case BrowserNode::Type::CamSetup:
+    if (!paste) {
+      m_host.copyCamSetup(node.uid.toInt());
+      qInfo().noquote() << QStringLiteral("CAM setup copied: %1").arg(node.uid);
+    } else if (m_host.hasCamSetupCopied()) {
+      if (canChange()) {
+        m_host.pasteCamSetup();
+      }
+    } else if (m_host.hasCamOperationsCopied()) {
+      pasteCamOperations(node.uid.toInt(), std::numeric_limits<int>::max());
+    }
+    break;
+  case BrowserNode::Type::CamFolder:
+    if (paste && m_host.hasCamSetupCopied() && canChange()) {
+      m_host.pasteCamSetup();
+    }
+    break;
+  default:
+    break;
+  }
 }
 
 void BrowserController::pasteCamOperations(int setup, int index) {

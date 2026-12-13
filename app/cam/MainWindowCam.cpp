@@ -8054,7 +8054,52 @@ struct CamCopied {
   QList<int> ids;               // their ids there
   QJsonArray operations;        // their saved fields
   QJsonArray tools;             // each one's tool (empty when not found)
+  QJsonObject setup;            // a whole setup copied (C2b), else empty
+  QJsonObject machine;          // its machine, for another design
 };
+
+// The fields a setup and an operation are made from (the model's
+// CamSetupInput and CamOperationInput): a snapshot's setup and operation
+// carry their state, toolpath and more. A setup's patterns and manual code
+// name its operations' ids, and an operation's flipped outlines its picks:
+// they stay behind.
+const QStringList& setupInputFields() {
+  static const QStringList fields{
+      QStringLiteral("name"), QStringLiteral("bodies"), QStringLiteral("fixtures"), QStringLiteral("stock"),
+      QStringLiteral("wcs"), QStringLiteral("work_offset"), QStringLiteral("safe_height"),
+      QStringLiteral("machine"), QStringLiteral("dialect"), QStringLiteral("post"),
+      QStringLiteral("probe_work_zero"), QStringLiteral("placement"), QStringLiteral("visible"),
+      QStringLiteral("lathe"), QStringLiteral("stock_material")};
+  return fields;
+}
+
+const QStringList& operationInputFields() {
+  static const QStringList fields{
+        QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("background"), QStringLiteral("kind"),
+        QStringLiteral("tool"), QStringLiteral("inputs"), QStringLiteral("depths"),
+        QStringLiteral("auto_bottom_from_selection"), QStringLiteral("heights"), QStringLiteral("cutting"),
+        QStringLiteral("stepover"), QStringLiteral("stock_to_leave"), QStringLiteral("axial_stock_to_leave"),
+        QStringLiteral("direction"), QStringLiteral("spindle"), QStringLiteral("coolant"), QStringLiteral("entry"),
+        QStringLiteral("tabs"), QStringLiteral("lead"), QStringLiteral("lead_out"),
+        QStringLiteral("entry_positions"), QStringLiteral("tangential_extension"),
+        QStringLiteral("finishing_passes"), QStringLiteral("finish_feedrate"),
+        QStringLiteral("repeat_finishing_pass"), QStringLiteral("finishing_overlap"),
+        QStringLiteral("contour_ramp"), QStringLiteral("finishing_stepdowns"),
+        QStringLiteral("finish_only_at_final_depth"), QStringLiteral("order_by_depth"),
+        QStringLiteral("order_by_step"), QStringLiteral("stock_contours"), QStringLiteral("extension_method"),
+        QStringLiteral("stock_offset"), QStringLiteral("suppressed"), QStringLiteral("visible"),
+        QStringLiteral("turning"), QStringLiteral("live"), QStringLiteral("plane"), QStringLiteral("sub_spindle")};
+  return fields;
+}
+
+QJsonObject onlyFields(QJsonObject object, const QStringList& fields) {
+  for (const QString& key : object.keys()) {
+    if (!fields.contains(key)) {
+      object.remove(key);
+    }
+  }
+  return object;
+}
 CamCopied& camCopied() {
   static CamCopied copied;
   return copied;
@@ -8112,8 +8157,47 @@ void MainWindow::newCamOperationIn(int setup, const QString& command) {
   startFeatureCommand(*def, QString(), QJsonObject());
 }
 
+namespace {
+// A copied operation's tool in another design's machine (`list`, its
+// tools): the same cutter there, else the tool added, with the next free
+// number when its own is taken (said in `notes`); an operation whose tool
+// was not found keeps its number.
+int toolIn(QJsonArray& list, const QJsonObject& tool, int number, QStringList& notes, bool& changed) {
+  if (tool.isEmpty()) {
+    return number;
+  }
+  for (const QJsonValue& t : list) {
+    if (sameCutter(t.toObject(), tool)) {
+      return t.toObject().value(QStringLiteral("number")).toInt();
+    }
+  }
+  int free = tool.value(QStringLiteral("number")).toInt();
+  int highest = 0;
+  bool taken = false;
+  for (const QJsonValue& t : list) {
+    const int n = t.toObject().value(QStringLiteral("number")).toInt();
+    highest = std::max(highest, n);
+    taken = taken || n == free;
+  }
+  if (taken) {
+    notes << QCoreApplication::translate("MainWindow", "T%1 is taken in this design: %2 is T%3 here.")
+                 .arg(free)
+                 .arg(str(tool, "name"))
+                 .arg(highest + 1);
+    free = highest + 1;
+  } else {
+    notes << QCoreApplication::translate("MainWindow", "%1 added as T%2.").arg(str(tool, "name")).arg(free);
+  }
+  QJsonObject added = tool;
+  added.insert(QStringLiteral("number"), free);
+  list.append(added);
+  changed = true;
+  return free;
+}
+} // namespace
+
 void MainWindow::copyCamOperations(const QList<int>& operations) {
-  CamCopied copied{m_documentSession, operations, {}, {}};
+  CamCopied copied{m_documentSession, operations, {}, {}, {}, {}};
   QJsonArray machines;
   try {
     machines = query({{QStringLiteral("query"), QStringLiteral("cam_machines")}})
@@ -8206,60 +8290,8 @@ void MainWindow::pasteCamOperations(int setup, int index) {
   for (int k = 0; k < copied.operations.size(); ++k) {
     QJsonObject op = copied.operations.at(k).toObject();
     const QJsonObject tool = copied.tools.at(k).toObject();
-    int number = op.value(QStringLiteral("tool")).toInt();
-    if (!tool.isEmpty()) {
-      int found = -1;
-      for (const QJsonValue& t : list) {
-        if (sameCutter(t.toObject(), tool)) {
-          found = t.toObject().value(QStringLiteral("number")).toInt();
-          break;
-        }
-      }
-      if (found < 0) {
-        int free = tool.value(QStringLiteral("number")).toInt();
-        int highest = 0;
-        bool taken = false;
-        for (const QJsonValue& t : list) {
-          const int n = t.toObject().value(QStringLiteral("number")).toInt();
-          highest = std::max(highest, n);
-          taken = taken || n == free;
-        }
-        if (taken) {
-          notes << tr("T%1 is taken in this design: %2 is T%3 here.").arg(free).arg(str(tool, "name")).arg(highest + 1);
-          free = highest + 1;
-        } else {
-          notes << tr("%1 added as T%2.").arg(str(tool, "name")).arg(free);
-        }
-        QJsonObject added = tool;
-        added.insert(QStringLiteral("number"), free);
-        list.append(added);
-        toolsChanged = true;
-        found = free;
-      }
-      number = found;
-    }
-    // Only the fields an operation is made from (the model's
-    // CamOperationInput): the snapshot adds its state, toolpath and more.
-    static const QStringList kept{
-        QStringLiteral("name"), QStringLiteral("notes"), QStringLiteral("background"), QStringLiteral("kind"),
-        QStringLiteral("tool"), QStringLiteral("inputs"), QStringLiteral("depths"),
-        QStringLiteral("auto_bottom_from_selection"), QStringLiteral("heights"), QStringLiteral("cutting"),
-        QStringLiteral("stepover"), QStringLiteral("stock_to_leave"), QStringLiteral("axial_stock_to_leave"),
-        QStringLiteral("direction"), QStringLiteral("spindle"), QStringLiteral("coolant"), QStringLiteral("entry"),
-        QStringLiteral("tabs"), QStringLiteral("lead"), QStringLiteral("lead_out"),
-        QStringLiteral("entry_positions"), QStringLiteral("tangential_extension"),
-        QStringLiteral("finishing_passes"), QStringLiteral("finish_feedrate"),
-        QStringLiteral("repeat_finishing_pass"), QStringLiteral("finishing_overlap"),
-        QStringLiteral("contour_ramp"), QStringLiteral("finishing_stepdowns"),
-        QStringLiteral("finish_only_at_final_depth"), QStringLiteral("order_by_depth"),
-        QStringLiteral("order_by_step"), QStringLiteral("stock_contours"), QStringLiteral("extension_method"),
-        QStringLiteral("stock_offset"), QStringLiteral("suppressed"), QStringLiteral("visible"),
-        QStringLiteral("turning"), QStringLiteral("live"), QStringLiteral("plane"), QStringLiteral("sub_spindle")};
-    for (const QString& key : op.keys()) {
-      if (!kept.contains(key)) {
-        op.remove(key);
-      }
-    }
+    const int number = toolIn(list, tool, op.value(QStringLiteral("tool")).toInt(), notes, toolsChanged);
+    op = onlyFields(op, operationInputFields());
     op.insert(QStringLiteral("tool"), number);
     op.insert(QStringLiteral("inputs"), QJsonArray());
     QJsonObject command{{QStringLiteral("cmd"), QStringLiteral("cam_operation_add")},
@@ -8287,6 +8319,156 @@ void MainWindow::pasteCamOperations(int setup, int index) {
                              .arg(adds.size())
                              .arg(setup)
                              .arg(notes.join(QLatin1Char(' ')));
+  }
+}
+
+// Copy and Paste of a whole setup (C2b, user 2026-12-14).
+void MainWindow::copyCamSetup(int setup) {
+  const QJsonObject json = m_snapshot.camSetup(setup);
+  if (json.isEmpty()) {
+    return;
+  }
+  QList<int> ids;
+  for (const QJsonValue& op : json.value(QStringLiteral("operations")).toArray()) {
+    ids.append(idOf(op.toObject()));
+  }
+  // Its operations as Copy on their rows keeps them (Paste Operations
+  // still pastes them), then the setup and its machine.
+  copyCamOperations(ids);
+  CamCopied& copied = camCopied();
+  copied.ids = ids;
+  copied.setup = json;
+  copied.machine = QJsonObject();
+  try {
+    for (const QJsonValue& m : query({{QStringLiteral("query"), QStringLiteral("cam_machines")}})
+                                   .toObject()
+                                   .value(QStringLiteral("machines"))
+                                   .toArray()) {
+      if (str(m.toObject(), "id") == str(json, "machine")) {
+        copied.machine = m.toObject();
+        copied.machine.remove(QStringLiteral("used_by"));
+      }
+    }
+  } catch (const std::exception&) {
+  }
+}
+
+bool MainWindow::hasCamSetupCopied() const {
+  return !camCopied().setup.isEmpty();
+}
+
+void MainWindow::pasteCamSetup() {
+  const CamCopied& copied = camCopied();
+  if (copied.setup.isEmpty() || m_mode != Mode::Idle) {
+    return;
+  }
+  const bool here = copied.design == m_documentSession;
+  // A name no setup of this design has.
+  QStringList names;
+  for (const QJsonValue& value : m_snapshot.camSetups) {
+    names << str(value.toObject(), "name");
+  }
+  const QString base = str(copied.setup, "name");
+  QString name = base;
+  for (int n = 1; names.contains(name); ++n) {
+    name = n == 1 ? tr("%1 (copy)").arg(base) : tr("%1 (copy %2)").arg(base).arg(n);
+  }
+  QJsonObject fields = onlyFields(copied.setup, setupInputFields());
+  fields.insert(QStringLiteral("name"), name);
+  QStringList notes;
+  if (!copied.setup.value(QStringLiteral("patterns")).toArray().isEmpty() ||
+      !copied.setup.value(QStringLiteral("manual_code")).toArray().isEmpty()) {
+    notes << tr("Its patterns and manual code are not copied.");
+  }
+  QJsonArray commands;
+  bool toolsChanged = false;
+  QJsonObject machine;
+  QJsonArray list;
+  if (!here) {
+    // The bodies, fixtures and work zero picked are the other part's.
+    for (const char* key : {"bodies", "fixtures", "wcs", "placement"}) {
+      fields.remove(QLatin1String(key));
+    }
+    const QString machineId = str(copied.setup, "machine");
+    if (!machineId.isEmpty()) {
+      try {
+        for (const QJsonValue& m : query({{QStringLiteral("query"), QStringLiteral("cam_machines")}})
+                                       .toObject()
+                                       .value(QStringLiteral("machines"))
+                                       .toArray()) {
+          if (str(m.toObject(), "id") == machineId) {
+            machine = m.toObject();
+            machine.remove(QStringLiteral("used_by"));
+          }
+        }
+      } catch (const std::exception&) {
+      }
+      if (machine.isEmpty() && !copied.machine.isEmpty()) {
+        // This design has no such machine: it comes with its tools.
+        commands.append(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("cam_machine_put")},
+                                    {QStringLiteral("machine"), copied.machine}});
+        notes << tr("Machine %1 added with its tools.").arg(machineId);
+      } else {
+        list = machine.value(QStringLiteral("tools")).toObject().value(QStringLiteral("tools")).toArray();
+      }
+    }
+  }
+  commands.append(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("cam_setup_add")},
+                              {QStringLiteral("setup"), fields}});
+  QJsonArray adds;
+  for (int k = 0; k < copied.operations.size(); ++k) {
+    if (here) {
+      adds.append(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("cam_operation_duplicate")},
+                              {QStringLiteral("operation"), copied.ids.value(k)},
+                              {QStringLiteral("setup"), name},
+                              {QStringLiteral("index"), 1000000}});
+      continue;
+    }
+    QJsonObject op = copied.operations.at(k).toObject();
+    int number = op.value(QStringLiteral("tool")).toInt();
+    if (!machine.isEmpty()) {
+      number = toolIn(list, copied.tools.at(k).toObject(), number, notes, toolsChanged);
+    }
+    op = onlyFields(op, operationInputFields());
+    op.insert(QStringLiteral("tool"), number);
+    op.insert(QStringLiteral("inputs"), QJsonArray());
+    adds.append(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("cam_operation_add")},
+                            {QStringLiteral("setup"), name},
+                            {QStringLiteral("operation"), op}});
+  }
+  if (toolsChanged) {
+    QJsonObject tools = machine.value(QStringLiteral("tools")).toObject();
+    tools.insert(QStringLiteral("tools"), list);
+    machine.insert(QStringLiteral("tools"), tools);
+    commands.insert(0, QJsonObject{{QStringLiteral("cmd"), QStringLiteral("cam_machine_put")},
+                                   {QStringLiteral("machine"), machine}});
+  }
+  for (const QJsonValue& add : adds) {
+    commands.append(add);
+  }
+  if (!runModelCommands(commands, tr("Paste CAM Setup"))) {
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM setup pasted: %1 with %2 operation(s)%3; %4")
+                           .arg(name)
+                           .arg(adds.size())
+                           .arg(here ? QString() : QStringLiteral(" from another design"))
+                           .arg(notes.join(QLatin1Char(' ')));
+  if (here) {
+    showStatus(tr("Pasted setup %1. ").arg(name) + notes.join(QLatin1Char(' ')),
+               notes.isEmpty() ? NoticeLevel::Success : NoticeLevel::Warning);
+    return;
+  }
+  // From another design: its bodies and work zero to choose here, in its
+  // panel, and the operations' geometry.
+  notes << tr("Choose its bodies and work zero, then pick the operations' geometry.");
+  showStatus(tr("Pasted setup %1 from another design. ").arg(name) + notes.join(QLatin1Char(' ')),
+             NoticeLevel::Warning);
+  for (const QJsonValue& value : m_snapshot.camSetups) {
+    if (str(value.toObject(), "name") == name) {
+      editCamSetup(idOf(value.toObject()));
+      break;
+    }
   }
 }
 

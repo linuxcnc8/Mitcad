@@ -2324,9 +2324,26 @@ protected:
   // name is edited: they open and fold the current row before any shortcut
   // of the window takes them (a rename's editor has the keyboard then, and
   // the 3D view's keys never come here).
+  // Copy or Paste on a CAM folder, setup or operation row.
+  bool camClipboardKey(QKeyEvent* key) const {
+    QTreeWidgetItem* item = currentItem();
+    if (item == nullptr || !(key->matches(QKeySequence::Copy) || key->matches(QKeySequence::Paste))) {
+      return false;
+    }
+    const BrowserNode::Type type = m_panel.nodeOf(item).type;
+    return type == BrowserNode::Type::CamFolder || type == BrowserNode::Type::CamSetup ||
+           type == BrowserNode::Type::CamOperation;
+  }
+
   bool event(QEvent* event) override {
     if (event->type() == QEvent::ShortcutOverride && state() != QAbstractItemView::EditingState &&
         isFoldKey(static_cast<QKeyEvent*>(event))) {
+      event->accept();
+      return true;
+    }
+    // Ctrl+C and Ctrl+V on a CAM row are the Browser's, not sketch Copy's.
+    if (event->type() == QEvent::ShortcutOverride && state() != QAbstractItemView::EditingState &&
+        camClipboardKey(static_cast<QKeyEvent*>(event))) {
       event->accept();
       return true;
     }
@@ -2580,6 +2597,10 @@ protected:
       // as it is, and the keys start no search for a name.
       if (isFoldKey(event)) {
         foldRow(item, event->key() == Qt::Key_Plus);
+        return;
+      }
+      if (camClipboardKey(event)) {
+        emit m_panel.camClipboardRequested(m_panel.nodeOf(item), event->matches(QKeySequence::Paste));
         return;
       }
       if (isDeleteKey(event->key())) {
