@@ -538,6 +538,10 @@ Zkontrolujte připojení k internetu a znovu otevřete výukovou lekci.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Stejný závit</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Nejbližší první</translation>
     </message>

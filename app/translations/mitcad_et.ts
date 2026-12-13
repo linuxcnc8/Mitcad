@@ -535,6 +535,10 @@ kontrollige internetiühendust ja avage õpetus uuesti.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Sama keere</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Lähim enne</translation>
     </message>

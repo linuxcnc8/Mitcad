@@ -535,6 +535,10 @@ Tarkista internetyhteys ja avaa tutoriaali uudelleen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Sama kierre</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Lähin ensin</translation>
     </message>

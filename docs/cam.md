@@ -1227,6 +1227,12 @@ it is drawn as wide as the cutter, so a clearance flags every cut near the
 flutes' full length. Engine `CollisionOptions.shank_clearance` /
 `holder_clearance` (mm; 0 by default). Fixed for now, not per tool.
 
+**Same Thread (idea C6, 2026-12-14).** Drill's Selection Mode has **Same
+Thread**: every hole tapped like a picked hole (its Hole feature's thread,
+`M6x1 - 6H`), whatever its drawn bore, so a plain hole of the same
+diameter is left out. Refused when no picked hole has a thread. Kind drill
+`holes.mode` `same_thread`.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

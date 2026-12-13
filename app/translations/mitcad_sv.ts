@@ -535,6 +535,10 @@ Kontrollera internetanslutningen och öppna självstudien igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Samma gänga</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Närmaste först</translation>
     </message>

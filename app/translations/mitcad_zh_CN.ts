@@ -532,6 +532,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>相同螺纹</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>最近优先</translation>
     </message>

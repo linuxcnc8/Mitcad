@@ -541,6 +541,10 @@ Preverite internetno povezavo in znova odprite vaje.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Enak navoj</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Najbližja najprej</translation>
     </message>

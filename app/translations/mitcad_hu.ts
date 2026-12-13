@@ -532,6 +532,10 @@ Ellenőrizze az internetkapcsolatot, majd nyissa meg újra az oktatóanyagot.</t
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Azonos menet</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>A legközelebbi először</translation>
     </message>

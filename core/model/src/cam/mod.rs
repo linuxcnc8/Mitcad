@@ -2559,6 +2559,9 @@ pub enum HoleSelectMode {
     SameDiameter,
     /// Every hole from `min` to `max`.
     DiameterRange,
+    /// Every hole with the thread of a picked tapped hole (idea C6): all
+    /// the M6 holes, whatever their drawn diameter.
+    SameThread,
 }
 
 impl HoleSelection {
@@ -2568,6 +2571,9 @@ impl HoleSelection {
             HoleSelectMode::SameDiameter if self.min.is_some() || self.max.is_some() => Err(
                 "Same Diameter takes the picked holes' diameter: leave the diameters out."
                     .to_owned(),
+            ),
+            HoleSelectMode::SameThread if self.min.is_some() || self.max.is_some() => Err(
+                "Same Thread takes the picked holes' thread: leave the diameters out.".to_owned(),
             ),
             HoleSelectMode::DiameterRange if self.min.is_none() && self.max.is_none() => {
                 Err("Diameter Range needs a smallest or a largest diameter.".to_owned())

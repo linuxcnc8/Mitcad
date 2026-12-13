@@ -854,11 +854,25 @@ impl<K: Kernel> Document<K> {
                 "Hole Selection's smallest diameter is larger than its largest.".to_owned(),
             ));
         }
-        let compares =
-            rule.mode == HoleSelectMode::SameDiameter || rule.same_depth || rule.same_top;
+        let by_thread = rule.mode == HoleSelectMode::SameThread;
+        let compares = rule.mode == HoleSelectMode::SameDiameter
+            || by_thread
+            || rule.same_depth
+            || rule.same_top;
+        // The thread of a hole, as compared (idea C6).
+        let thread = |h: &FoundHole| h.thread.as_ref().map(|t| t.designation.clone());
+        if by_thread && !picked.is_empty() && picked.iter().all(|&p| thread(&holes[p]).is_none()) {
+            return Err(plain(
+                "Same Thread takes the thread of a picked tapped hole: no picked hole has one \
+                 (a Hole feature's thread)."
+                    .to_owned(),
+            ));
+        }
         if compares && picked.is_empty() {
             return Err(plain(if rule.mode == HoleSelectMode::SameDiameter {
                 "Same Diameter takes the diameter of a picked hole: pick a hole's wall."
+            } else if by_thread {
+                "Same Thread takes the thread of a picked hole: pick a tapped hole's wall."
             } else {
                 "Only Same Hole Depth and Only Same Z Top compare with a picked hole: pick a hole's wall."
             }
@@ -867,6 +881,7 @@ impl<K: Kernel> Document<K> {
         let near = |a: f64, b: f64| (a - b).abs() < SAME;
         let like = |c: &FoundHole, p: &FoundHole| {
             (rule.mode != HoleSelectMode::SameDiameter || near(c.diameter, p.diameter))
+                && (!by_thread || (thread(c).is_some() && thread(c) == thread(p)))
                 && (!rule.same_depth || near(c.depth(), p.depth()))
                 && (!rule.same_top || near(c.top, p.top))
         };

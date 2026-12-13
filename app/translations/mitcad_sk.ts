@@ -538,6 +538,10 @@ Skontrolujte internetové pripojenie a znova otvorte návod.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Rovnaký závit</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Najbližší najprv</translation>
     </message>

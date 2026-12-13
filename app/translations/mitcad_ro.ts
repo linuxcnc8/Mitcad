@@ -538,6 +538,10 @@ Verificați conexiunea la internet și deschideți din nou tutorialul.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Același filet</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Cel mai apropiat întâi</translation>
     </message>

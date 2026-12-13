@@ -532,6 +532,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>같은 나사</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>가까운 순</translation>
     </message>

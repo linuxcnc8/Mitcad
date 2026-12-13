@@ -174,6 +174,7 @@
     QT_TRANSLATE_NOOP("Choice", "Selected Holes"),
     QT_TRANSLATE_NOOP("Choice", "Same Diameter"),
     QT_TRANSLATE_NOOP("Choice", "Diameter Range"),
+    QT_TRANSLATE_NOOP("Choice", "Same Thread"),
     QT_TRANSLATE_NOOP("Choice", "Auto"),
     QT_TRANSLATE_NOOP("Choice", "Drilling - Rapid Out"),
     QT_TRANSLATE_NOOP("Choice", "Spot Drilling"),
@@ -1445,7 +1446,8 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
     }
     // Hole Selection (H1b); Selected Holes: none, as before.
     const QString holeMode = state.choice(QStringLiteral("hole_mode"));
-    if (holesByRule && (holeMode == QStringLiteral("same_diameter") || holeMode == QStringLiteral("diameter_range"))) {
+    if (holesByRule && (holeMode == QStringLiteral("same_diameter") || holeMode == QStringLiteral("diameter_range") ||
+                        holeMode == QStringLiteral("same_thread"))) {
       QJsonObject holes{{QStringLiteral("mode"), holeMode}};
       if (holesByRange) {
         for (const auto& [id, key, label] :
@@ -4697,11 +4699,12 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
         choiceInput(QStringLiteral("hole_mode"), tr("Selection Mode"),
                     {{QStringLiteral("picked"), QStringLiteral("Selected Holes")},
                      {QStringLiteral("same_diameter"), QStringLiteral("Same Diameter")},
-                     {QStringLiteral("diameter_range"), QStringLiteral("Diameter Range")}},
+                     {QStringLiteral("diameter_range"), QStringLiteral("Diameter Range")},
+                     {QStringLiteral("same_thread"), QStringLiteral("Same Thread")}},
                     QStringLiteral("picked"))
             .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
             .withTooltip(tr("Selected Holes: the picks; Same Diameter: as wide as a picked hole; Diameter Range: "
-                            "Min to Max"))
+                            "Min to Max; Same Thread: tapped like a picked hole (all the M6)"))
             .withRowNote([holeCount, type](const CommandState& state, const CommandContext& context) {
               return camHoleCount(*holeCount, state, context, type);
             });

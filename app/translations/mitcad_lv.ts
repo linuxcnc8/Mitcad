@@ -538,6 +538,10 @@ Pārbaudiet interneta savienojumu un vēlreiz atveriet pamācību.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Tā pati vītne</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Vispirms tuvākais</translation>
     </message>

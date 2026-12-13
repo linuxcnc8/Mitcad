@@ -538,6 +538,10 @@ Provjerite internetsku vezu i ponovno otvorite vodič.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Isti navoj</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Najbliži prvi</translation>
     </message>

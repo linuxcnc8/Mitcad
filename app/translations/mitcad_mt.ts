@@ -541,6 +541,10 @@ Iċċekkja l-konnessjoni tal-internet u tiftaħ it-tutorja mill-ġdid.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>L-istess kamin</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>L-eqreb l-ewwel</translation>
     </message>

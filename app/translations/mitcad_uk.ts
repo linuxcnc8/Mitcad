@@ -538,6 +538,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Та сама різьба</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Спершу найближчий</translation>
     </message>

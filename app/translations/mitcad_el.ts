@@ -535,6 +535,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Ίδιο σπείρωμα</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Πρώτα το πλησιέστερο</translation>
     </message>

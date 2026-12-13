@@ -535,6 +535,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Същата резба</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Първо най-близкият</translation>
     </message>

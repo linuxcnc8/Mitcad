@@ -535,6 +535,10 @@ Vérifiez la connexion Internet et ouvrez de nouveau le tutoriel.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Même filetage</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Le plus proche d’abord</translation>
     </message>

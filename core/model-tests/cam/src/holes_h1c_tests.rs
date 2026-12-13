@@ -128,3 +128,50 @@ fn a_left_handed_thread_along_part_of_the_wall() {
     assert_eq!(tapped["thread"]["hand"], json!("left"));
     assert_eq!(tapped["thread"]["depth"], json!(6.0));
 }
+
+/// The centres of the holes a first drilling picking `pick` with Hole
+/// Selection `mode` adds, or its refusal.
+fn added_by(pick: &str, mode: &str) -> Result<Vec<Value>, String> {
+    let mut doc = tapped_plate();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "name": "Taps", "kind": {"type": "drill", "holes": {"mode": mode}}, "tool": 2,
+            "inputs": [{"kind": "point", "at": {"body": "F1.b0", "face": pick}}],
+            "depths": {"bottom": 2}}}),
+    );
+    let id =
+        query(&doc, json!({"query": "cam_operations", "setup": 1}))["operations"][0]["id"].clone();
+    let answer = query(
+        &doc,
+        json!({"query": "cam_holes", "setup": 1, "operation": id}),
+    );
+    let drilled = &answer["drilled"];
+    if let Some(e) = drilled["error"].as_str() {
+        return Err(e.to_owned());
+    }
+    Ok(drilled["added"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| answer["holes"][i.as_u64().unwrap() as usize]["center"].clone())
+        .collect())
+}
+
+#[test]
+fn same_thread_adds_the_holes_tapped_alike_only() {
+    // Idea C6: the other M6 hole, not the plain one of the same bore nor
+    // the plate's other 5 mm holes, which Same Diameter takes.
+    assert_eq!(
+        added_by("F9:hole0.wall", "same_thread"),
+        Ok(vec![json!([40.0, 25.0])])
+    );
+    let by_diameter = added_by("F9:hole0.wall", "same_diameter").unwrap();
+    assert!(
+        by_diameter.contains(&json!([20.0, 35.0])),
+        "{by_diameter:?}"
+    );
+    // A plain hole picked has no thread to compare.
+    let refused = added_by("F10:hole0.wall", "same_thread").unwrap_err();
+    assert!(refused.contains("tapped hole"), "{refused}");
+}

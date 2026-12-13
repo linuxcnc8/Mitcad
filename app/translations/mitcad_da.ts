@@ -535,6 +535,10 @@ Tjek internetforbindelsen, og åbn vejledningen igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Samme gevind</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Nærmeste først</translation>
     </message>

@@ -535,6 +535,10 @@ Compruebe la conexión a internet y vuelva a abrir el tutorial.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Misma rosca</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Primero el más cercano</translation>
     </message>

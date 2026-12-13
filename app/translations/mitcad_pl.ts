@@ -538,6 +538,10 @@ Sprawdź połączenie z internetem i ponownie otwórz samouczek.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Ten sam gwint</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Najbliższy najpierw</translation>
     </message>

@@ -538,6 +538,10 @@ Patikrinkite interneto ryšį ir vėl atidarykite mokymo priemonę.</translation
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Tas pats sriegis</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Pirmiausia artimiausia</translation>
     </message>

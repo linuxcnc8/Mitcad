@@ -535,6 +535,10 @@ Controleer de internetverbinding en open de tutorial opnieuw.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Zelfde schroefdraad</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Dichtstbijzijnde eerst</translation>
     </message>

@@ -535,6 +535,10 @@ Prüfen Sie die Internetverbindung und öffnen Sie das Tutorial erneut.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Same Thread</source>
+        <translation>Gleiches Gewinde</translation>
+    </message>
+    <message>
         <source>Nearest First</source>
         <translation>Nächste zuerst</translation>
     </message>
