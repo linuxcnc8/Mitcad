@@ -1985,6 +1985,47 @@ std::optional<double> camHeightValue(const CamAutoValues& cache, const CommandSt
   return std::nullopt;
 }
 
+// The heights' refusals the panel can see itself, each with its one sure
+// fix (idea A1, 2026-12-13): the words, the field to set and its value;
+// an empty text clears the field (Feed Height then follows Retract).
+struct CamHeightFix {
+  QString words;
+  QString label;
+  QString key;
+  QString text;
+  double value = 0.0;
+};
+
+std::vector<CamHeightFix> camHeightFixes(const CamAutoValues& cache, const CommandState& state) {
+  std::vector<CamHeightFix> fixes;
+  const auto value = [&](const char* key) { return camHeightValue(cache, state, key); };
+  const auto mm = [](double v) { return QStringLiteral("%1 mm").arg(v, 0, 'g', 10); };
+  const std::optional<double> clearance = value("clearance");
+  const std::optional<double> retract = value("retract");
+  const std::optional<double> top = value("top");
+  const bool feedTyped = !state.text(QStringLiteral("feed_height")).trimmed().isEmpty();
+  const std::optional<double> feed = feedTyped ? value("feed_height") : std::nullopt;
+  constexpr double kSame = 1e-9;
+  if (retract && top && *retract < *top - kSame) {
+    fixes.push_back({MainWindow::tr("The Retract Height is below the Top."),
+                     MainWindow::tr("Use Retract %1").arg(mm(*top)), QStringLiteral("retract"), mm(*top), *top});
+  }
+  if (clearance && retract && *clearance < *retract - kSame) {
+    fixes.push_back({MainWindow::tr("The Clearance Height is below the Retract Height."),
+                     MainWindow::tr("Use Clearance %1").arg(mm(*retract)), QStringLiteral("clearance"), mm(*retract),
+                     *retract});
+  }
+  if (feed && retract && *feed > *retract + kSame) {
+    fixes.push_back({MainWindow::tr("The Feed Height is above the Retract Height."),
+                     MainWindow::tr("Clear Feed Height (follows Retract)"), QStringLiteral("feed_height"), QString(),
+                     0.0});
+  } else if (feed && top && *feed < *top - kSame) {
+    fixes.push_back({MainWindow::tr("The Feed Height is below the Top."), MainWindow::tr("Use Feed Height %1").arg(mm(*top)),
+                     QStringLiteral("feed_height"), mm(*top), *top});
+  }
+  return fixes;
+}
+
 QJsonObject camAutoValues(CamAutoValues& cache, const CommandState& state, const CommandContext& context,
                           const QString& type) {
   const int setup = state.choice(QStringLiteral("setup")).toInt();
@@ -5213,6 +5254,37 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     const int at = last >= 0 ? last + 1 : def.inputs.size();
     def.inputs.insert(at, why);
     def.inputs.insert(at, pick);
+    // The heights' refusals with their fixes as buttons (idea A1).
+    InputDef heightFix =
+        noteInput(
+            QStringLiteral("height_fix"),
+            [autoCache](const CommandState& state) {
+              InputNote note;
+              if (setupOnLathe(state)) {
+                return note;
+              }
+              QStringList words;
+              for (const CamHeightFix& fix : camHeightFixes(*autoCache, state)) {
+                words << fix.words;
+                note.actions << fix.label;
+              }
+              note.text = words.join(QLatin1Char(' '));
+              return note;
+            },
+            nullptr)
+            .withNoteEdit([autoCache](int action, CommandState& state, const CommandContext&) {
+              const std::vector<CamHeightFix> fixes = camHeightFixes(*autoCache, state);
+              if (action < 0 || action >= static_cast<int>(fixes.size())) {
+                return;
+              }
+              const CamHeightFix& fix = fixes[static_cast<std::size_t>(action)];
+              state.setText(fix.key, fix.text);
+              state.setValue(fix.key, fix.text.isEmpty() ? std::nan("") : fix.value);
+              qInfo().noquote() << QStringLiteral("CAM height fix: %1 = %2")
+                                       .arg(fix.key, fix.text.isEmpty() ? QStringLiteral("(auto)") : fix.text);
+            })
+            .withVisible([](const CommandState& state) { return !setupOnLathe(state); });
+    def.inputs.insert(at + 2, heightFix);
   }
   def.viewZones = [autoCache, holeCount, drill, type](const CommandState& state, const CommandContext& context) {
     std::vector<ViewZone> zones;

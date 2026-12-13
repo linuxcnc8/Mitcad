@@ -1065,6 +1065,12 @@ shallow for the Bottom offers **Use Bottom -5 mm**, the deepest Bottom
 that keeps the drill's tip in every found blind hole (rounded up to 0.01
 mm, never deeper). The drilling has one Bottom: its through holes are then
 drilled to it too; for both depths, two drillings or Only Same Hole Depth.
+Heights (every milling operation): the panel checks its own heights, typed
+or automatic, and names a conflict under the heights with its fix: a
+Retract under the Top (**Use Retract** at the Top), a Clearance under the
+Retract (**Use Clearance** at the Retract), a Feed Height over the Retract
+(**Clear Feed Height**, which then follows the Retract) or under the Top
+(**Use Feed Height** at the Top).
 
 **The tool in the operation tree (2026-12-12):** under each operation in
 the browser a row with its tool, `T3 6 mm flat end mill` (from
