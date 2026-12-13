@@ -50,7 +50,7 @@ const QHash<QString, OpSection>& sectionTable() {
         {"clearance", "retract", "feed_height", "pick_clearance", "pick_retract", "pick_feed_height"});
     put(OpSection::Linking, {"transition_type", "no_engagement_feed", "lift_height"});
     put(OpSection::SpindleAndCoolant, {"spindle", "coolant"});
-    put(OpSection::More, {"background", "notes"});
+    put(OpSection::More, {"copy_from", "background", "notes"});
     return t;
   }();
   return table;

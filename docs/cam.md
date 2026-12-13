@@ -1181,6 +1181,13 @@ with their Top and Bottom where they are the same kind of thing (a
 drilling's points to a drilling; outlines, edges and faces between the
 others). Finish puts the new operation right after it.
 
+**Copy Settings From (idea C10, 2026-12-13).** In the More section of a
+milling operation's dialog, **Copy Settings From** (another operation of
+the setup) and **Copy** take that operation's feeds and speeds, heights,
+spindle direction and coolant as its fields have them: a number, an
+expression, or empty (Auto). No picks, tool or depths. A drilling's
+hidden Feed per Minute is left as it is.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

@@ -5555,6 +5555,70 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     return zones;
   };
 
+  // Copy Settings From (idea C10, 2026-12-13): another operation of the
+  // setup's feeds and speeds, heights, spindle direction and coolant, as
+  // its fields have them (an empty one stays Auto); no picks, tool or
+  // depths.
+  def.inputs.append(
+      choiceInput(QStringLiteral("copy_from"), tr("Copy Settings From"), {}, QString())
+          .withoutMakeDefault()
+          .withChoices([](const CommandState& state) {
+            Choices choices{qMakePair(QString(), MainWindow::tr("Choose an operation"))};
+            const QJsonObject setup = setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt());
+            const int edited = idOf(state.object(QStringLiteral("edited")));
+            for (const QJsonValue& value : setup.value(QStringLiteral("operations")).toArray()) {
+              const QJsonObject op = value.toObject();
+              if (idOf(op) != edited) {
+                choices.append(qMakePair(QString::number(idOf(op)), str(op, "name")));
+              }
+            }
+            return choices;
+          })
+          .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
+          .withTooltip(tr("Takes another operation's feeds and speeds, heights, spindle direction and coolant"))
+          .withButtonEdit(tr("Copy"), tr("Copies the chosen operation's settings into this one"),
+                          [this, drill](CommandState& state, const CommandContext& context) {
+                            const int from = state.choice(QStringLiteral("copy_from")).toInt();
+                            const QJsonObject op = m_snapshot.camOperation(from);
+                            if (op.isEmpty()) {
+                              return;
+                            }
+                            const QJsonObject heights = op.value(QStringLiteral("heights")).toObject();
+                            const QJsonObject cutting = op.value(QStringLiteral("cutting")).toObject();
+                            // As the other's field has it: a number (its value
+                            // set too, a hidden field is not evaluated), an
+                            // expression, or empty (Auto).
+                            const auto take = [&state, &context](const char* id, const QJsonValue& value,
+                                                                 ValueKind kind) {
+                              const QString key = QString::fromLatin1(id);
+                              if (value.isDouble()) {
+                                loadCamValue(state, key, value, kind, context);
+                                state.setValue(key, value.toDouble());
+                              } else if (value.isString()) {
+                                loadCamValue(state, key, value, kind, context);
+                              } else {
+                                state.setText(key, QString());
+                                state.setValue(key, std::nan(""));
+                              }
+                            };
+                            take("clearance", heights.value(QStringLiteral("clearance")), ValueKind::Length);
+                            take("retract", heights.value(QStringLiteral("retract")), ValueKind::Length);
+                            take("feed_height", heights.value(QStringLiteral("feed")), ValueKind::Length);
+                            take("spindle_rpm", cutting.value(QStringLiteral("spindle_rpm")), ValueKind::Unitless);
+                            take("plunge_feed", cutting.value(QStringLiteral("plunge_feed")), ValueKind::Length);
+                            // Not into a drilling's Feed per Minute: it plays no
+                            // part there and is hidden (S3b).
+                            if (!drill || setupOnLathe(state)) {
+                              take("feed", cutting.value(QStringLiteral("feed")), ValueKind::Length);
+                            }
+                            for (const char* key : {"spindle", "coolant"}) {
+                              const QString chosen = str(op, key);
+                              if (!chosen.isEmpty()) {
+                                state.setChoice(QString::fromLatin1(key), chosen);
+                              }
+                            }
+                            qInfo().noquote() << QStringLiteral("CAM settings copied from %1").arg(str(op, "name"));
+                          }));
   // Generate in Background (idea C3): on for the slow kinds by default.
   def.inputs.append(checkInput(QStringLiteral("background"), tr("Generate in Background"), heavyOperation(type))
                         .withTooltip(tr("Finish leaves the toolpath to compute later (Generate) instead of at once")));
