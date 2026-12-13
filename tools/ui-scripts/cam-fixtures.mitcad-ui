@@ -54,11 +54,12 @@ command make.cam_facing
 wait-log '^CAM operation panel facing: setup Setup 1, tool 1$'
 key Return
 wait-log '^CAM operation added: Facing 1 to Setup 1$'
+# Finish computes it (idea C3).
+wait-log '^CAM states: Setup 1: Facing 1 up_to_date$' 30
 mark
 command make.cam_generate
 wait-log '^CAM finding Setup 1: Facing 1: the cutter runs into the fixture Body3[.]$' 30
 wait-log '^Status .*: A safety check found a problem[.] Facing 1: the cutter runs into the fixture Body3[.]'
-wait-log '^CAM states: Setup 1: Facing 1 up_to_date$' 30
 
 # 3. Simulate: the jaws drawn, the crash among the problems.
 mark

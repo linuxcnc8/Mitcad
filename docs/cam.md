@@ -1103,6 +1103,20 @@ those that follow the changed one go out of date. The checks of such a
 Generate see that part of the program only; Simulate and Post Process
 check the whole setup.
 
+**Operation panel sections (2026-12-13):** a milling operation's dialog is
+in sections, in the order an operation is set up: (setup and name),
+**Geometry**, **Tool**, **Feeds and speeds**, **Depths**, **Passes**,
+**Drilling**, **Tabs**, **Entry**, **Heights**, **Linking**, **Spindle and
+coolant**, **More**. Feeds and speeds, Entry, Heights (not on Drill),
+Linking, Spindle and coolant and More start folded, each with a line of
+what it holds ("6000 rpm · 900 mm/min · plunge 300 mm/min (from the
+tool)", "Clearance 15 mm · Retract 5 mm"); Tabs is folded while Holding
+Tabs is off. A section opened or folded by a click stays so the next time
+(the user's settings; Tabs is never remembered); an error under a folded
+section's field opens it. A heading shows while any row of its section
+shows. Only the order and folding changed: the same fields, values and
+defaults.
+
 **The tool in the operation tree (2026-12-12):** under each operation in
 the browser a row with its tool, `T3 6 mm flat end mill` (from
 `cam_setups`' operation `tool_name`), so the tools are seen without

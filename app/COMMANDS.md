@@ -43843,3 +43843,27 @@ MitCad Cloud report 1750 (a cosmetic M40 thread in a section).
 
 Code: `pickWords` (`app/drawings/DrawingWorkspace.cpp`); the rest in
 commands.md, "A thread's lines as a dimension's pick".
+
+## A milling operation's panel in sections (operation panel order, 2026-12-13)
+
+`MainWindow::camOperationCommand` builds its inputs as before and then
+`cam::arrangeOperationSections` (`app/cam/CamOperationSections.*`) puts
+them in a fixed section order: header (setup, name), Geometry, Tool, Feeds
+and speeds, Depths, Passes, Drilling, Tabs, Entry, Heights, Linking,
+Spindle and coolant, More. The order inside a section is kept (a stable
+sort), an input beside the one before stays with it, and an id the table
+lacks goes to More with a debug line `CAM operation panel: input <id> has
+no section: More` (the unit test `cam_operation_sections.cpp` checks the
+table). Each section's first input carries its heading, its start fold
+(Feeds and speeds, Entry, Linking, Spindle and coolant, More always; Tabs
+while Holding Tabs is off; Heights except on Drill), its summary line and
+its remembered key (`InputDef::headingRemember`, `cam_op.<section>`,
+`cam_op.heights_drill` on Drill; Tabs none).
+
+Framework: a heading now shows while **any** row of its section is shown
+(`CommandPanel::refreshRows`, `Row::shownNow`), not only its first input,
+so a section that starts folded whose first input is hidden for this case
+keeps its heading. `InputDef::headingRemember` (`withHeadingRemembered`):
+a click on the heading saves the fold in `QSettings`
+`panelSections/<key>`, which wins over `headingFolded` the next time; an
+error opening a section (`revealInput`) and scripts do not save it.

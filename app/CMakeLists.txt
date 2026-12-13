@@ -2657,6 +2657,8 @@ target_sources(mitcad PRIVATE
   cam/CamManualCode.hpp
   cam/CamHoles.cpp
   cam/CamHoles.hpp
+  cam/CamOperationSections.cpp
+  cam/CamOperationSections.hpp
   cam/CamPatterns.cpp
   cam/CamPatterns.hpp
   cam/CamPlayback.cpp

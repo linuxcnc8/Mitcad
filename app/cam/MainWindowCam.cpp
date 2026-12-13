@@ -88,6 +88,7 @@
 #include "CamLibraryPick.hpp"
 #include "CamToolLibraryDialog.hpp"
 #include "CamHoles.hpp"
+#include "CamOperationSections.hpp"
 #include "CamPatterns.hpp"
 #include "CamManualCode.hpp"
 #include "CamProgramUnits.hpp"
@@ -5367,6 +5368,115 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                         .withMultiLine()
                         .withTooltip(tr("Your notes on the operation: written in the program as comment lines after "
                                         "its name, where comments are on")));
+
+  // The panel in sections, in the order an operation is set up, the rarer
+  // ones folded with a line of what they hold (operation panel order,
+  // 2026-12-13; CamOperationSections). After every input is in.
+  {
+    // A value as its field shows it: typed, else its Auto value.
+    const auto shown = [autoCache, type](const char* key, ValueKind kind, const CommandState& state,
+                                         const CommandContext& context) {
+      const QString typed = state.text(QLatin1String(key)).trimmed();
+      if (!typed.isEmpty()) {
+        return typed;
+      }
+      const QJsonObject values = camAutoValues(*autoCache, state, context, type);
+      return camAutoText(values.value(QLatin1String(key)).toObject(), kind, context);
+    };
+    // A choice's value in words ("chip_break" → "Chip break").
+    const auto words = [](const QString& value) {
+      QString text = value;
+      text.replace(QLatin1Char('_'), QLatin1Char(' '));
+      if (!text.isEmpty()) {
+        text[0] = text[0].toUpper();
+      }
+      return text;
+    };
+    const QString dot = QStringLiteral(" \u00b7 ");
+    cam::arrangeOperationSections(
+        def.inputs, drill,
+        [shown, words, dot, drill](cam::OpSection section, const CommandState& state, const CommandContext& context) {
+          QStringList parts;
+          switch (section) {
+          case cam::OpSection::FeedsAndSpeeds: {
+            const QString rpm = shown("spindle_rpm", ValueKind::Unitless, state, context);
+            const QString feed = shown("feed", ValueKind::Length, state, context);
+            const QString plunge = shown("plunge_feed", ValueKind::Length, state, context);
+            if (!rpm.isEmpty()) {
+              parts << tr("%1 rpm").arg(rpm);
+            }
+            if (!feed.isEmpty()) {
+              parts << tr("%1/min").arg(feed);
+            }
+            if (!plunge.isEmpty()) {
+              parts << tr("plunge %1/min").arg(plunge);
+            }
+            const bool fromTool = state.text(QStringLiteral("spindle_rpm")).trimmed().isEmpty() &&
+                                  state.text(QStringLiteral("feed")).trimmed().isEmpty() &&
+                                  state.text(QStringLiteral("plunge_feed")).trimmed().isEmpty();
+            return parts.isEmpty() ? QString() : parts.join(dot) + (fromTool ? tr(" (from the tool)") : QString());
+          }
+          case cam::OpSection::Tabs:
+            if (!state.checked(QStringLiteral("tabs"))) {
+              return tr("Off");
+            }
+            return tr("%1 tabs %2 %3 \u00d7 %4")
+                .arg(state.text(QStringLiteral("tab_count")), dot.trimmed(), state.text(QStringLiteral("tab_width")),
+                     state.text(QStringLiteral("tab_height")));
+          case cam::OpSection::Entry: {
+            const QString entry = state.checked(QStringLiteral("contour_ramp"))
+                                      ? tr("Ramp")
+                                      : words(state.choice(QStringLiteral("entry")));
+            if (!entry.isEmpty()) {
+              parts << entry;
+            }
+            if (state.checked(QStringLiteral("lead"))) {
+              parts << tr("%1 lead").arg(words(state.choice(QStringLiteral("lead_kind"))));
+            }
+            return parts.join(dot);
+          }
+          case cam::OpSection::Heights:
+            for (const auto& [key, label] : {std::pair{"clearance", tr("Clearance")}, std::pair{"retract", tr("Retract")},
+                                             std::pair{"feed_height", tr("Feed")}}) {
+              // A drilling has no Feed Height (its retract is the cycle's R).
+              const QString value =
+                  drill && QLatin1String(key) == QLatin1String("feed_height") ? QString()
+                                                                               : shown(key, ValueKind::Length, state, context);
+              if (!value.isEmpty()) {
+                parts << QStringLiteral("%1 %2").arg(label, value);
+              }
+            }
+            return parts.join(dot);
+          case cam::OpSection::Linking: {
+            const QString transition = words(state.choice(QStringLiteral("transition_type")));
+            if (!transition.isEmpty()) {
+              parts << transition;
+            }
+            const QString lift = shown("lift_height", ValueKind::Length, state, context);
+            if (!lift.isEmpty()) {
+              parts << tr("lift %1").arg(lift);
+            }
+            return parts.join(dot);
+          }
+          case cam::OpSection::SpindleAndCoolant:
+            return QStringList{state.choice(QStringLiteral("spindle")).toUpper(),
+                               words(state.choice(QStringLiteral("coolant")))}
+                .join(dot);
+          case cam::OpSection::More: {
+            if (state.checked(QStringLiteral("background"))) {
+              parts << tr("Background on");
+            }
+            const QString notes = state.text(QStringLiteral("notes")).simplified();
+            if (!notes.isEmpty()) {
+              parts << tr("Notes: %1").arg(notes.size() > 30 ? notes.left(30) + QStringLiteral("\u2026") : notes);
+            }
+            return parts.join(dot);
+          }
+          default:
+            return QString();
+          }
+        });
+  }
 
   def.init = [this, type, autoCache, arrowCache](CommandState& state, const CommandContext&) {
     *autoCache = CamAutoValues();
