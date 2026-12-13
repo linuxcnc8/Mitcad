@@ -2079,6 +2079,60 @@ std::vector<CamHeightFix> camHeightFixes(const CamAutoValues& cache, const Comma
 }
 
 QJsonObject camAutoValues(CamAutoValues& cache, const CommandState& state, const CommandContext& context,
+                          const QString& type);
+
+// A feed or speed as the panel has it (mm/min, rpm): typed, else its Auto
+// value as the model gives it.
+std::optional<double> camFeedValue(CamAutoValues& cache, const CommandState& state, const CommandContext& context,
+                                   const QString& type, const char* key) {
+  const QString id = QString::fromLatin1(key);
+  if (!state.text(id).trimmed().isEmpty()) {
+    const double v = state.value(id);
+    return std::isfinite(v) ? std::optional<double>(v) : std::nullopt;
+  }
+  const QJsonValue v =
+      camAutoValues(cache, state, context, type).value(id).toObject().value(QStringLiteral("value"));
+  return v.isDouble() ? std::optional<double>(v.toDouble()) : std::nullopt;
+}
+
+// A drilling's feed per revolution (calculator S3b): its plunge feed (the
+// feed it drills at) over its spindle speed; none when either is not known.
+std::optional<double> camDrillFeedPerRev(CamAutoValues& cache, const CommandState& state,
+                                         const CommandContext& context, const QString& type) {
+  const std::optional<double> rpm = camFeedValue(cache, state, context, type, "spindle_rpm");
+  const std::optional<double> plunge = camFeedValue(cache, state, context, type, "plunge_feed");
+  if (!rpm || !plunge || !(*rpm > 0.0)) {
+    return std::nullopt;
+  }
+  return *plunge / *rpm;
+}
+
+// Feed per Rev typed on a drilling: its Plunge Feed per Minute set from it
+// and the spindle speed, rounded down to a whole mm/min as the calculator
+// does; the program keeps the feed per minute (calculator S3b).
+void camApplyFeedPerRev(CamAutoValues& cache, CommandState& state, const CommandContext& context,
+                        const QString& type) {
+  if (state.text(QStringLiteral("feed_per_rev")).trimmed().isEmpty()) {
+    return;
+  }
+  const double perRev = state.value(QStringLiteral("feed_per_rev"));
+  const std::optional<double> rpm = camFeedValue(cache, state, context, type, "spindle_rpm");
+  // No drill feeds more than 5 mm a turn: such a value is a slip ("0.15 m"
+  // while "0.15 mm" is being typed) and sets nothing.
+  constexpr double kMostPerRev = 5.0;
+  if (!std::isfinite(perRev) || !(perRev > 0.0) || perRev > kMostPerRev || !rpm || !(*rpm > 0.0)) {
+    return;
+  }
+  const double plunge = std::max(1.0, std::floor(perRev * *rpm + 1e-9));
+  state.setText(QStringLiteral("plunge_feed"), cmd::lengthText(plunge, context));
+  state.setValue(QStringLiteral("plunge_feed"), plunge);
+  qInfo().noquote() << QStringLiteral("CAM drill feed per rev %1 mm at %2 rpm: plunge %3 mm/min")
+                           .arg(perRev)
+                           .arg(*rpm)
+                           .arg(plunge);
+}
+
+QJsonObject camAutoValues(CamAutoValues& cache, const CommandState& state, const CommandContext& context,
                           const QString& type) {
   const int setup = state.choice(QStringLiteral("setup")).toInt();
   if (setupOf(camData(state), setup).isEmpty()) {
@@ -4826,11 +4880,39 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
   def.inputs.append(valueInput(QStringLiteral("feed"), tr("Feed per Minute"), ValueKind::Length, QString())
                         .withAutoFromModel(worked("feed"))
                         .withAutoSource(source("feed"))
-                        .withTooltip(tr("A length per minute: 1200 mm or 40 in; empty: the tool's")));
+                        .withTooltip(tr("A length per minute: 1200 mm or 40 in; empty: the tool's"))
+                        // A drilling drills at its plunge feed: this one plays
+                        // no part there (kept as it is; calculator S3b).
+                        .withVisible([drill](const CommandState& state) { return !drill || setupOnLathe(state); }));
   def.inputs.append(valueInput(QStringLiteral("plunge_feed"), tr("Plunge Feed per Minute"), ValueKind::Length, QString())
                         .withAutoFromModel(worked("plunge_feed"))
                         .withAutoSource(source("plunge_feed"))
-                        .withTooltip(tr("A length per minute for going down; empty: the tool's")));
+                        .withTooltip(drill ? tr("A length per minute the drill goes in at; empty: the tool's")
+                                           : tr("A length per minute for going down; empty: the tool's")));
+  if (drill) {
+    // Feed per Rev (calculator S3b): the plunge feed over the spindle
+    // speed; typed, it sets the plunge feed, and a new spindle speed keeps
+    // it. Only the feed per minute is stored.
+    def.inputs.append(
+        valueInput(QStringLiteral("feed_per_rev"), tr("Feed per Rev"), ValueKind::Length, QString())
+            .withAutoFromModel([autoCache, type](const CommandState& state, const CommandContext& context) {
+              const std::optional<double> perRev = camDrillFeedPerRev(*autoCache, state, context, type);
+              return perRev ? cmd::lengthText(*perRev, context) : QString();
+            })
+            .withTooltip(tr("How far the drill goes in one turn: typed, it sets the Plunge Feed per Minute from the "
+                            "spindle speed"))
+            .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
+            .withOnChange([autoCache, type](CommandState& state, const CommandContext& context) {
+              camApplyFeedPerRev(*autoCache, state, context, type);
+            }));
+    for (InputDef& input : def.inputs) {
+      if (input.id == QStringLiteral("spindle_rpm")) {
+        input.withOnChange([autoCache, type](CommandState& state, const CommandContext& context) {
+          camApplyFeedPerRev(*autoCache, state, context, type);
+        });
+      }
+    }
+  }
   // Adaptive Clearing spaces its cuts by the tool's engagement and Rest
   // Machining follows the walls: neither has a stepover (mitcad#2824).
   if (facing || type == QStringLiteral("pocket") || roughing || raster) {
@@ -5438,6 +5520,11 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       if (!typed.isEmpty()) {
         return typed;
       }
+      // A drilling's feed per rev is worked out in the panel (S3b).
+      if (QLatin1String(key) == QLatin1String("feed_per_rev")) {
+        const std::optional<double> perRev = camDrillFeedPerRev(*autoCache, state, context, type);
+        return perRev ? cmd::lengthText(*perRev, context) : QString();
+      }
       const QJsonObject values = camAutoValues(*autoCache, state, context, type);
       return camAutoText(values.value(QLatin1String(key)).toObject(), kind, context);
     };
@@ -5458,6 +5545,20 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
           switch (section) {
           case cam::OpSection::FeedsAndSpeeds: {
             const QString rpm = shown("spindle_rpm", ValueKind::Unitless, state, context);
+            if (drill && !setupOnLathe(state)) {
+              // A drilling: its feed per rev and the plunge feed it makes.
+              const QString plunge = shown("plunge_feed", ValueKind::Length, state, context);
+              const QString perRev = shown("feed_per_rev", ValueKind::Length, state, context);
+              if (!rpm.isEmpty()) {
+                parts << tr("%1 rpm").arg(rpm);
+              }
+              if (!perRev.isEmpty()) {
+                parts << tr("%1/rev (%2/min)").arg(perRev, plunge);
+              } else if (!plunge.isEmpty()) {
+                parts << tr("plunge %1/min").arg(plunge);
+              }
+              return parts.join(dot);
+            }
             const QString feed = shown("feed", ValueKind::Length, state, context);
             const QString plunge = shown("plunge_feed", ValueKind::Length, state, context);
             if (!rpm.isEmpty()) {

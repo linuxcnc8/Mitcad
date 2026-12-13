@@ -29,7 +29,8 @@ const QHash<QString, OpSection>& sectionTable() {
          "stock_contours", "extension_method", "stock_offset", "side", "flipped_outlines", "rest_source",
          "rest_operation", "from_tool", "slope", "chamfer_width", "chamfer_tip_offset", "chamfer_clearance"});
     put(OpSection::Tool, {"tool"});
-    put(OpSection::FeedsAndSpeeds, {"calc_material", "calc_note", "spindle_rpm", "feed", "plunge_feed"});
+    put(OpSection::FeedsAndSpeeds,
+        {"calc_material", "calc_note", "spindle_rpm", "feed", "plunge_feed", "feed_per_rev"});
     put(OpSection::Depths, {"top", "bottom", "auto_bottom_from_selection", "legacy_auto_bottom", "pick_top",
                             "pick_bottom", "height_pick", "height_pick_note", "height_fix"});
     put(OpSection::Passes,

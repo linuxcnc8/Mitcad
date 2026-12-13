@@ -1147,6 +1147,15 @@ list of the setup's machine (the router list on a machine whose rigidity
 is Router), and a material already chosen even when it is not on the list.
 Calculate… ends its line with "(shop numbers)" when one was used.
 
+**Feed per Rev on Drill (calculator S3b).** A drilling drills at its
+Plunge Feed per Minute, so on a milling setup its panel shows **Feed per
+Rev** beside it (the plunge feed over the spindle speed) and hides Feed
+per Minute (it plays no part in drilling; its value is kept). Typing a
+feed per rev sets the plunge feed from the spindle speed, rounded down to
+a whole mm/min, and a new spindle speed keeps the feed per rev; only the
+feed per minute is stored, so programs are as before. A feed per rev over
+5 mm (a slip such as "0.15 m") sets nothing.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest
