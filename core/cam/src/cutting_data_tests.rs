@@ -69,10 +69,18 @@ fn every_material_has_its_row_and_word() {
     }
     assert_eq!(TABLE.len(), WorkMaterial::ALL.len());
     assert_eq!(WorkMaterial::from_word("unobtainium"), None);
-    // The shop runs 90-180 m/min in steel with carbide: the table's
-    // steels sit at the low end of it.
-    for m in [WorkMaterial::Steel1040, WorkMaterial::Steel4140] {
-        assert!((90.0..=130.0).contains(&m.row().carbide.vc), "{m:?}");
+    // The shop's own carbide numbers in steel (user, 2026-12-13).
+    assert_eq!(WorkMaterial::Steel1040.row().carbide.vc, 150.0);
+    assert_eq!(WorkMaterial::Steel4140.row().carbide.vc, 130.0);
+    // HSS / HSS-Co drills: 30 soft steel, 23 4140, 10 stainless, 40 the rest.
+    for m in WorkMaterial::ALL {
+        let want = match m {
+            WorkMaterial::Steel1040 => 30.0,
+            WorkMaterial::Steel4140 => 23.0,
+            WorkMaterial::Stainless304 | WorkMaterial::Stainless316 => 10.0,
+            _ => 40.0,
+        };
+        assert_eq!(m.row().hss_drill_vc, want, "{m:?}");
     }
     // The file word is the word, for every material.
     for m in WorkMaterial::ALL {
@@ -154,7 +162,7 @@ fn the_slow_bt50_caps_the_speed_and_the_feed_follows() {
     assert_eq!(
         r.notes,
         vec![
-            "1,500 rpm is the machine's top speed: this 10 mm tool runs at 47 m/min instead of 120; the feed follows."
+            "1,500 rpm is the machine's top speed: this 10 mm tool runs at 47 m/min instead of 150; the feed follows."
                 .to_string()
         ]
     );
@@ -177,10 +185,10 @@ fn a_face_mill_on_the_bt50() {
         CutKind::Face,
     ))
     .unwrap();
-    // 120,000 / (pi x 50) = 764 rpm, under the cap: 760.
-    assert_eq!(r.spindle_rpm, 760.0);
+    // 150,000 / (pi x 50) = 955 rpm, under the cap: 950.
+    assert_eq!(r.spindle_rpm, 950.0);
     // A big tool takes a thicker chip: 0.05 x 1.7.
-    assert!(near(r.feed, 323.0, 1.0), "{}", r.feed);
+    assert!(near(r.feed, 404.0, 1.0), "{}", r.feed);
     assert_eq!(r.stepover, Some(35.0));
     assert_eq!(r.stepdown, Some(3.0));
     assert!(r.notes.is_empty(), "{:?}", r.notes);
@@ -236,7 +244,7 @@ fn a_big_tool_under_a_routers_slowest_speed_says_it_wears() {
     .unwrap();
     assert_eq!(r.spindle_rpm, 6_000.0);
     assert!(r.notes[0].starts_with(
-        "6,000 rpm is the machine's slowest speed: this 12 mm tool runs at 226 m/min instead of 120"
+        "6,000 rpm is the machine's slowest speed: this 12 mm tool runs at 226 m/min instead of 150"
     ));
 }
 
@@ -292,9 +300,9 @@ fn a_drill_pecks_by_the_material() {
         material: Some(CutterMaterial::Carbide),
     };
     let r = calculate(&ask(WorkMaterial::Steel1040, drill, haas(), CutKind::Hole)).unwrap();
-    // Drilling at 70 % of 120 m/min: 84,000 / (pi x 10) = 2,674 rpm.
-    assert_eq!(r.spindle_rpm, 2_670.0);
-    assert_eq!(r.feed, (0.2_f64 * 2_670.0).floor());
+    // Carbide drilling at 70 % of 150 m/min: 105,000 / (pi x 10) = 3,342 rpm.
+    assert_eq!(r.spindle_rpm, 3_340.0);
+    assert_eq!(r.feed, (0.2_f64 * 3_340.0).floor());
     assert_eq!(r.stepdown, Some(10.0));
     assert!(r.power_kw.unwrap() > 0.0);
     let r = calculate(&ask(
@@ -310,8 +318,33 @@ fn a_drill_pecks_by_the_material() {
         ..drill
     };
     let s = calculate(&ask(WorkMaterial::Steel1040, spot, haas(), CutKind::Hole)).unwrap();
-    assert_eq!(s.feed, (0.1_f64 * 2_670.0).floor());
+    assert_eq!(s.feed, (0.1_f64 * 3_340.0).floor());
     assert_eq!(s.stepdown, None);
+    // HSS and HSS-Co drills at the shop's drilling speed, the same for
+    // both: 23 m/min in 4140 is 23,000 / (pi x 10) = 732 rpm; a reamer at
+    // half of it.
+    for cutter in [CutterMaterial::Hss, CutterMaterial::Cobalt] {
+        let hss = CalcTool {
+            material: Some(cutter),
+            ..drill
+        };
+        let r = calculate(&ask(WorkMaterial::Steel4140, hss, haas(), CutKind::Hole)).unwrap();
+        assert_eq!(r.spindle_rpm, 730.0, "{cutter:?}");
+        let r = calculate(&ask(
+            WorkMaterial::Aluminium6061,
+            hss,
+            haas(),
+            CutKind::Hole,
+        ))
+        .unwrap();
+        assert_eq!(r.spindle_rpm, 1_270.0, "{cutter:?}");
+        let reamer = CalcTool {
+            kind: CalcToolKind::Reamer,
+            ..hss
+        };
+        let r = calculate(&ask(WorkMaterial::Steel1040, reamer, haas(), CutKind::Hole)).unwrap();
+        assert_eq!(r.spindle_rpm, 470.0, "{cutter:?}");
+    }
     let e = calculate(&ask(WorkMaterial::Hardwood, drill, router(), CutKind::Hole)).unwrap_err();
     assert_eq!(
         e,
@@ -428,7 +461,7 @@ fn tough_materials_take_less_stepover_and_finishing_feeds_slower() {
     let finish = calculate(&ask(WorkMaterial::Steel1040, tool, haas(), CutKind::Finish)).unwrap();
     assert_eq!(finish.stepdown, None);
     assert_eq!(finish.stepover, None);
-    assert_eq!(finish.feed, (0.05_f64 * 0.7 * 4.0 * 3_810.0).floor());
+    assert_eq!(finish.feed, (0.05_f64 * 0.7 * 4.0 * 4_770.0).floor());
 }
 
 #[test]

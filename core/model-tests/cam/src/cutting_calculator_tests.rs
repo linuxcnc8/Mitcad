@@ -341,7 +341,7 @@ fn an_operations_values_for_its_cut() {
                "changes": {"kind": {"type": "drill"}, "tool": 2}}),
     );
     assert_eq!(drill["cut"], json!("hole"), "{drill}");
-    assert_eq!(drill["changes"]["cutting"]["spindle_rpm"], json!(2670.0));
+    assert_eq!(drill["changes"]["cutting"]["spindle_rpm"], json!(3340.0));
     assert!(drill["changes"].get("stepover").is_none());
     assert!(drill["changes"].get("depths").is_none());
 }
@@ -374,13 +374,13 @@ fn the_example_tormach_is_a_small_mill_with_its_power_check() {
         json!({"query": "cam_cutting_calculate", "material": "steel_1040",
                "tool": tool, "machine": "tormach-1100m"}),
     );
-    assert_eq!(answer["row"]["spindle_rpm"], json!(3810.0), "{answer}");
-    assert_eq!(answer["row"]["feed"], json!(571.0)); // 0.05 x 3 x 3810
+    assert_eq!(answer["row"]["spindle_rpm"], json!(4770.0), "{answer}");
+    assert_eq!(answer["row"]["feed"], json!(715.0)); // 0.05 x 3 x 4770
     let power = answer["power_kw"].as_f64().unwrap();
     assert!(power <= 0.8 * 1.49 + 1e-9, "{answer}");
-    assert_eq!(answer["stepdown"], json!(2.4));
+    assert_eq!(answer["stepdown"], json!(1.9));
     assert_eq!(
         answer["notes"][0],
-        json!("The stepdown is cut back to 2.4 mm to stay within the spindle's 1.49 kW.")
+        json!("The stepdown is cut back to 1.9 mm to stay within the spindle's 1.49 kW.")
     );
 }

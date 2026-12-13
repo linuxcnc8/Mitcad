@@ -654,18 +654,22 @@ fastest feed. Plunge feed 30 % of the feed (50 % in wood). The stepdown
 and stepover by rigidity and cut (slot, pocket, adaptive, facing; 70 % of
 the stepover in 4140 and stainless), never deeper than the flutes; with a
 known spindle power the stepdown is cut back to 80 % of it (the feed,
-when the step down is the operation's own). Drills: 70 % of the milling
-speed, a feed per turn by material and diameter, a peck by material.
+when the step down is the operation's own). Drills: carbide at 70 % of
+the milling speed, HSS and HSS-Co at their own drilling speed (30 m/min
+in soft steel, 23 in 4140, 10 in stainless, 40 in everything else); a
+feed per turn by material and diameter, a peck by material.
 Taps: a slow speed and the feed exactly the pitch times the speed
 (refused when the machine can't run that slowly or that fast). Reamers:
-half the drilling speed, 2.5 times its feed per turn. A Contour is worked
+half the drilling speed, 2.5 times its feed per turn. Spot drills: the
+drilling speed, half its feed per turn. A Contour is worked
 out as a slot (stock round the part may meet the full width), Rest
 Machining and 3D Roughing as a pocket, finishing as a light pass. Not
 worked out (said): slot, dovetail and lollipop mills, thread mills,
 counterbores, boring heads, probes, lathe tools and turning.
 
-The table is MitCad's own conservative numbers (steels with carbide at
-90-120 m/min).
+The table is MitCad's own conservative numbers; steels with carbide at
+the shop's own 150 m/min (1040) and 130 m/min (4140), stainless 100 and
+85 m/min.
 
 ## Tool changers
 

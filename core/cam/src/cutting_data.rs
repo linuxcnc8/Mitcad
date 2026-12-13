@@ -195,6 +195,10 @@ pub struct MaterialRow {
     pub peck: f64,
     /// An HSS tap's cutting speed (m/min).
     pub tap_vc: f64,
+    /// An HSS or HSS-Co (cobalt) drill's cutting speed (m/min): the shop's
+    /// own drilling numbers (user, 2026-12-13), not a share of the milling
+    /// speed; HSS spot drills run at it too, HSS reamers at half of it.
+    pub hss_drill_vc: f64,
 }
 
 const fn row(
@@ -205,6 +209,7 @@ const fn row(
     drill_f10: Option<(f64, f64)>,
     peck: f64,
     tap_vc: f64,
+    hss_drill_vc: f64,
 ) -> MaterialRow {
     MaterialRow {
         material,
@@ -220,47 +225,56 @@ const fn row(
         drill_f10,
         peck,
         tap_vc,
+        hss_drill_vc,
     }
 }
 
-/// The table: MitCad's own conservative numbers for wet cutting. With
-/// carbide the steels sit at the low end of 90-180 m/min.
+/// The table: MitCad's own conservative numbers for wet cutting. Carbide
+/// in steel from the shop's own numbers (user, 2026-12-13): 1040 at 150
+/// m/min, 4140 at 130, stainless in the old ratio to 1040 (304 at 100, 316
+/// at 85). The last number of a row is the HSS / HSS-Co drill's speed
+/// (user, 2026-12-13): 30 in soft steel, 23 in 4140, 10 in stainless, 40
+/// in everything else.
 pub const TABLE: [MaterialRow; 13] = [
     row(
         WorkMaterial::Steel1040,
-        (120.0, 0.05),
+        (150.0, 0.05),
         (25.0, 0.04),
         1700.0,
         Some((0.20, 0.15)),
         1.0,
         10.0,
+        30.0,
     ),
     row(
         WorkMaterial::Steel4140,
-        (90.0, 0.04),
+        (130.0, 0.04),
         (15.0, 0.03),
         2000.0,
         Some((0.15, 0.10)),
         1.0,
         6.0,
+        23.0,
     ),
     row(
         WorkMaterial::Stainless304,
-        (80.0, 0.04),
+        (100.0, 0.04),
         (12.0, 0.025),
         2200.0,
         Some((0.12, 0.08)),
         0.75,
         5.0,
+        10.0,
     ),
     row(
         WorkMaterial::Stainless316,
-        (70.0, 0.035),
+        (85.0, 0.035),
         (10.0, 0.025),
         2300.0,
         Some((0.12, 0.08)),
         0.75,
         4.0,
+        10.0,
     ),
     row(
         WorkMaterial::Aluminium6061,
@@ -270,6 +284,7 @@ pub const TABLE: [MaterialRow; 13] = [
         Some((0.25, 0.20)),
         1.5,
         20.0,
+        40.0,
     ),
     row(
         WorkMaterial::Aluminium7075,
@@ -279,6 +294,7 @@ pub const TABLE: [MaterialRow; 13] = [
         Some((0.25, 0.20)),
         1.5,
         15.0,
+        40.0,
     ),
     // Brass and copper (user OK'd 2026-12-10): free-cutting brass breaks
     // its chips; copper is gummy (shorter pecks, slower tap).
@@ -290,6 +306,7 @@ pub const TABLE: [MaterialRow; 13] = [
         Some((0.20, 0.15)),
         1.5,
         15.0,
+        40.0,
     ),
     row(
         WorkMaterial::CopperC110,
@@ -299,6 +316,7 @@ pub const TABLE: [MaterialRow; 13] = [
         Some((0.15, 0.10)),
         0.75,
         8.0,
+        40.0,
     ),
     row(
         WorkMaterial::Plastic,
@@ -308,6 +326,7 @@ pub const TABLE: [MaterialRow; 13] = [
         Some((0.25, 0.20)),
         1.5,
         15.0,
+        40.0,
     ),
     row(
         WorkMaterial::Softwood,
@@ -317,6 +336,7 @@ pub const TABLE: [MaterialRow; 13] = [
         None,
         2.0,
         0.0,
+        40.0,
     ),
     row(
         WorkMaterial::Hardwood,
@@ -326,6 +346,7 @@ pub const TABLE: [MaterialRow; 13] = [
         None,
         2.0,
         0.0,
+        40.0,
     ),
     row(
         WorkMaterial::Mdf,
@@ -335,6 +356,7 @@ pub const TABLE: [MaterialRow; 13] = [
         None,
         2.0,
         0.0,
+        40.0,
     ),
     row(
         WorkMaterial::Plywood,
@@ -344,6 +366,7 @@ pub const TABLE: [MaterialRow; 13] = [
         None,
         2.0,
         0.0,
+        40.0,
     ),
 ];
 
@@ -785,9 +808,30 @@ fn hole_values(
     let f10 = if carbide { f_carbide } else { f_hss };
     let f_drill = f10 * (d / 10.0).clamp(0.3, 2.0);
     let (vc, per_rev, peck) = match tool.kind {
-        CalcToolKind::Drill => (0.7 * base.vc, f_drill, Some(row.peck * d)),
-        CalcToolKind::SpotDrill => (0.7 * base.vc, 0.5 * f_drill, None),
-        CalcToolKind::Reamer => (0.35 * base.vc, 2.5 * f_drill, None),
+        // Carbide at 70 % of its milling speed; HSS and HSS-Co at the
+        // shop's drilling speed (no cobalt bonus: those are cobalt drills'
+        // numbers).
+        CalcToolKind::Drill | CalcToolKind::SpotDrill => {
+            let vc = if carbide {
+                0.7 * base.vc
+            } else {
+                row.hss_drill_vc
+            };
+            let (per_rev, peck) = if tool.kind == CalcToolKind::Drill {
+                (f_drill, Some(row.peck * d))
+            } else {
+                (0.5 * f_drill, None)
+            };
+            (vc, per_rev, peck)
+        }
+        CalcToolKind::Reamer => {
+            let vc = if carbide {
+                0.35 * base.vc
+            } else {
+                0.5 * row.hss_drill_vc
+            };
+            (vc, 2.5 * f_drill, None)
+        }
         CalcToolKind::Tap { pitch } => {
             if !(pitch.is_finite() && pitch > 0.0) {
                 return Err("The tap's pitch must be more than zero.".into());
