@@ -42,6 +42,7 @@ pub mod pattern;
 pub use pattern::{CamPattern, CamPatternKind};
 pub mod tool_library;
 // The speeds and feeds calculator's query fields.
+pub mod cutting_data_file;
 pub mod cutting_query;
 mod tool_profile;
 

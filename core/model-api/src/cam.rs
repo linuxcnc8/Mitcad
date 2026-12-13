@@ -234,6 +234,14 @@ named_enum! {
             #[serde(default)]
             expected_version: Option<u32>,
         },
+        // The shop's cutting data (calculator C1): the user library's
+        // file written, the design not changed; refused when another save
+        // came in since `expected_version` was read.
+        "cam_cutting_data_put" => CuttingDataPut {
+            data: Box<mitcad_model::cam::cutting_data_file::CuttingData>,
+            #[serde(default)]
+            expected_version: Option<u32>,
+        },
         "cam_tool_library_delete" => ToolLibraryDelete {
             library: String,
             #[serde(default)]
@@ -767,6 +775,10 @@ pub(super) fn run_cam_command<K: Kernel>(
             )?;
             json!({"path": path.display().to_string(), "version": version})
         }
+        CamCommand::CuttingDataPut {
+            data,
+            expected_version,
+        } => doc.put_cam_cutting_data(&data, expected_version)?,
         CamCommand::ToolLibraryDelete {
             library: from,
             project,
@@ -923,6 +935,11 @@ pub(super) fn library_machine<K: Kernel>(
         &query.id,
         query.project.as_deref().map(Path::new),
     )?)
+}
+
+/// The `cam_cutting_data` query: the shop's cutting data (calculator C1).
+pub(super) fn cutting_data<K: Kernel>(doc: &Document<K>) -> Result<Value, ApiError> {
+    Ok(doc.cam_cutting_data_json()?)
 }
 
 /// The `cam_tool_libraries` query.

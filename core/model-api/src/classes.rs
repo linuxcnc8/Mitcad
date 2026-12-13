@@ -660,6 +660,7 @@ const COMMANDS: &[(&str, ApiClass)] = &[
     // Standard tool libraries and tool cribs, by their folders' files; the
     // design's tools updated from their cribs.
     ("cam_tool_library_put", FileIo),
+    ("cam_cutting_data_put", FileIo),
     ("cam_tool_library_delete", FileIo),
     ("cam_tool_library_tool_put", FileIo),
     ("cam_tool_library_tool_delete", FileIo),
@@ -1190,6 +1191,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_tools_read", FileIo),
     ("cam_tool_uses", Model),
     ("cam_tool_libraries", FileIo),
+    ("cam_cutting_data", FileIo),
     ("cam_crib_changes", FileIo),
     ("cam_crib_groups", FileIo),
     ("cam_design_tool_changes", FileIo),

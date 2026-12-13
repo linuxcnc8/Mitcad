@@ -2042,6 +2042,7 @@ named_enum! {
         // Standard tool libraries, tool cribs and the design's copies
         // against their cribs.
         "cam_tool_libraries" => CamToolLibraries(cam::ToolLibrariesQuery),
+        "cam_cutting_data" => CamCuttingData,
         "cam_crib_changes" => CamCribChanges(cam::CribChangesQuery),
         "cam_crib_groups" => CamCribGroups(cam::CribGroupsQuery),
         "cam_design_tool_changes" => CamDesignToolChanges(cam::DesignToolChangesQuery),
@@ -3241,6 +3242,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamLibraryMachine(query) => cam::library_machine(self, &query)?,
             Query::CamToolUses(query) => cam::tool_uses(self, &query),
             Query::CamToolLibraries(query) => cam::tool_libraries(self, &query),
+            Query::CamCuttingData => cam::cutting_data(self)?,
             Query::CamCribChanges(query) => cam::crib_changes(self, &query)?,
             Query::CamCribGroups(query) => cam::crib_groups(self, &query)?,
             Query::CamDesignToolChanges(query) => cam::design_tool_changes(self, &query)?,

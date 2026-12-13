@@ -1123,6 +1123,18 @@ the browser a row with its tool, `T3 6 mm flat end mill` (from
 opening the operations; a double-click opens the operation; the warning
 colour where the machine has no such tool or its crib changed.
 
+**Shop numbers and coolant (calculator C1, 2026-12-13).** The shop's own
+numbers live in one file shared by every machine, `cam/cutting-data.json`
+in the user's CAM library folder (`cam_cutting_data`,
+`cam_cutting_data_put`): per material, end mill speed and chip load at 10
+mm (carbide and HSS), drill speed and feed per revolution at a 10 mm
+drill (carbide and HSS/HSS-Co), tap speed. Each number given replaces the
+table's; the answer says `shop` when one was used. The file also keeps the
+materials offered on mills (8 by default) and on routers (6). An
+operation's own Coolant slows steel and stainless: Mist 0.9 of the speed,
+Air or no coolant 0.8 (said in a note); flood is the table's. A tool's row
+is worked out with flood. The tab to edit the file comes next (S3).
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest
