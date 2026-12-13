@@ -538,6 +538,18 @@ Zkontrolujte připojení k internetu a znovu otevřete výukovou lekci.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Nejbližší první</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>V řadách</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Podle výběru</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Podél X</translation>
     </message>

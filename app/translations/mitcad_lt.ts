@@ -538,6 +538,18 @@ Patikrinkite interneto ryšį ir vėl atidarykite mokymo priemonę.</translation
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Pirmiausia artimiausia</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Eilėmis</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Kaip pasirinkta</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Išilgai X</translation>
     </message>

@@ -178,6 +178,7 @@ fn a_shifted_toolpath_moves_its_arcs_cycles_and_keeps_its_dwells() {
             dwell: 0.5,
             peck_reduction: 0.0,
             min_peck: 0.0,
+            order: Default::default(),
         },
         &tool,
     )

@@ -535,6 +535,18 @@ kontrollige internetiühendust ja avage õpetus uuesti.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Lähim enne</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Ridadena</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Valitud järjekorras</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Piki X-i</translation>
     </message>

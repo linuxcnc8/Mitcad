@@ -975,6 +975,7 @@ fn holes(peck: bool, chip_break: bool) -> Program {
             feed: 200.0,
             plunge_feed: 150.0,
         },
+        order: Default::default(),
     };
     let mut p = Program::new("Holes", 15.0);
     p.operations.push(ProgramOp {
@@ -1491,6 +1492,7 @@ fn drilling(name: &str, points: Vec<[f64; 2]>, peck: bool, chip_break: bool) -> 
             feed: 200.0,
             plunge_feed: 150.0,
         },
+        order: Default::default(),
     };
     ProgramOp {
         copy: None,

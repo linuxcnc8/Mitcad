@@ -49,6 +49,77 @@ pub struct DrillOp {
     pub peck_reduction: f64,
     #[serde(default)]
     pub min_peck: f64,
+    /// The order the holes are drilled in (idea I14); nearest first when
+    /// left out.
+    #[serde(default, skip_serializing_if = "HoleOrder::is_nearest")]
+    pub order: HoleOrder,
+}
+
+/// The order a drilling's holes are drilled in (idea I14).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoleOrder {
+    /// The nearest hole next, from the work zero (as always).
+    #[default]
+    Nearest,
+    /// In rows along X, from the lowest Y up, each row the other way
+    /// (holes within 0.5 mm in Y are one row).
+    Rows,
+    /// As the holes were picked.
+    Picked,
+}
+
+impl HoleOrder {
+    pub fn is_nearest(&self) -> bool {
+        *self == HoleOrder::Nearest
+    }
+}
+
+/// How far apart in Y two holes may be and be in one row.
+const ROW_TOLERANCE: f64 = 0.5;
+
+/// The holes in the order they are drilled.
+fn hole_order(points: &[[f64; 2]], order: HoleOrder) -> Vec<[f64; 2]> {
+    match order {
+        HoleOrder::Picked => points.to_vec(),
+        HoleOrder::Nearest => {
+            let mut left: Vec<[f64; 2]> = points.to_vec();
+            let mut at = [0.0, 0.0];
+            let mut out = Vec::with_capacity(left.len());
+            while !left.is_empty() {
+                let i = (0..left.len())
+                    .min_by(|&a, &c| {
+                        let da = (left[a][0] - at[0]).hypot(left[a][1] - at[1]);
+                        let dc = (left[c][0] - at[0]).hypot(left[c][1] - at[1]);
+                        da.total_cmp(&dc)
+                    })
+                    .expect("a hole");
+                at = left.remove(i);
+                out.push(at);
+            }
+            out
+        }
+        HoleOrder::Rows => {
+            let mut sorted: Vec<[f64; 2]> = points.to_vec();
+            sorted.sort_by(|a, b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])));
+            let mut rows: Vec<Vec<[f64; 2]>> = Vec::new();
+            for p in sorted {
+                match rows.last_mut() {
+                    Some(row) if (p[1] - row[0][1]).abs() <= ROW_TOLERANCE => row.push(p),
+                    _ => rows.push(vec![p]),
+                }
+            }
+            let mut out = Vec::new();
+            for (k, mut row) in rows.into_iter().enumerate() {
+                row.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                if k % 2 == 1 {
+                    row.reverse();
+                }
+                out.extend(row);
+            }
+            out
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -311,18 +382,9 @@ pub fn drill_with(
     let mut b = PathBuilder::new();
     let mut dwells: Vec<crate::toolpath::Dwell> = Vec::new();
     let mut order: Vec<[f64; 2]> = Vec::new();
-    // Nearest hole next.
-    let mut left: Vec<[f64; 2]> = op.points.clone();
+    // In the order asked (idea I14): the nearest hole next by default.
     let mut at = [0.0, 0.0];
-    while !left.is_empty() {
-        let i = (0..left.len())
-            .min_by(|&a, &c| {
-                let da = (left[a][0] - at[0]).hypot(left[a][1] - at[1]);
-                let dc = (left[c][0] - at[0]).hypot(left[c][1] - at[1]);
-                da.total_cmp(&dc)
-            })
-            .expect("a hole");
-        let p = left.remove(i);
+    for p in hole_order(&op.points, op.order) {
         // After a hole the tool is at the retract height above it: on
         // along it where the way is clear (B1), else up and over.
         let low = !order.is_empty() && hops.is_some_and(|h| h.clear(at, p, op.heights.retract));
@@ -427,6 +489,7 @@ mod tests {
                 feed: 200.0,
                 plunge_feed: 150.0,
             },
+            order: Default::default(),
         }
     }
 
@@ -713,5 +776,33 @@ mod tests {
         );
         o.canned_cycle = false;
         assert!(drill(&o, &t).unwrap().cycles.is_empty());
+    }
+
+    #[test]
+    fn holes_go_in_rows_or_as_picked_when_asked() {
+        // Idea I14: two rows of three, picked jumbled.
+        let picked = vec![
+            [20.0, 10.0],
+            [0.0, 0.2],
+            [10.0, 10.1],
+            [20.0, 0.0],
+            [0.0, 10.0],
+            [10.0, 0.0],
+        ];
+        assert_eq!(hole_order(&picked, HoleOrder::Picked), picked);
+        assert_eq!(
+            hole_order(&picked, HoleOrder::Rows),
+            vec![
+                [0.0, 0.2],
+                [10.0, 0.0],
+                [20.0, 0.0],
+                [20.0, 10.0],
+                [10.0, 10.1],
+                [0.0, 10.0]
+            ],
+            "the first row along +X, the next back"
+        );
+        // Nearest first from the work zero, as always.
+        assert_eq!(hole_order(&picked, HoleOrder::Nearest)[0], [0.0, 0.2]);
     }
 }

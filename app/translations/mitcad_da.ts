@@ -535,6 +535,18 @@ Tjek internetforbindelsen, og åbn vejledningen igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Nærmeste først</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>I rækker</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Som valgt</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Langs X</translation>
     </message>

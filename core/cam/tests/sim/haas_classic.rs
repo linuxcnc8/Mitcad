@@ -1129,6 +1129,7 @@ fn holes(peck: bool, chip_break: bool) -> Program {
             feed: 200.0,
             plunge_feed: 150.0,
         },
+        order: Default::default(),
     };
     let mut p = Program::new("Holes", 15.0);
     p.operations.push(op(

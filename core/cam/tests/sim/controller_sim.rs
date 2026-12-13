@@ -282,6 +282,7 @@ fn plate() -> Program {
             chip_break: false,
             canned_cycle: true,
             cutting: cutting(12000.0, 400.0, 150.0),
+            order: Default::default(),
         },
         &t3,
     )
@@ -409,6 +410,7 @@ fn plate_of_many_ways() -> Program {
                 chip_break: peck,
                 canned_cycle: true,
                 cutting: cutting(12000.0, 400.0, 150.0),
+                order: Default::default(),
             },
             &t3,
         )

@@ -532,6 +532,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>가까운 순</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>행 단위</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>선택한 순서</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>X 방향</translation>
     </message>

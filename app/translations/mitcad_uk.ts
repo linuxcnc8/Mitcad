@@ -538,6 +538,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Спершу найближчий</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Рядами</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Як вибрано</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Уздовж X</translation>
     </message>

@@ -535,6 +535,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Πρώτα το πλησιέστερο</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Σε σειρές</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Όπως επιλέχθηκαν</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Κατά X</translation>
     </message>

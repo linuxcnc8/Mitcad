@@ -532,6 +532,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>近い順</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>行ごと</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>選択順</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>X方向</translation>
     </message>

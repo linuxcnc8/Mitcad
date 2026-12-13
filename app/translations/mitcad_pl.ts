@@ -538,6 +538,18 @@ Sprawdź połączenie z internetem i ponownie otwórz samouczek.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Najbliższy najpierw</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Rzędami</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Jak wybrano</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Wzdłuż X</translation>
     </message>

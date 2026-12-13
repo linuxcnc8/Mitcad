@@ -535,6 +535,18 @@ Tarkista internetyhteys ja avaa tutoriaali uudelleen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Lähin ensin</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Riveittäin</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Valintajärjestyksessä</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Pitkin X:ää</translation>
     </message>

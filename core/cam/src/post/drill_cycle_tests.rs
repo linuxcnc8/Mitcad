@@ -34,6 +34,7 @@ fn op(peck: bool, dwell: f64, reduction: f64) -> DrillOp {
         dwell,
         peck_reduction: reduction,
         min_peck: 1.0,
+        order: Default::default(),
     }
 }
 

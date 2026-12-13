@@ -538,6 +538,18 @@ Provjerite internetsku vezu i ponovno otvorite vodič.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Najbliži prvi</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>U redovima</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Kako je odabrano</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Duž X</translation>
     </message>

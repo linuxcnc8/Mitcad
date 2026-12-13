@@ -538,6 +538,18 @@ Pārbaudiet interneta savienojumu un vēlreiz atveriet pamācību.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Vispirms tuvākais</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Rindās</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Kā izvēlēts</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Gar X</translation>
     </message>

@@ -535,6 +535,18 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Първо най-близкият</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>По редове</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Както са избрани</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>По X</translation>
     </message>

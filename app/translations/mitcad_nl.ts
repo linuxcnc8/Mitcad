@@ -535,6 +535,18 @@ Controleer de internetverbinding en open de tutorial opnieuw.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Dichtstbijzijnde eerst</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>In rijen</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Zoals gekozen</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Langs X</translation>
     </message>

@@ -535,6 +535,18 @@ Vérifiez la connexion Internet et ouvrez de nouveau le tutoriel.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Le plus proche d’abord</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>En rangées</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Dans l’ordre choisi</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Le long de X</translation>
     </message>

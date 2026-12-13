@@ -538,6 +538,18 @@ Verificați conexiunea la internet și deschideți din nou tutorialul.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Cel mai apropiat întâi</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Pe rânduri</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>În ordinea alegerii</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>De-a lungul X</translation>
     </message>

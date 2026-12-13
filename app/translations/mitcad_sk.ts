@@ -538,6 +538,18 @@ Skontrolujte internetové pripojenie a znova otvorte návod.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Najbližší najprv</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>V radoch</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Podľa výberu</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Pozdĺž X</translation>
     </message>

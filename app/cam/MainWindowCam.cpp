@@ -1317,6 +1317,11 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   if (contour || chamfer) {
     kind.insert(QStringLiteral("side"), state.choice(QStringLiteral("side")));
   } else if (drill) {
+    // Hole Order (idea I14): kept only when not nearest first.
+    const QString holeOrder = state.choice(QStringLiteral("hole_order"));
+    if (!holeOrder.isEmpty() && holeOrder != QStringLiteral("nearest")) {
+      kind.insert(QStringLiteral("order"), holeOrder);
+    }
     // Cycle Type (H2a); the old peck / chip_break written to match, so the
     // design still drills the same way where `cycle` isn't read.
     const QString cycle = state.choice(QStringLiteral("drill_cycle"));
@@ -5507,6 +5512,16 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           .withHeading(tr("Drilling"))
                           .withTooltip(tr("Auto: spot drill spots; others by depth: 1 x dia. in one go, 4 x chip breaking, "
                                           "deeper full retract")));
+    // Hole Order (idea I14): nearest first (as always), in rows, or as
+    // picked; the moves between holes are checked as before (B1).
+    def.inputs.append(choiceInput(QStringLiteral("hole_order"), tr("Hole Order"),
+                                  {{QStringLiteral("nearest"), QStringLiteral("Nearest First")},
+                                   {QStringLiteral("rows"), QStringLiteral("In Rows")},
+                                   {QStringLiteral("picked"), QStringLiteral("As Picked")}},
+                                  QStringLiteral("nearest"))
+                          .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
+                          .withTooltip(tr("Nearest hole next; rows along X, each the other way; or the order "
+                                          "picked")));
     def.inputs.append(valueInput(QStringLiteral("drill_dwell"), tr("Dwelling Period"), ValueKind::Unitless, QString())
                           .withVisible(cycleIs({"spot", "dwell"}))
                           .withTooltip(tr("Seconds at the bottom of each hole (G82); needed for Counterboring")));
@@ -6097,6 +6112,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                                                                     : QStringLiteral("peck");
       }
       state.setChoice(QStringLiteral("drill_cycle"), cycle);
+      const QString holeOrder = str(kind, "order");
+      state.setChoice(QStringLiteral("hole_order"), holeOrder.isEmpty() ? QStringLiteral("nearest") : holeOrder);
       loadCamValue(state, QStringLiteral("drill_dwell"), kind.value(QStringLiteral("dwell")), ValueKind::Unitless,
                    context);
       loadCamValue(state, QStringLiteral("peck_reduction"), kind.value(QStringLiteral("peck_reduction")),

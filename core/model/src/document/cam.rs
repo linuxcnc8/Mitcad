@@ -2326,6 +2326,7 @@ impl<K: Kernel> Document<K> {
                 tip_through,
                 break_through,
                 holes: _,
+                order,
             } => {
                 if outlines.points.is_empty() {
                     return Err(
@@ -2402,6 +2403,10 @@ impl<K: Kernel> Document<K> {
                        "heights": heights, "peck": peck, "chip_break": chip_break,
                        "canned_cycle": canned_cycle,
                        "cutting": cutting});
+                // Hole Order (idea I14): only when not nearest first.
+                if !order.is_nearest() {
+                    drill["order"] = json!(order);
+                }
                 for (key, value) in [
                     ("dwell", dwell_s),
                     ("peck_reduction", reduction),

@@ -541,6 +541,18 @@ Preverite internetno povezavo in znova odprite vaje.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Najbližja najprej</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>V vrstah</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Kot izbrano</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Vzdolž X</translation>
     </message>

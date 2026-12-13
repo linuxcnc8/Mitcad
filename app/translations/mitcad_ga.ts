@@ -538,6 +538,18 @@ Seiceáil an nasc idirlín agus oscail an teagaisc arís.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>An ceann is gaire ar dtús</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>I sraitheanna</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Mar a roghnaíodh</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Feadh X</translation>
     </message>

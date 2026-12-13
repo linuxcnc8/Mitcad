@@ -532,6 +532,18 @@ Ellenőrizze az internetkapcsolatot, majd nyissa meg újra az oktatóanyagot.</t
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>A legközelebbi először</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Soronként</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>A kiválasztás sorrendjében</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>X mentén</translation>
     </message>

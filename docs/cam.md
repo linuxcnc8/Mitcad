@@ -1212,6 +1212,12 @@ tip) / 2 / tan(angle / 2). A chamfer no wider than the tip, or wider than
 the tool, is refused under the field and sets nothing. Feed per Rev (S3b)
 too now takes effect once typed in full.
 
+**Hole Order (idea I14, 2026-12-14).** A drilling on a mill drills its
+holes **Nearest First** (from the work zero, as always), **In Rows**
+(along X from the lowest Y, each row the other way; holes within 0.5 mm
+in Y are one row) or **As Picked**. Kind drill `order` (`rows`, `picked`;
+left out: nearest). The moves between holes are checked as before (B1).
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

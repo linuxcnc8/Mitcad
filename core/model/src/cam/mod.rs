@@ -2286,6 +2286,12 @@ pub enum OperationKind {
         /// alone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         holes: Option<HoleSelection>,
+        /// Hole Order (idea I14): nearest first when left out.
+        #[serde(
+            default,
+            skip_serializing_if = "mitcad_cam::ops::drill::HoleOrder::is_nearest"
+        )]
+        order: mitcad_cam::ops::drill::HoleOrder,
     },
     /// Constant-engagement clearing of a region: the tool's arc in the
     /// material at most `max_engagement` (degrees, more than 0 and less

@@ -535,6 +535,18 @@ Kontrollera internetanslutningen och öppna självstudien igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>Närmaste först</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>I rader</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Som valt</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Längs X</translation>
     </message>

@@ -541,6 +541,18 @@ Iċċekkja l-konnessjoni tal-internet u tiftaħ it-tutorja mill-ġdid.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Nearest First</source>
+        <translation>L-eqreb l-ewwel</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>F’ringieli</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Kif magħżula</translation>
+    </message>
+    <message>
         <source>Along X</source>
         <translation>Tul X</translation>
     </message>

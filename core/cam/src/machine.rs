@@ -663,6 +663,7 @@ mod tests {
                 feed: 150.0,
                 plunge_feed: 150.0,
             },
+            order: Default::default(),
         };
         ProgramOp {
             copy: None,
