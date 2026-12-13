@@ -580,6 +580,37 @@ impl<K: Kernel> Document<K> {
         setup: &CamSetup,
         sf: &SetupFrame,
     ) -> Result<Vec<FoundHole>, String> {
+        // Found once per revision, setup and frame (user 2026-12-14: a
+        // drilling's panel with every hole picked was slow).
+        let bare = CamSetup {
+            operations: Vec::new(),
+            ..setup.clone()
+        };
+        let key = format!(
+            "{}|{}|{:?}",
+            self.revision(),
+            serde_json::to_string(&bare).unwrap_or_default(),
+            sf.frame
+        );
+        if let Ok(kept) = self.cam_holes_found.lock()
+            && let Some((k, holes)) = kept.as_ref()
+            && *k == key
+        {
+            return Ok(holes.clone());
+        }
+        let holes = self.cam_holes_found_now(setup, sf)?;
+        if let Ok(mut kept) = self.cam_holes_found.lock() {
+            *kept = Some((key, holes.clone()));
+        }
+        Ok(holes)
+    }
+
+    /// [`Self::cam_holes`] found afresh.
+    fn cam_holes_found_now(
+        &self,
+        setup: &CamSetup,
+        sf: &SetupFrame,
+    ) -> Result<Vec<FoundHole>, String> {
         let kernel = self.kernel();
         let mut found = Vec::new();
         for (body, placed, occurrence) in self.cam_setup_bodies_at(setup)? {

@@ -2260,6 +2260,12 @@ pub struct Document<K: Kernel> {
     /// The last answers of the `sketch` query with what they were made
     /// from (mitcad#679), the newest first. Runtime context only.
     sketch_answers: std::sync::Mutex<Vec<SketchAnswer>>,
+    /// The holes found in a setup's bodies last (`cam_holes`, H1a), with
+    /// what they were found from (the revision, the setup without its
+    /// operations, the frame): an operation panel asks often, and finding
+    /// them takes a while (user 2026-12-14). Runtime context only.
+    pub(crate) cam_holes_found:
+        std::sync::Mutex<Option<(String, Vec<crate::document::cam::holes::FoundHole>)>>,
     /// The options the cascade of configuration rules moved in the command
     /// that made the revision kept with them (mitcad#799,
     /// [`Document::configuration_moves`]). Runtime context only.
@@ -2403,6 +2409,7 @@ impl<K: Kernel> Document<K> {
             policy_suspended: false,
             build_host_override: None,
             sketch_answers: Default::default(),
+            cam_holes_found: Default::default(),
             configuration_moves: (0, Vec::new()),
             statistics: RwLock::new(crate::file::KeptStatistics::new_design()),
             unknown_fields: RwLock::new(Default::default()),
@@ -3027,6 +3034,7 @@ impl<K: Kernel> Document<K> {
             policy_suspended: self.policy_suspended,
             build_host_override: None,
             sketch_answers: Default::default(),
+            cam_holes_found: Default::default(),
             configuration_moves: (0, Vec::new()),
             statistics: RwLock::new(self.kept_statistics()),
             unknown_fields: RwLock::new(self.kept_unknown_fields()),
