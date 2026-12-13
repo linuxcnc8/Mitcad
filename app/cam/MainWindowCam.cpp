@@ -4317,6 +4317,39 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     // Read from the model while it is idle, as the Auto values are.
     holeMode.autoFromModel = true;
     def.inputs.append(holeMode);
+    // The refusal's fix as a button (idea A1, 2026-12-13): a found blind
+    // hole too shallow for the Bottom offers the deepest Bottom it takes;
+    // nothing changes until it is clicked.
+    const auto bottomFix = [holeCount]() -> std::optional<double> {
+      const QJsonValue v = holeCount->answer.value(QStringLiteral("drilled"))
+                               .toObject()
+                               .value(QStringLiteral("fix"))
+                               .toObject()
+                               .value(QStringLiteral("bottom"));
+      return v.isDouble() ? std::optional<double>(v.toDouble()) : std::nullopt;
+    };
+    def.inputs.append(
+        noteInput(
+            QStringLiteral("hole_fix"),
+            [bottomFix, byRule](const CommandState& state) {
+              InputNote note;
+              const std::optional<double> fix = bottomFix();
+              if (byRule(state) && fix) {
+                note.actions << tr("Use Bottom %1 mm").arg(*fix, 0, 'g', 10);
+              }
+              return note;
+            },
+            nullptr)
+            .withNoteEdit([bottomFix](int, CommandState& state, const CommandContext&) {
+              const std::optional<double> fix = bottomFix();
+              if (!fix) {
+                return;
+              }
+              state.setText(QStringLiteral("bottom"), QStringLiteral("%1 mm").arg(*fix, 0, 'g', 10));
+              state.setValue(QStringLiteral("bottom"), *fix);
+              qInfo().noquote() << QStringLiteral("CAM Drill fix: Bottom %1 mm").arg(*fix);
+            })
+            .withVisible(byRule));
     const auto inRange = [](const CommandState& state) {
       return !setupOnLathe(state) && state.choice(QStringLiteral("hole_mode")) == QStringLiteral("diameter_range");
     };

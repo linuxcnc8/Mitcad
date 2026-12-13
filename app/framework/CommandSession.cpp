@@ -1688,6 +1688,31 @@ void CommandSession::setPresenter(CommandPresenter& presenter) {
               return;
             }
           }
+          // A button that changes the panel's values (InputDef::onNoteEdit,
+          // idea A1): shown again as after a field's mark click.
+          if (slot && slot->def->onNoteEdit) {
+            qDebug().noquote() << QStringLiteral("%1: %2 edit %3").arg(m_def.name, key).arg(index);
+            QHash<QString, QString> before;
+            for (const Slot& other : slotsOf(true)) {
+              if (other.def->type == InputDef::Type::Value) {
+                before.insert(other.key, m_state.text(other.key));
+              }
+            }
+            slot->def->onNoteEdit(index, m_state, m_host);
+            if (m_presenter) {
+              m_presenter->refresh(m_state);
+            }
+            // The fields it set evaluated as if typed, so that what reads
+            // them from the model follows; those left without a value too.
+            for (const Slot& other : slotsOf(true)) {
+              if (other.def->type == InputDef::Type::Value &&
+                  (m_state.text(other.key) != before.value(other.key) || std::isnan(m_state.value(other.key)))) {
+                evaluate(other.key);
+              }
+            }
+            inputsChanged();
+            return;
+          }
           refreshInputs();
         },
         false);
@@ -5027,6 +5052,14 @@ bool CommandSession::refreshRowNotes(bool modelAutoOnly) {
           .replace(QStringLiteral("&quot;"), QStringLiteral("\""));
       qDebug().noquote() << QStringLiteral("Panel %1 %2 note: %3").arg(m_def.name, input.id, plain);
     }
+  }
+  // A note whose button fixes what a row note refuses (InputDef::onNoteEdit,
+  // idea A1) reads what the model said for that row: shown again with it.
+  if (changed && m_presenter &&
+      std::any_of(m_def.inputs.begin(), m_def.inputs.end(), [](const InputDef& input) {
+        return input.type == InputDef::Type::Note && input.onNoteEdit;
+      })) {
+    m_presenter->refresh(m_state);
   }
   return changed;
 }

@@ -797,6 +797,20 @@ impl<K: Kernel> Document<K> {
         op: &CamOperation,
         holes: &[FoundHole],
     ) -> Result<(Vec<usize>, Vec<usize>), String> {
+        self.cam_hole_selection_fix(setup, op, holes)
+            .map_err(|(e, _)| e)
+    }
+
+    /// As [`Self::cam_hole_selection`], a refusal with its fix where one
+    /// is known (idea A1): for a found blind hole too shallow, the deepest
+    /// Bottom that keeps the tip in every found blind hole (work Z, mm,
+    /// rounded up to 0.01 so it is never deeper).
+    pub(super) fn cam_hole_selection_fix(
+        &self,
+        setup: &CamSetup,
+        op: &CamOperation,
+        holes: &[FoundHole],
+    ) -> Result<(Vec<usize>, Vec<usize>), (String, Option<f64>)> {
         let picked: Vec<usize> = op
             .inputs
             .iter()
@@ -825,25 +839,30 @@ impl<K: Kernel> Document<K> {
         else {
             return Ok((picked, Vec::new()));
         };
-        rule.check()?;
-        let min = self.cam_value(&rule.min, ValueKind::Length)?;
-        let max = self.cam_value(&rule.max, ValueKind::Length)?;
+        let plain = |e: String| (e, None);
+        rule.check().map_err(plain)?;
+        let min = self
+            .cam_value(&rule.min, ValueKind::Length)
+            .map_err(plain)?;
+        let max = self
+            .cam_value(&rule.max, ValueKind::Length)
+            .map_err(plain)?;
         if let (Some(min), Some(max)) = (min, max)
             && min > max + SAME
         {
-            return Err(
+            return Err(plain(
                 "Hole Selection's smallest diameter is larger than its largest.".to_owned(),
-            );
+            ));
         }
         let compares =
             rule.mode == HoleSelectMode::SameDiameter || rule.same_depth || rule.same_top;
         if compares && picked.is_empty() {
-            return Err(if rule.mode == HoleSelectMode::SameDiameter {
+            return Err(plain(if rule.mode == HoleSelectMode::SameDiameter {
                 "Same Diameter takes the diameter of a picked hole: pick a hole's wall."
             } else {
                 "Only Same Hole Depth and Only Same Z Top compare with a picked hole: pick a hole's wall."
             }
-            .to_owned());
+            .to_owned()));
         }
         let near = |a: f64, b: f64| (a - b).abs() < SAME;
         let like = |c: &FoundHole, p: &FoundHole| {
@@ -870,7 +889,10 @@ impl<K: Kernel> Document<K> {
             .collect();
         // The tip's lowest Z with a Bottom given (Auto Bottom takes the
         // blind walls' shared floor itself).
-        if let Some(bottom) = self.cam_value(&op.depths.bottom, ValueKind::Length)? {
+        if let Some(bottom) = self
+            .cam_value(&op.depths.bottom, ValueKind::Length)
+            .map_err(plain)?
+        {
             let point = setup
                 .machine
                 .as_deref()
@@ -881,11 +903,15 @@ impl<K: Kernel> Document<K> {
                 bottom
                     - point
                     - self
-                        .cam_value(break_through, ValueKind::Length)?
+                        .cam_value(break_through, ValueKind::Length)
+                        .map_err(plain)?
                         .unwrap_or(0.0)
             } else {
                 bottom
             };
+            // The first too shallow hole is named; the fix clears them all.
+            let mut first: Option<usize> = None;
+            let mut need = 0.0_f64;
             for &i in &added {
                 let h = &holes[i];
                 let allowed = match h.end {
@@ -894,14 +920,23 @@ impl<K: Kernel> Document<K> {
                     Some(HoleBottom::Flat) => h.bottom,
                 };
                 if tip < allowed - SAME {
-                    return Err(format!(
+                    first.get_or_insert(i);
+                    need = need.max(allowed - tip);
+                }
+            }
+            if let Some(i) = first {
+                let h = &holes[i];
+                let fix = ((bottom + need) * 100.0).ceil() / 100.0;
+                return Err((
+                    format!(
                         "Hole Selection found a hole {} deep at X{} Y{}: the drilling's Bottom goes deeper. \
                          Tick Only Same Hole Depth, or set the Bottom.",
                         length_words(h.depth()),
                         round(h.center[0]),
                         round(h.center[1]),
-                    ));
-                }
+                    ),
+                    Some(fix),
+                ));
             }
         }
         Ok((picked, added))
@@ -1035,9 +1070,11 @@ impl<K: Kernel> Document<K> {
         });
         if operation.is_some() || changes.is_some() {
             let op = self.cam_operation_with(setup, operation, changes.unwrap_or_default())?;
-            answer["drilled"] = match self.cam_hole_selection(setup, &op, &holes) {
+            answer["drilled"] = match self.cam_hole_selection_fix(setup, &op, &holes) {
                 Ok((picked, added)) => json!({"picked": picked, "added": added}),
-                Err(e) => json!({"error": e}),
+                // The fix where one is known (idea A1): the Bottom to use.
+                Err((e, Some(bottom))) => json!({"error": e, "fix": {"bottom": bottom}}),
+                Err((e, None)) => json!({"error": e}),
             };
         }
         Ok(answer)

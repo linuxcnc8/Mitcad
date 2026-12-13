@@ -22639,7 +22639,10 @@ With a drilling, `operation` (the one edited) and/or `changes` (its
 fields as `cam_operation_edit` takes them; a new one's with `kind` and
 `tool`, as `cam_operation_auto`), the answer also has `drilled`:
 `{picked, added}` the ids of the holes it picks and its Hole Selection
-adds, or `{error}` with the rule's refusal.
+adds, or `{error}` with the rule's refusal, and its `fix` where one is
+known (idea A1): `{bottom}` for a found blind hole too shallow, the
+deepest Bottom (work Z, rounded up to 0.01 mm) that keeps the tip in
+every found blind hole. The Drill panel offers it as a button.
 
 Tests: `core/model-tests/cam/src/holes_h1a_tests.rs` (a plate with
 through holes, a counterbore, a drill point, a half hole at the edge, a

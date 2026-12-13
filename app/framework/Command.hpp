@@ -918,6 +918,11 @@ struct InputDef {
   // (CommandDef::modelChanged first).
   std::function<InputNote(const CommandState&)> noteFor;
   std::function<void(int action, const CommandState&, const CommandContext&)> onNoteAction;
+  // Note: a button that changes the panel's own values (idea A1, a
+  // refusal's fix: "Use Bottom -5 mm"), by its index; the command's own
+  // state (not a list row's), shown again as after a field's mark click.
+  // Runs after onNoteAction when both are set.
+  std::function<void(int action, CommandState&, const CommandContext&)> onNoteEdit;
   // Value: also a box at the cursor in the view (BUILD's length), in step
   // with the panel's field: what is typed in either is the input's text.
   // With several, the box is the first shown one's, or the one whose
@@ -1562,6 +1567,10 @@ struct InputDef {
                      std::function<void(CommandState&, const CommandContext&)> action) {
     markFor = std::move(mark);
     onMark = std::move(action);
+    return *this;
+  }
+  InputDef& withNoteEdit(std::function<void(int action, CommandState&, const CommandContext&)> edit) {
+    onNoteEdit = std::move(edit);
     return *this;
   }
   InputDef& withSlider(double least, double most, int decimals = 2) {

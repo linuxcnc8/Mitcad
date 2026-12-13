@@ -1058,6 +1058,14 @@ Range shows at a glance what it takes and what it leaves. A hole whose
 top the kernel cannot test (`open` null) is drawn faint, never added.
 Nothing is changed: a picture only. Lathe setups have none.
 
+**Fix buttons (idea A1, 2026-12-13):** where a refusal has one sure fix,
+the panel offers it as a button under the refusal, and nothing changes
+until it is clicked. Drill: Hole Selection that finds a blind hole too
+shallow for the Bottom offers **Use Bottom -5 mm**, the deepest Bottom
+that keeps the drill's tip in every found blind hole (rounded up to 0.01
+mm, never deeper). The drilling has one Bottom: its through holes are then
+drilled to it too; for both depths, two drillings or Only Same Hole Depth.
+
 **The tool in the operation tree (2026-12-12):** under each operation in
 the browser a row with its tool, `T3 6 mm flat end mill` (from
 `cam_setups`' operation `tool_name`), so the tools are seen without
