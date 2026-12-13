@@ -18,6 +18,7 @@
 //! the user accepts into the tool or the operation, so a program never
 //! changes when this table does.
 
+use crate::program::Coolant;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -512,6 +513,33 @@ pub enum CutKind {
     Hole,
 }
 
+/// The shop's own numbers for one material (calculator C1, user
+/// 2026-12-13): each one given replaces the table's; none: the table's.
+/// End mills: cutting speed (m/min) and chip load at a 10 mm tool (mm);
+/// drills: cutting speed and feed per revolution at a 10 mm drill (mm);
+/// taps: cutting speed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct ShopNumbers {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carbide_vc: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carbide_fz10: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hss_vc: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hss_fz10: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carbide_drill_vc: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carbide_drill_f10: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hss_drill_vc: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hss_drill_f10: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap_vc: Option<f64>,
+}
+
 /// The question.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CalcRequest {
@@ -522,6 +550,39 @@ pub struct CalcRequest {
     /// The operation's own stepover / stepdown (mm), kept as they are.
     pub stepover: Option<f64>,
     pub stepdown: Option<f64>,
+    /// The shop's own numbers for the material, where it has some.
+    pub shop: Option<ShopNumbers>,
+    /// The coolant the cut runs with: Flood gives the table's speeds;
+    /// Mist, Air and none slow steel and stainless down (calculator C1b).
+    pub coolant: Coolant,
+}
+
+/// The speed factor of a coolant for a material, with its note: Flood
+/// 1.0; Mist 0.9 and Air or none 0.8 in steel and stainless (MitCad's own
+/// numbers, calculator C1b); other materials 1.0.
+fn coolant_factor(material: WorkMaterial, coolant: Coolant) -> (f64, Option<String>) {
+    let steel = matches!(
+        material,
+        WorkMaterial::Steel1040
+            | WorkMaterial::Steel4140
+            | WorkMaterial::Stainless304
+            | WorkMaterial::Stainless316
+    );
+    match coolant {
+        Coolant::Mist if steel => (
+            0.9,
+            Some("Mist coolant: the cutting speed is 0.9 of flood's in steel.".into()),
+        ),
+        Coolant::Air if steel => (
+            0.8,
+            Some("Air blast, no coolant: the cutting speed is 0.8 of flood's in steel.".into()),
+        ),
+        Coolant::Off if steel => (
+            0.8,
+            Some("No coolant: the cutting speed is 0.8 of flood's in steel.".into()),
+        ),
+        _ => (1.0, None),
+    }
 }
 
 /// The answer: what to run, and why in words.
@@ -544,6 +605,9 @@ pub struct CalcResult {
     pub power_kw: Option<f64>,
     /// The caps and cut-backs, in words.
     pub notes: Vec<String>,
+    /// Whether a shop number of the material was used (calculator C1).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shop: bool,
 }
 
 /// (slot stepdown, side cut stepdown, side cut stepover, adaptive
@@ -625,17 +689,45 @@ pub fn calculate(request: &CalcRequest) -> Result<CalcResult, String> {
         notes.push("The tool's material is not given: worked out as carbide.".into());
         CutterMaterial::Carbide
     });
+    // The shop's number where it has one, else the table's.
+    let shop = request.shop.unwrap_or_default();
+    let mut used_shop = false;
+    let mut pick = |own: Option<f64>, table: f64| match own {
+        Some(v) if v.is_finite() && v > 0.0 => {
+            used_shop = true;
+            v
+        }
+        _ => table,
+    };
+    // Only the numbers of the tool's own material count as used.
     let base = match cutter {
-        CutterMaterial::Carbide | CutterMaterial::Insert => row.carbide,
-        CutterMaterial::Hss => row.hss,
+        CutterMaterial::Carbide | CutterMaterial::Insert => Speeds {
+            vc: pick(shop.carbide_vc, row.carbide.vc),
+            fz10: pick(shop.carbide_fz10, row.carbide.fz10),
+        },
+        CutterMaterial::Hss => Speeds {
+            vc: pick(shop.hss_vc, row.hss.vc),
+            fz10: pick(shop.hss_fz10, row.hss.fz10),
+        },
         CutterMaterial::Cobalt => Speeds {
-            vc: row.hss.vc * 1.15,
-            fz10: row.hss.fz10,
+            vc: pick(shop.hss_vc, row.hss.vc) * 1.15,
+            fz10: pick(shop.hss_fz10, row.hss.fz10),
         },
     };
+    let (speed_factor, coolant_note) = coolant_factor(material, request.coolant);
     if hole {
-        return hole_values(request, row, cutter, base, notes);
+        let mut result = hole_values(request, row, cutter, base, speed_factor, notes)?;
+        if let Some(note) = coolant_note {
+            result.notes.push(note);
+        }
+        result.shop |= used_shop;
+        return Ok(result);
     }
+    notes.extend(coolant_note);
+    let base = Speeds {
+        vc: base.vc * speed_factor,
+        fz10: base.fz10,
+    };
     let rigidity = machine.rigidity.unwrap_or_else(|| {
         notes.push("The machine's rigidity is not given: cuts sized for a small machine.".into());
         Rigidity::Small
@@ -782,6 +874,7 @@ pub fn calculate(request: &CalcRequest) -> Result<CalcResult, String> {
         chip_load: (fz_run * 10_000.0).round() / 10_000.0,
         power_kw: Some((used * 100.0).round() / 100.0),
         notes,
+        shop: used_shop,
     })
 }
 
@@ -791,6 +884,7 @@ fn hole_values(
     row: &MaterialRow,
     cutter: CutterMaterial,
     base: Speeds,
+    speed_factor: f64,
     mut notes: Vec<String>,
 ) -> Result<CalcResult, String> {
     let CalcRequest {
@@ -801,13 +895,48 @@ fn hole_values(
     } = *request;
     let d = tool.diameter;
     let carbide = matches!(cutter, CutterMaterial::Carbide | CutterMaterial::Insert);
-    let Some((f_carbide, f_hss)) = row.drill_f10 else {
-        return Err(format!(
-            "Holes in {} are not in the table: give the speeds by hand.",
-            material.label()
-        ));
+    // The shop's numbers where it has them (calculator C1).
+    let shop = request.shop.unwrap_or_default();
+    let mut used_shop = false;
+    let mut own = |value: Option<f64>| match value {
+        Some(v) if v.is_finite() && v > 0.0 => {
+            used_shop = true;
+            Some(v)
+        }
+        _ => None,
     };
-    let f10 = if carbide { f_carbide } else { f_hss };
+    let tap = matches!(tool.kind, CalcToolKind::Tap { .. });
+    // Only the numbers this tool uses count as used: a tap's speed, else
+    // the drill numbers of its material.
+    let (own_f10, own_carbide_vc, own_hss_vc, own_tap_vc) = if tap {
+        (None, None, None, own(shop.tap_vc))
+    } else if carbide {
+        (
+            own(shop.carbide_drill_f10),
+            own(shop.carbide_drill_vc),
+            None,
+            None,
+        )
+    } else {
+        (own(shop.hss_drill_f10), None, own(shop.hss_drill_vc), None)
+    };
+    let f10 = match (own_f10, row.drill_f10) {
+        (Some(f), _) => f,
+        (None, Some((f_carbide, f_hss))) => {
+            if carbide {
+                f_carbide
+            } else {
+                f_hss
+            }
+        }
+        (None, None) => {
+            return Err(format!(
+                "Holes in {} are not in the table: give the speeds by hand.",
+                material.label()
+            ));
+        }
+    };
+    let hss_drill_vc = own_hss_vc.unwrap_or(row.hss_drill_vc);
     let f_drill = f10 * (d / 10.0).clamp(0.3, 2.0);
     let (vc, per_rev, peck) = match tool.kind {
         // Carbide at 70 % of its milling speed; HSS and HSS-Co at the
@@ -815,9 +944,9 @@ fn hole_values(
         // numbers).
         CalcToolKind::Drill | CalcToolKind::SpotDrill => {
             let vc = if carbide {
-                0.7 * base.vc
+                own_carbide_vc.unwrap_or(0.7 * base.vc)
             } else {
-                row.hss_drill_vc
+                hss_drill_vc
             };
             let (per_rev, peck) = if tool.kind == CalcToolKind::Drill {
                 (f_drill, Some(row.peck * d))
@@ -830,7 +959,7 @@ fn hole_values(
             let vc = if carbide {
                 0.35 * base.vc
             } else {
-                0.5 * row.hss_drill_vc
+                0.5 * hss_drill_vc
             };
             (vc, 2.5 * f_drill, None)
         }
@@ -843,11 +972,12 @@ fn hole_values(
                 CutterMaterial::Cobalt => 1.15,
                 CutterMaterial::Carbide | CutterMaterial::Insert => 2.0,
             };
-            (row.tap_vc * scale, pitch, None)
+            (own_tap_vc.unwrap_or(row.tap_vc) * scale, pitch, None)
         }
         _ => unreachable!("only hole tools come here"),
     };
-    let tap = matches!(tool.kind, CalcToolKind::Tap { .. });
+    // The coolant's speed factor (calculator C1b).
+    let vc = vc * speed_factor;
     let mut rpm = vc * 1000.0 / (PI * d);
     if rpm > machine.max_rpm {
         rpm = machine.max_rpm;
@@ -922,6 +1052,7 @@ fn hole_values(
         chip_load: (per_rev * 10_000.0).round() / 10_000.0,
         power_kw: power.map(|p| (p * 100.0).round() / 100.0),
         notes,
+        shop: used_shop,
     })
 }
 

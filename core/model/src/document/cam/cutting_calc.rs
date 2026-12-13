@@ -205,6 +205,10 @@ impl<K: Kernel> Document<K> {
             } else {
                 None
             },
+            // Flood, the table's own: the shop numbers and the
+            // operation's coolant come with the cutting-data file (S2).
+            shop: None,
+            coolant: mitcad_cam::Coolant::Flood,
         };
         let result = calculate(&request).map_err(invalid)?;
         let mut changes = json!({"cutting": {
@@ -272,6 +276,9 @@ impl<K: Kernel> Document<K> {
             cut,
             stepover: None,
             stepdown: None,
+            // A tool's row: flood, the table's own (shop numbers: S2).
+            shop: None,
+            coolant: mitcad_cam::Coolant::Flood,
         })
         .map_err(invalid)?;
         let mut answer = serde_json::to_value(&result).unwrap_or_else(|_| json!({}));

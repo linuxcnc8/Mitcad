@@ -49,6 +49,8 @@ fn ask(material: WorkMaterial, tool: CalcTool, machine: CalcMachine, cut: CutKin
         cut,
         stepover: None,
         stepdown: None,
+        shop: None,
+        coolant: Coolant::Flood,
     }
 }
 
@@ -536,4 +538,158 @@ fn refusals_in_words() {
         .unwrap_err(),
         "The machine's top spindle speed must be more than zero."
     );
+}
+
+// Calculator C1 + C1b: the shop's own numbers and the coolant.
+
+fn carbide_end_mill_10() -> CalcTool {
+    CalcTool {
+        kind: CalcToolKind::EndMill,
+        diameter: 10.0,
+        flutes: 4,
+        flute_length: 25.0,
+        material: Some(CutterMaterial::Carbide),
+    }
+}
+
+fn big_mill() -> CalcMachine {
+    CalcMachine {
+        min_rpm: 100.0,
+        max_rpm: 30_000.0,
+        max_feed: 20_000.0,
+        power_kw: None,
+        rigidity: Some(Rigidity::Medium),
+    }
+}
+
+#[test]
+fn flood_without_shop_numbers_gives_the_table_and_no_shop_mark() {
+    let r = calculate(&ask(
+        WorkMaterial::Steel1040,
+        carbide_end_mill_10(),
+        big_mill(),
+        CutKind::Slot,
+    ))
+    .unwrap();
+    let vc = WorkMaterial::Steel1040.row().carbide.vc;
+    assert!(near(r.vc, vc, 0.5 * vc / 100.0 + 1.0), "{r:?}");
+    assert!(!r.shop);
+    assert!(
+        r.notes.iter().all(|n| !n.contains("coolant")),
+        "{:?}",
+        r.notes
+    );
+    assert!(
+        serde_json::to_value(&r).unwrap().get("shop").is_none(),
+        "no shop key while unused"
+    );
+}
+
+#[test]
+fn shop_numbers_replace_the_tables_and_say_so() {
+    let mut q = ask(
+        WorkMaterial::Steel1040,
+        carbide_end_mill_10(),
+        big_mill(),
+        CutKind::Slot,
+    );
+    let flood = calculate(&q).unwrap();
+    q.shop = Some(ShopNumbers {
+        carbide_vc: Some(100.0),
+        ..ShopNumbers::default()
+    });
+    let shop = calculate(&q).unwrap();
+    assert!(shop.shop);
+    assert!(near(shop.vc, 100.0, 1.0), "{shop:?}");
+    assert!(shop.spindle_rpm < flood.spindle_rpm);
+    // Numbers for another tool material do not count.
+    q.shop = Some(ShopNumbers {
+        hss_vc: Some(10.0),
+        ..ShopNumbers::default()
+    });
+    let other = calculate(&q).unwrap();
+    assert!(!other.shop);
+    assert_eq!(other.spindle_rpm, flood.spindle_rpm);
+}
+
+#[test]
+fn shop_drill_numbers_replace_speed_and_feed_per_rev() {
+    let drill = CalcTool {
+        kind: CalcToolKind::Drill,
+        diameter: 10.0,
+        flutes: 2,
+        flute_length: 50.0,
+        material: Some(CutterMaterial::Hss),
+    };
+    let mut q = ask(WorkMaterial::Steel1040, drill, big_mill(), CutKind::Hole);
+    q.shop = Some(ShopNumbers {
+        hss_drill_vc: Some(20.0),
+        hss_drill_f10: Some(0.2),
+        ..ShopNumbers::default()
+    });
+    let r = calculate(&q).unwrap();
+    assert!(r.shop);
+    assert!(near(r.vc, 20.0, 0.5), "{r:?}");
+    assert!(near(r.chip_load, 0.2, 1e-3), "{r:?}");
+    // A tap uses its own number only.
+    let tap = CalcTool {
+        kind: CalcToolKind::Tap { pitch: 1.0 },
+        diameter: 6.0,
+        flutes: 3,
+        flute_length: 20.0,
+        material: Some(CutterMaterial::Hss),
+    };
+    let mut t = ask(WorkMaterial::Steel1040, tap, big_mill(), CutKind::Hole);
+    t.shop = q.shop;
+    assert!(!calculate(&t).unwrap().shop);
+}
+
+#[test]
+fn mist_and_no_coolant_slow_steel_only() {
+    let mut q = ask(
+        WorkMaterial::Steel4140,
+        carbide_end_mill_10(),
+        big_mill(),
+        CutKind::SideCut,
+    );
+    let flood = calculate(&q).unwrap();
+    q.coolant = Coolant::Mist;
+    let mist = calculate(&q).unwrap();
+    assert!(near(mist.vc, flood.vc * 0.9, 1.5), "{mist:?} vs {flood:?}");
+    assert!(mist.notes.iter().any(|n| n.contains("Mist coolant")));
+    q.coolant = Coolant::Off;
+    let dry = calculate(&q).unwrap();
+    assert!(near(dry.vc, flood.vc * 0.8, 1.5), "{dry:?}");
+    assert!(dry.notes.iter().any(|n| n.contains("No coolant")));
+    q.coolant = Coolant::Air;
+    assert!(
+        calculate(&q)
+            .unwrap()
+            .notes
+            .iter()
+            .any(|n| n.contains("Air blast"))
+    );
+    // Aluminium: the same with or without coolant.
+    let mut al = ask(
+        WorkMaterial::Aluminium6061,
+        carbide_end_mill_10(),
+        big_mill(),
+        CutKind::SideCut,
+    );
+    let al_flood = calculate(&al).unwrap();
+    al.coolant = Coolant::Off;
+    assert_eq!(calculate(&al).unwrap(), al_flood);
+    // Holes too.
+    let drill = CalcTool {
+        kind: CalcToolKind::Drill,
+        diameter: 8.0,
+        flutes: 2,
+        flute_length: 50.0,
+        material: Some(CutterMaterial::Carbide),
+    };
+    let mut h = ask(WorkMaterial::Stainless304, drill, big_mill(), CutKind::Hole);
+    let h_flood = calculate(&h).unwrap();
+    h.coolant = Coolant::Mist;
+    let h_mist = calculate(&h).unwrap();
+    assert!(near(h_mist.vc, h_flood.vc * 0.9, 1.5), "{h_mist:?}");
 }
