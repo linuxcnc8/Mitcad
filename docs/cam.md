@@ -1083,6 +1083,13 @@ are skipped for that post alone, the setup is unchanged, and the program's
 name says so ("Setup 1 - copy 3 only"). The post gate still checks the
 whole setup.
 
+**Sort by Tool says the time it saves (idea A4, 2026-12-13):** besides the
+tool changes before and after, the status line says how much shorter the
+program's moves are ("About 1 min 14 s less per run"), from the timeline
+before and after (every pattern copy counted). Tool changes count 0 s
+until a machine gives their time, so the line says "moves only".
+`cam_setup_sort_by_tool` gives `seconds_before` and `seconds_after`.
+
 **The tool in the operation tree (2026-12-12):** under each operation in
 the browser a row with its tool, `T3 6 mm flat end mill` (from
 `cam_setups`' operation `tool_name`), so the tools are seen without

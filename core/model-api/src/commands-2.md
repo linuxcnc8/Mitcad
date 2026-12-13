@@ -22713,7 +22713,7 @@ every copy's cuts in their footprint. Each next operation is the earliest
 free to go that starts with the tool in the spindle, else the earliest
 free one, so an order already by tool stays as it is (no undo step).
 Needs the setup's toolpaths: refused when one fails, and on a lathe setup.
-Result: `changed`, `tool_changes` and `tool_changes_before` (each time the
+Result: `changed`, `seconds_before` and `seconds_after` (when it changed: the program's run time as `cam_timeline` gives it, before and after, idea A4), `tool_changes` and `tool_changes_before` (each time the
 tool is not the one before, the first counted), `kept`: each operation
 left apart from the others of its tool, with `after` (the operation it
 stays after) and `why` (`cuts_there`, `rest`, `manual_code`, `suppressed`,
