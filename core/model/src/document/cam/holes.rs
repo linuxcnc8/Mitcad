@@ -1137,6 +1137,64 @@ impl<K: Kernel> Document<K> {
 }
 
 impl<K: Kernel> Document<K> {
+    /// A drilling whose drill is larger than its holes (HR1), in words,
+    /// unless its Accept Oversize is ticked: a plain hole's diameter, a
+    /// tapped hole's tap drill and a little over
+    /// ([`crate::cam::hole_tools::TAP_DRILL_OVER`]). None for any other
+    /// operation, a tool not a drill, and holes not found.
+    pub(super) fn cam_drill_oversize(&self, setup: &CamSetup, op: &CamOperation) -> Option<String> {
+        let OperationKind::Drill {
+            oversize_ok: false, ..
+        } = &op.kind
+        else {
+            return None;
+        };
+        if op.suppressed || self.cam_on_lathe(setup) {
+            return None;
+        }
+        let tool = setup
+            .machine
+            .as_deref()
+            .and_then(|m| self.state.cam.machine(m))
+            .and_then(|m| m.tools.get(op.tool))?;
+        if !matches!(tool.shape, crate::cam::ToolKind::Drill { .. }) {
+            return None;
+        }
+        let sf = self.cam_setup_frame(setup).ok()?;
+        let holes = self.cam_holes(setup, &sf).ok()?;
+        let (picked, added) = self.cam_hole_selection(setup, op, &holes).ok()?;
+        // The hole the drill is most over.
+        let mut worst: Option<(f64, &FoundHole)> = None;
+        for h in picked.iter().chain(&added).filter_map(|&i| holes.get(i)) {
+            let allowed = match &h.thread {
+                Some(t) => t.major - t.pitch + crate::cam::hole_tools::TAP_DRILL_OVER,
+                None => h.diameter,
+            };
+            let over = tool.diameter - allowed;
+            if over > SAME && worst.is_none_or(|(w, _)| over > w) {
+                worst = Some((over, h));
+            }
+        }
+        let (_, h) = worst?;
+        Some(match &h.thread {
+            Some(t) => format!(
+                "{}: the Ø{} drill is over the tap drill Ø{} of its {} holes: the thread would be shallow.",
+                op.name,
+                round(tool.diameter),
+                round(t.major - t.pitch),
+                t.designation
+            ),
+            None => format!(
+                "{}: Ø{} drill for Ø{} holes: {} mm oversize. Tick Accept Oversize in the drilling if it is meant \
+                 (clearance holes).",
+                op.name,
+                round(tool.diameter),
+                round(h.diameter),
+                round(tool.diameter - h.diameter)
+            ),
+        })
+    }
+
     /// The `tool` of `cam_holes` (HR1): the drill for the holes a drilling
     /// drills, from its setup's tools, its machine's, the crib and the
     /// user's libraries.

@@ -222,3 +222,62 @@ fn a_drilling_of_tapped_holes_is_given_their_tap_drill() {
     );
     assert!(plain.get("tool").is_none(), "{plain:#}");
 }
+
+/// Hole recognition HR1b: a drill larger than its holes is a Post Process
+/// warning (the program is written as before) until Accept Oversize is
+/// ticked; over a tapped hole's tap drill it says the thread would be
+/// shallow.
+#[test]
+fn an_oversize_drill_is_a_post_warning_until_accepted() {
+    let mut doc = tapped_plate();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_tool_put", "machine": "router", "tool": {
+            "number": 5, "name": "5.5 mm drill", "shape": {"kind": "drill", "point_angle": 118},
+            "diameter": 5.5, "flute_length": 40, "length": 60,
+            "cutting": {"spindle_rpm": 3000, "feed": 300, "plunge_feed": 150}}}),
+    );
+    let drill = |face: &str| {
+        json!({"name": "Holes", "kind": {"type": "drill"}, "tool": 5,
+               "inputs": [{"kind": "point", "at": {"body": "F1.b0", "face": face}}],
+               "depths": {"bottom": -5}})
+    };
+    let id = command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": drill("F10:hole0.wall")}),
+    )["operation"]
+        .clone();
+    let posted = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let text = posted["text"].as_str().unwrap().to_owned();
+    assert_eq!(
+        posted["warnings"],
+        json!([
+            "Holes: Ø5.5 drill for Ø5 holes: 0.5 mm oversize. Tick Accept Oversize in the drilling \
+                if it is meant (clearance holes)."
+        ]),
+        "{posted:#}"
+    );
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id,
+               "changes": {"kind": {"type": "drill", "oversize_ok": true}}}),
+    );
+    let posted = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    assert!(posted.get("warnings").is_none(), "{posted:#}");
+    assert_eq!(
+        posted["text"].as_str().unwrap(),
+        text,
+        "the program is the same"
+    );
+    // A tapped hole: over its tap drill (6 less 1).
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id, "changes": drill("F9:hole0.wall")}),
+    );
+    let posted = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let warned = posted["warnings"][0].as_str().unwrap_or_default();
+    assert!(
+        warned.contains("over the tap drill Ø5 of its M6x1 - 6H holes"),
+        "{posted:#}"
+    );
+}

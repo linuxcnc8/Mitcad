@@ -2360,6 +2360,7 @@ impl<K: Kernel> Document<K> {
                 break_through,
                 holes: _,
                 order,
+                oversize_ok: _,
             } => {
                 if outlines.points.is_empty() {
                     return Err(
@@ -4671,6 +4672,17 @@ impl<K: Kernel> Document<K> {
             "compare": compare,
             "record": record,
         });
+        // Warnings that write anyway (HR1: a drill larger than its holes,
+        // not accepted).
+        let warnings: Vec<String> = setup
+            .operations
+            .iter()
+            .filter(|o| only.is_none_or(|ids| ids.contains(&o.id)))
+            .filter_map(|o| self.cam_drill_oversize(setup, o))
+            .collect();
+        if !warnings.is_empty() {
+            value["warnings"] = json!(warnings);
+        }
         if let Some((post, _)) = &mine {
             value["my_post"] = json!({"name": post.name, "version": post.version,
                                       "base": post.base});

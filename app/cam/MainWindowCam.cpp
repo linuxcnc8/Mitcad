@@ -7828,6 +7828,19 @@ void MainWindow::postProcessCam(int setup, const QList<int>& operations) {
   const int manual = static_cast<int>(posted.value(QStringLiteral("manual")).toArray().size());
   // Written anyway (H8): with how many problems, a warning.
   const int failed = static_cast<int>(posted.value(QStringLiteral("checks")).toArray().size());
+  // Warnings that never hold the program (HR1: a drill larger than its
+  // holes, not accepted): written, then said.
+  QStringList warned;
+  for (const QJsonValue& w : posted.value(QStringLiteral("warnings")).toArray()) {
+    warned << modelMessage(userText(w.toString()));
+  }
+  if (!warned.isEmpty() && failed == 0) {
+    qInfo().noquote() << QStringLiteral("CAM post warnings: %1").arg(warned.join(QStringLiteral(" | ")));
+    showStatus(tr("Wrote the program of %1 to %2. Check: %3")
+                   .arg(setupName, QDir::toNativeSeparators(path), warned.join(QLatin1Char(' '))),
+               NoticeLevel::Warning);
+    return;
+  }
   if (failed > 0) {
     qInfo().noquote() << QStringLiteral("CAM post written anyway: %1 problem(s) listed at its start").arg(failed);
     showStatus(tr("Wrote the program of %1 to %2 with %n problem(s) listed at its start. Check each in Simulate "

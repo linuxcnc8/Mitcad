@@ -2299,6 +2299,11 @@ pub enum OperationKind {
             skip_serializing_if = "mitcad_cam::ops::drill::HoleOrder::is_nearest"
         )]
         order: mitcad_cam::ops::drill::HoleOrder,
+        /// Accept Oversize (hole recognition HR1): a drill larger than the
+        /// holes is meant (clearance holes); Post Process no longer warns
+        /// of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        oversize_ok: bool,
     },
     /// Constant-engagement clearing of a region: the tool's arc in the
     /// material at most `max_engagement` (degrees, more than 0 and less

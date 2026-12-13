@@ -1283,6 +1283,13 @@ larger drill there is (`also`); in-range drills too short come as
 `short`; none: `make` (the diameter and flute length needed). Holes of
 several diameters get none.
 
+**Accept Oversize (HR1b).** A drilling whose drill is larger than its
+holes (a plain hole's diameter; a tapped hole's tap drill and 0.1 mm)
+comes with a warning in `cam_post`'s `warnings`: the program is written
+as before and the app says it after writing; it never holds the post.
+The drilling's **Accept Oversize** (`oversize_ok`) says it is meant
+(clearance holes) and ends the warning.
+
 **New Operation on a setup's row (HR0, user 2026-12-14).** A setup's
 right-click has **New Operation ▸** the ribbon's operations (milling ones
 on a mill setup, turning ones on a lathe setup), with their names and
