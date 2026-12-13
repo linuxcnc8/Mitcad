@@ -1204,6 +1204,14 @@ comes down again beside it. With neither set, programs are as before.
 Adaptive facing (loops) ignores both. Not yet: rows at any angle, a picked
 area, a finish pass.
 
+**Chamfer Diameter on Drill (idea I7, 2026-12-14).** A drilling with a
+spot drill, chamfer mill or countersink shows **Chamfer Diameter** under
+Depths: how wide the chamfer is at the Top. Once typed (Tab or Enter) it
+sets the Bottom from the tool's included angle and tip: depth = (chamfer -
+tip) / 2 / tan(angle / 2). A chamfer no wider than the tip, or wider than
+the tool, is refused under the field and sets nothing. Feed per Rev (S3b)
+too now takes effect once typed in full.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

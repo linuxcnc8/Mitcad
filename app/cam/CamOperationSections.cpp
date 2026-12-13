@@ -32,7 +32,7 @@ const QHash<QString, OpSection>& sectionTable() {
     put(OpSection::FeedsAndSpeeds,
         {"calc_material", "calc_note", "spindle_rpm", "feed", "plunge_feed", "feed_per_rev"});
     put(OpSection::Depths, {"top", "bottom", "auto_bottom_from_selection", "legacy_auto_bottom", "pick_top",
-                            "pick_bottom", "height_pick", "height_pick_note", "height_fix"});
+                            "pick_bottom", "chamfer_diameter", "height_pick", "height_pick_note", "height_fix"});
     put(OpSection::Passes,
         {"step_down", "finishing_stepdowns", "finishing_stepdown", "stepover", "optimal_load", "max_engagement",
          "min_cutting_radius", "adaptive", "angle", "stock_to_leave", "axial_stock_to_leave", "finishing",

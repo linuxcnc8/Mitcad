@@ -2140,6 +2140,81 @@ std::optional<double> camDrillFeedPerRev(CamAutoValues& cache, const CommandStat
   return *plunge / *rpm;
 }
 
+// A drilling tool's cone (idea I7): the half of its included angle
+// (radians) and its tip's diameter, and its own diameter; none when it is
+// no spot drill, chamfer mill or countersink.
+struct CamCone {
+  double halfAngle = 0.0;
+  double tip = 0.0;
+  double diameter = 0.0;
+};
+
+std::optional<CamCone> camChamferCone(const CommandState& state) {
+  const QJsonObject tool = cam::toolOf(toolsOf(camData(state), state.choice(QStringLiteral("setup")).toInt()),
+                                       state.choice(QStringLiteral("tool")).toInt());
+  const QJsonObject shape = tool.value(QStringLiteral("shape")).toObject();
+  const QString kind = str(shape, "kind");
+  double angle = 0.0;
+  double tip = 0.0;
+  if (kind == QStringLiteral("spot_drill")) {
+    angle = shape.value(QStringLiteral("point_angle")).toDouble(90.0);
+  } else if (kind == QStringLiteral("chamfer") || kind == QStringLiteral("countersink")) {
+    angle = shape.value(QStringLiteral("angle")).toDouble(90.0);
+    tip = shape.value(QStringLiteral("tip_diameter")).toDouble(0.0);
+  } else {
+    return std::nullopt;
+  }
+  if (!(angle > 1.0 && angle < 179.0)) {
+    return std::nullopt;
+  }
+  constexpr double kPi = 3.14159265358979323846;
+  return CamCone{angle / 2.0 * kPi / 180.0, tip, tool.value(QStringLiteral("diameter")).toDouble()};
+}
+
+// What is wrong with a typed Chamfer Diameter for the tool's cone; empty
+// when it is fine (idea I7).
+QString camChamferProblem(const CommandState& state, double diameter) {
+  const std::optional<CamCone> cone = camChamferCone(state);
+  if (!cone) {
+    return {};
+  }
+  if (!(diameter > cone->tip + 1e-9)) {
+    return MainWindow::tr("The chamfer must be wider than the tool's tip (%1 mm).").arg(cone->tip);
+  }
+  if (cone->diameter > 0.0 && diameter > cone->diameter + 1e-9) {
+    return MainWindow::tr("The chamfer is wider than the tool's cone (%1 mm): pick a bigger tool.")
+        .arg(cone->diameter);
+  }
+  return {};
+}
+
+// Chamfer Diameter typed on a drilling with a spot drill, chamfer mill or
+// countersink (idea I7): the Bottom set so that the cone cuts a chamfer
+// that wide at the Top.
+void camApplyChamferDiameter(CamAutoValues& cache, CommandState& state, const CommandContext& context,
+                             const QString& type) {
+  if (state.text(QStringLiteral("chamfer_diameter")).trimmed().isEmpty()) {
+    return;
+  }
+  const double diameter = state.value(QStringLiteral("chamfer_diameter"));
+  const std::optional<CamCone> cone = camChamferCone(state);
+  if (!std::isfinite(diameter) || !cone || !camChamferProblem(state, diameter).isEmpty()) {
+    return;
+  }
+  const std::optional<double> top = camHeightValue(cache, state, "top");
+  if (!top) {
+    return;
+  }
+  const double depth = (diameter - cone->tip) / 2.0 / std::tan(cone->halfAngle);
+  const double bottom = std::round((*top - depth) * 10000.0) / 10000.0;
+  state.setText(QStringLiteral("bottom"), cmd::lengthText(bottom, context));
+  state.setValue(QStringLiteral("bottom"), bottom);
+  qInfo().noquote() << QStringLiteral("CAM chamfer diameter %1 mm: bottom %2 mm (depth %3)")
+                           .arg(diameter)
+                           .arg(bottom)
+                           .arg(depth);
+}
+
 // Feed per Rev typed on a drilling: its Plunge Feed per Minute set from it
 // and the spindle speed, rounded down to a whole mm/min as the calculator
 // does; the program keeps the feed per minute (calculator S3b).
@@ -5045,7 +5120,9 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
             .withTooltip(tr("How far the drill goes in one turn: typed, it sets the Plunge Feed per Minute from the "
                             "spindle speed"))
             .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
-            .withOnChange([autoCache, type](CommandState& state, const CommandContext& context) {
+            // Once typed in full (Tab, Enter), never at each key: "0.15 mm"
+            // passes through "0.15 m".
+            .withOnCommit([autoCache, type](CommandState& state, const CommandContext& context) {
               camApplyFeedPerRev(*autoCache, state, context, type);
             }));
     for (InputDef& input : def.inputs) {
@@ -5055,6 +5132,27 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
         });
       }
     }
+    // Chamfer Diameter (idea I7): with a spot drill, chamfer mill or
+    // countersink, the chamfer's diameter at the top sets the Bottom from
+    // the tool's cone; refused in words when the cone cannot cut it.
+    def.inputs.append(
+        valueInput(QStringLiteral("chamfer_diameter"), tr("Chamfer Diameter"), ValueKind::Length, QString())
+            .withTooltip(tr("How wide the chamfer is at the top: sets the Bottom from the tool's angle and tip"))
+            .withVisible([](const CommandState& state) {
+              return !setupOnLathe(state) && camChamferCone(state).has_value();
+            })
+            .withRowNote([](const CommandState& state, const CommandContext&) {
+              if (state.text(QStringLiteral("chamfer_diameter")).trimmed().isEmpty()) {
+                return QString();
+              }
+              return camChamferProblem(state, state.value(QStringLiteral("chamfer_diameter")));
+            })
+            // Once typed in full (Tab, Enter), never at each key: "12" passes
+            // through "1".
+            .withOnCommit([autoCache, type](CommandState& state, const CommandContext& context) {
+              camApplyChamferDiameter(*autoCache, state, context, type);
+            }));
+    def.inputs.last().autoFromModel = true; // its note read while the model is idle
   }
   // Adaptive Clearing spaces its cuts by the tool's engagement and Rest
   // Machining follows the walls: neither has a stepover (mitcad#2824).
