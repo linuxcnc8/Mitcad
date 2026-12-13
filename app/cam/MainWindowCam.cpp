@@ -8166,10 +8166,24 @@ int toolIn(QJsonArray& list, const QJsonObject& tool, int number, QStringList& n
   if (tool.isEmpty()) {
     return number;
   }
+  // The same cutter in the same holder first (user 2026-12-14: "ideally
+  // same holder also"); the same cutter in another holder said so.
+  int other = -1;
   for (const QJsonValue& t : list) {
     if (sameCutter(t.toObject(), tool)) {
-      return t.toObject().value(QStringLiteral("number")).toInt();
+      if (t.toObject().value(QStringLiteral("holder")) == tool.value(QStringLiteral("holder"))) {
+        return t.toObject().value(QStringLiteral("number")).toInt();
+      }
+      if (other < 0) {
+        other = t.toObject().value(QStringLiteral("number")).toInt();
+      }
     }
+  }
+  if (other >= 0) {
+    notes << QCoreApplication::translate("MainWindow", "%1 is T%2 here, in another holder: check its stick-out.")
+                 .arg(str(tool, "name"))
+                 .arg(other);
+    return other;
   }
   int free = tool.value(QStringLiteral("number")).toInt();
   int highest = 0;
