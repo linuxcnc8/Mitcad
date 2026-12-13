@@ -538,6 +538,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Фіксований розмір</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Точка габариту</translation>
     </message>

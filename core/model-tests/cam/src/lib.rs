@@ -199,3 +199,5 @@ mod fixtures_fx2_tests;
 // Drilling hops along the retract height (B1).
 mod drill_hops_b1_tests;
 mod operation_notes_b4_tests;
+// A fixed-size box as the stock (idea I6a).
+mod stock_fixed_i6_tests;

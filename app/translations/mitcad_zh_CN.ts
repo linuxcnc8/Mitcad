@@ -532,6 +532,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>固定尺寸</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>包围盒点</translation>
     </message>

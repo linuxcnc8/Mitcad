@@ -535,6 +535,10 @@ Prüfen Sie die Internetverbindung und öffnen Sie das Tutorial erneut.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Feste Größe</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Quaderpunkt</translation>
     </message>

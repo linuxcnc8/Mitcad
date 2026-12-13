@@ -1188,6 +1188,14 @@ spindle direction and coolant as its fields have them: a number, an
 expression, or empty (Auto). No picks, tool or depths. A drilling's
 hidden Feed per Minute is left as it is.
 
+**Fixed-size stock (idea I6a, 2026-12-14).** New Setup's Stock has
+**Fixed size** on a mill: the bought size (Size X, Y, Z along the work
+axes) and a **Top Offset**, how far the bodies' top is under the stock's
+top (0: flush). The bodies are centred across. A stock the bodies do not
+fit in is refused in words, with the size it needs. A new setup like the
+last one takes its fixed size too. A lathe's stock stays a bar. Round bar
+stock (upright and lying) comes later.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

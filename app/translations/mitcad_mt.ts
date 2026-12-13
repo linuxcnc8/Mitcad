@@ -541,6 +541,10 @@ Iċċekkja l-konnessjoni tal-internet u tiftaħ it-tutorja mill-ġdid.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Daqs fiss</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Punt tal-kaxxa</translation>
     </message>

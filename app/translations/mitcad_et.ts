@@ -535,6 +535,10 @@ kontrollige internetiühendust ja avage õpetus uuesti.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Fikseeritud suurus</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Kasti punkt</translation>
     </message>

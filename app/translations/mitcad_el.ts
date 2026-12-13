@@ -535,6 +535,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Σταθερό μέγεθος</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Σημείο κουτιού</translation>
     </message>

@@ -538,6 +538,10 @@ Skontrolujte internetové pripojenie a znova otvorte návod.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Pevná veľkosť</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Bod kvádra</translation>
     </message>

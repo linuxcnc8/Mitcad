@@ -532,6 +532,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>고정 크기</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>박스 점</translation>
     </message>

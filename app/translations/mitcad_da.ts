@@ -535,6 +535,10 @@ Tjek internetforbindelsen, og åbn vejledningen igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Fast størrelse</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Kassepunkt</translation>
     </message>

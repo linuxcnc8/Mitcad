@@ -532,6 +532,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>固定サイズ</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>ボックスの点</translation>
     </message>

@@ -538,6 +538,10 @@ Verificați conexiunea la internet și deschideți din nou tutorialul.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Dimensiune fixă</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Punct al cutiei</translation>
     </message>

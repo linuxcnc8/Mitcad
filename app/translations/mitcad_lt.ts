@@ -538,6 +538,10 @@ Patikrinkite interneto ryšį ir vėl atidarykite mokymo priemonę.</translation
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Fiksuotas dydis</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Gretasienio taškas</translation>
     </message>

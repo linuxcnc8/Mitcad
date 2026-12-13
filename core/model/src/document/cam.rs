@@ -1092,6 +1092,53 @@ impl<K: Kernel> Document<K> {
                     "The stock body is not in the design at the timeline marker.".to_owned()
                 })?
             }
+            // A bought size (idea I6a): the bodies' box centred across, its
+            // top `top` under the stock's top; the bodies must fit in it.
+            Stock::Fixed { x, y, z, top } => {
+                let (lo, hi) =
+                    parts.ok_or_else(|| "The setup has no bodies to machine.".to_owned())?;
+                let size = [
+                    x.evaluate(params, ValueKind::Length)?,
+                    y.evaluate(params, ValueKind::Length)?,
+                    z.evaluate(params, ValueKind::Length)?,
+                ];
+                let top = top.evaluate(params, ValueKind::Length)?;
+                if size.iter().any(|v| !(v.is_finite() && *v > 0.0)) || !top.is_finite() {
+                    return Err("The stock's size must be more than zero.".to_owned());
+                }
+                let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+                let stock_top = hi[2] + top;
+                let min = [
+                    mid[0] - size[0] / 2.0,
+                    mid[1] - size[1] / 2.0,
+                    stock_top - size[2],
+                ];
+                let max = [mid[0] + size[0] / 2.0, mid[1] + size[1] / 2.0, stock_top];
+                if top < -1e-9 {
+                    return Err(
+                        "The stock's Top Offset must be 0 or more: the bodies stand under its top."
+                            .to_owned(),
+                    );
+                }
+                // What the bodies need: their size, and on Z the offset too.
+                let need = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2] + top];
+                let short: Vec<String> = ["X", "Y", "Z"]
+                    .iter()
+                    .zip(need.iter().zip(size.iter()))
+                    .filter(|(_, (need, size))| **size + 1e-6 < **need)
+                    .map(|(axis, (need, _))| format!("{axis} {}", (need * 1000.0).ceil() / 1000.0))
+                    .collect();
+                if !short.is_empty() {
+                    return Err(format!(
+                        "The bodies do not fit in the {} x {} x {} stock: it needs at least {}.",
+                        (size[0] * 1000.0).round() / 1000.0,
+                        (size[1] * 1000.0).round() / 1000.0,
+                        (size[2] * 1000.0).round() / 1000.0,
+                        short.join(", ")
+                    ));
+                }
+                (min, max)
+            }
         };
         if (0..3).any(|k| max[k] - min[k] <= 1e-9) {
             return Err("The stock is empty: give it margins or a body.".to_owned());

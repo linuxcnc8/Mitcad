@@ -1026,6 +1026,28 @@ QJsonObject setupFields(const CommandState& state, QString* why, QString* input)
     setup.insert(QStringLiteral("stock"), withOccurrence(QJsonObject{{QStringLiteral("kind"), QStringLiteral("body")},
                                                                      {QStringLiteral("body"), body.first().owner}},
                                                          body.first().occurrence));
+  } else if (state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state)) {
+    // A bought size (idea I6a): its X, Y and Z and the Top Offset.
+    QJsonObject stock{{QStringLiteral("kind"), QStringLiteral("fixed")}};
+    const std::pair<const char*, QString> sizes[] = {{"stock_x", MainWindow::tr("Size X")},
+                                                     {"stock_y", MainWindow::tr("Size Y")},
+                                                     {"stock_z", MainWindow::tr("Size Z")},
+                                                     {"stock_top_offset", MainWindow::tr("Top Offset")}};
+    const char* keys[] = {"x", "y", "z", "top"};
+    int k = 0;
+    for (const auto& [id, label] : sizes) {
+      const QJsonValue size = value(id, ValueKind::Length, label);
+      if (size.isNull() && k < 3) {
+        *why = MainWindow::tr("Give the stock's %1.").arg(label);
+        *input = QString::fromLatin1(id);
+        return {};
+      }
+      if (!size.isNull()) {
+        stock.insert(QLatin1String(keys[k]), size);
+      }
+      ++k;
+    }
+    setup.insert(QStringLiteral("stock"), stock);
   } else {
     QJsonObject stock{{QStringLiteral("kind"), QStringLiteral("around_bodies")}};
     const std::pair<const char*, QString> margins[] = {{"side", MainWindow::tr("Side Margin")},
@@ -3543,7 +3565,12 @@ CommandDef MainWindow::camSetupCommand() {
     *defaultMachineNotice = addDefaultCamMachine();
     return false;
   };
-  const auto around =[](const CommandState& state) { return state.choice(QStringLiteral("stock")) != QStringLiteral("body"); };
+  // Margins around the bodies: not with a stock body, nor with a mill's
+  // fixed-size box (idea I6a; a lathe takes the margins).
+  const auto around = [](const CommandState& state) {
+    const QString stock = state.choice(QStringLiteral("stock"));
+    return stock != QStringLiteral("body") && (stock != QStringLiteral("fixed") || onLatheMachine(state));
+  };
   const auto onBody = [](const CommandState& state) { return state.choice(QStringLiteral("stock")) == QStringLiteral("body"); };
   const auto atPoint = [](const CommandState& state) {
     return state.choice(onLatheMachine(state) ? QStringLiteral("lathe_origin") : QStringLiteral("origin")) ==
@@ -3679,9 +3706,42 @@ CommandDef MainWindow::camSetupCommand() {
           .withTooltip(tr("Bodies that hold the stock: a vise, clamps, a plate; never cut, checked for crashes"))
           .withVisible(onMill),
       choiceInput(QStringLiteral("stock"), tr("Stock"),
-                  {{QStringLiteral("around"), QStringLiteral("Around the bodies")}, {QStringLiteral("body"), QStringLiteral("A body")}},
+                  {{QStringLiteral("around"), QStringLiteral("Around the bodies")},
+                   {QStringLiteral("fixed"), QStringLiteral("Fixed size")},
+                   {QStringLiteral("body"), QStringLiteral("A body")}},
                   QStringLiteral("around"))
+          .withChoices([](const CommandState& state) {
+            // A fixed-size box is a mill's (idea I6a): a lathe's stock is a bar.
+            Choices choices{qMakePair(QStringLiteral("around"), QStringLiteral("Around the bodies"))};
+            if (!onLatheMachine(state)) {
+              choices.append(qMakePair(QStringLiteral("fixed"), QStringLiteral("Fixed size")));
+            }
+            choices.append(qMakePair(QStringLiteral("body"), QStringLiteral("A body")));
+            return choices;
+          })
           .withHeading(tr("Stock")),
+      // A fixed-size box (idea I6a): the bought size along the work axes,
+      // the bodies centred across, their top the Top Offset under its top.
+      valueInput(QStringLiteral("stock_x"), tr("Size X"), ValueKind::Length, QString())
+          .withTooltip(tr("The stock's size along the work X"))
+          .withVisible([](const CommandState& state) {
+            return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
+          }),
+      valueInput(QStringLiteral("stock_y"), tr("Size Y"), ValueKind::Length, QString())
+          .withTooltip(tr("The stock's size along the work Y"))
+          .withVisible([](const CommandState& state) {
+            return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
+          }),
+      valueInput(QStringLiteral("stock_z"), tr("Size Z"), ValueKind::Length, QString())
+          .withTooltip(tr("The stock's thickness along the work Z"))
+          .withVisible([](const CommandState& state) {
+            return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
+          }),
+      valueInput(QStringLiteral("stock_top_offset"), tr("Top Offset"), ValueKind::Length, QStringLiteral("0 mm"))
+          .withTooltip(tr("How far the bodies' top is under the stock's top; the bodies are centred across"))
+          .withVisible([](const CommandState& state) {
+            return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
+          }),
       valueInput(QStringLiteral("side"), tr("Side Margin"), ValueKind::Length, QStringLiteral("0 mm"))
           .withTooltip(tr("Stock added on the four sides of the bodies; on a lathe, on the radius"))
           .withVisible([around](const CommandState& state) { return around(state) && !hasBarSize(state, "stock_diameter"); }),
@@ -3974,7 +4034,16 @@ CommandDef MainWindow::camSetupCommand() {
       const bool lathe = !last.value(QStringLiteral("lathe")).isNull() && last.contains(QStringLiteral("lathe"));
       if (!lathe) {
         const QJsonObject stock = last.value(QStringLiteral("stock")).toObject();
-        if (str(stock, "kind") != QStringLiteral("body")) {
+        if (str(stock, "kind") == QStringLiteral("fixed")) {
+          // The same bought size (idea I6a).
+          state.setChoice(QStringLiteral("stock"), QStringLiteral("fixed"));
+          const std::pair<const char*, const char*> sizes[] = {
+              {"stock_x", "x"}, {"stock_y", "y"}, {"stock_z", "z"}, {"stock_top_offset", "top"}};
+          for (const auto& [id, key] : sizes) {
+            loadCamValue(state, QString::fromLatin1(id), stock.value(QLatin1String(key)), ValueKind::Length,
+                         context);
+          }
+        } else if (str(stock, "kind") != QStringLiteral("body")) {
           for (const char* key : {"side", "top", "bottom"}) {
             loadCamValue(state, QString::fromLatin1(key), stock.value(QLatin1String(key)), ValueKind::Length,
                          context);
@@ -4040,6 +4109,13 @@ CommandDef MainWindow::camSetupCommand() {
       state.setChoice(QStringLiteral("stock"), QStringLiteral("body"));
       state.setItems(QStringLiteral("stock_body"), {SelectionItem{SelectKind::Body, str(stock, "body"), QString(),
                                                                   QString(), str(stock, "occurrence")}});
+    } else if (str(stock, "kind") == QStringLiteral("fixed")) {
+      state.setChoice(QStringLiteral("stock"), QStringLiteral("fixed"));
+      const std::pair<const char*, const char*> sizes[] = {
+          {"stock_x", "x"}, {"stock_y", "y"}, {"stock_z", "z"}, {"stock_top_offset", "top"}};
+      for (const auto& [id, key] : sizes) {
+        loadCamValue(state, QString::fromLatin1(id), stock.value(QLatin1String(key)), ValueKind::Length, context);
+      }
     } else {
       state.setChoice(QStringLiteral("stock"), QStringLiteral("around"));
       for (const char* key : {"side", "top", "bottom"}) {

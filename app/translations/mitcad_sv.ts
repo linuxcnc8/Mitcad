@@ -535,6 +535,10 @@ Kontrollera internetanslutningen och öppna självstudien igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Fast storlek</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Lådpunkt</translation>
     </message>

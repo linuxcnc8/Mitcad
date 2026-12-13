@@ -535,6 +535,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Фиксиран размер</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Точка от габарита</translation>
     </message>

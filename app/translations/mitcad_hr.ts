@@ -538,6 +538,10 @@ Provjerite internetsku vezu i ponovno otvorite vodič.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Fiksna veličina</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Točka kvadra</translation>
     </message>

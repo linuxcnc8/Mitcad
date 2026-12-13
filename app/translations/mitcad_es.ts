@@ -535,6 +535,10 @@ Compruebe la conexión a internet y vuelva a abrir el tutorial.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Tamaño fijo</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Punto de la caja</translation>
     </message>

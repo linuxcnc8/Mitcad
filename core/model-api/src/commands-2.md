@@ -22330,8 +22330,12 @@ step that recomputes nothing (none when nothing changes).
   is gone, or one whose component does not own the reference.
 - **Stock** (`stock`): `{"kind": "around_bodies", "side", "top",
   "bottom"}` (the setup's bodies' bounding box in the work axes grown by
-  margins; the default with no margins) or `{"kind": "body", "body",
-  "occurrence"}`. `bodies` empty: every body as placed in the design (a
+  margins; the default with no margins), `{"kind": "fixed", "x", "y",
+  "z", "top"}` (idea I6a, a mill's: a box of a bought size along the work
+  axes, the bodies' box centred across and its top `top` under the
+  stock's top, 0 when left out; refused in words when the bodies do not
+  fit: "The bodies do not fit in the 90 x 70 x 12 stock: it needs at least
+  X 100.") or `{"kind": "body", "body", "occurrence"}`. `bodies` empty: every body as placed in the design (a
   component placed twice: both placements) but the stock body.
 - **Eye** (`visible`, default true; the file writes it only when false):
   the setup's toolpaths drawn in the view, the Browser's eye, kept in the

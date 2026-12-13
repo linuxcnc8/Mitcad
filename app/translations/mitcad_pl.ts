@@ -538,6 +538,10 @@ Sprawdź połączenie z internetem i ponownie otwórz samouczek.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Stały rozmiar</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Punkt prostopadłościanu</translation>
     </message>

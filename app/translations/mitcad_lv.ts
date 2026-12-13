@@ -538,6 +538,10 @@ Pārbaudiet interneta savienojumu un vēlreiz atveriet pamācību.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Fiksēts izmērs</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Kastes punkts</translation>
     </message>

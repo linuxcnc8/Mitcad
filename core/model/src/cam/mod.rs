@@ -1330,6 +1330,17 @@ pub enum Stock {
         #[serde(default, skip_serializing_if = "OccurrencePath::is_empty")]
         occurrence: OccurrencePath,
     },
+    /// A box of a bought size (idea I6a): `x`, `y`, `z` along the work
+    /// axes, the bodies' box centred in it across and its top `top`
+    /// under the stock's top (0: flush). A mill's only; refused when the
+    /// bodies do not fit in it.
+    Fixed {
+        x: CamValue,
+        y: CamValue,
+        z: CamValue,
+        #[serde(default = "zero")]
+        top: CamValue,
+    },
 }
 
 impl Stock {
@@ -1340,7 +1351,7 @@ impl Stock {
                 body: *body,
                 occurrence: occurrence.clone(),
             }),
-            Stock::AroundBodies { .. } => None,
+            Stock::AroundBodies { .. } | Stock::Fixed { .. } => None,
         }
     }
 }
@@ -3466,6 +3477,14 @@ impl CamSetup {
                 (bottom, ValueKind::Length),
             ]);
         }
+        if let Stock::Fixed { x, y, z, top } = &self.stock {
+            out.extend([
+                (x, ValueKind::Length),
+                (y, ValueKind::Length),
+                (z, ValueKind::Length),
+                (top, ValueKind::Length),
+            ]);
+        }
         if let Some(lathe) = &self.lathe {
             out.extend(lathe.values());
         }
@@ -3476,12 +3495,19 @@ impl CamSetup {
     /// them, to be changed.
     pub fn values_mut(&mut self) -> Vec<(&mut CamValue, ValueKind)> {
         let mut out = vec![(&mut self.safe_height, ValueKind::Length)];
-        if let Stock::AroundBodies { side, top, bottom } = &mut self.stock {
-            out.extend([
+        match &mut self.stock {
+            Stock::AroundBodies { side, top, bottom } => out.extend([
                 (side, ValueKind::Length),
                 (top, ValueKind::Length),
                 (bottom, ValueKind::Length),
-            ]);
+            ]),
+            Stock::Fixed { x, y, z, top } => out.extend([
+                (x, ValueKind::Length),
+                (y, ValueKind::Length),
+                (z, ValueKind::Length),
+                (top, ValueKind::Length),
+            ]),
+            Stock::Body { .. } => {}
         }
         if let Some(lathe) = &mut self.lathe {
             out.extend(lathe.values_mut());

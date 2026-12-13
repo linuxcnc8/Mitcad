@@ -535,6 +535,10 @@ Tarkista internetyhteys ja avaa tutoriaali uudelleen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Kiinteä koko</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Laatikon piste</translation>
     </message>

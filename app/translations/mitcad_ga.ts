@@ -538,6 +538,10 @@ Seiceáil an nasc idirlín agus oscail an teagaisc arís.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Méid sheasta</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Pointe den bhosca</translation>
     </message>

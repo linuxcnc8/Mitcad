@@ -538,6 +538,10 @@ Zkontrolujte připojení k internetu a znovu otevřete výukovou lekci.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Pevná velikost</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Bod kvádru</translation>
     </message>

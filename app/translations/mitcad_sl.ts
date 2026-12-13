@@ -541,6 +541,10 @@ Preverite internetno povezavo in znova odprite vaje.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Fiksna velikost</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Točka kvadra</translation>
     </message>

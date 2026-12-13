@@ -535,6 +535,10 @@ Controleer de internetverbinding en open de tutorial opnieuw.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Vaste maat</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Punt van de kubus</translation>
     </message>

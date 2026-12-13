@@ -532,6 +532,10 @@ Ellenőrizze az internetkapcsolatot, majd nyissa meg újra az oktatóanyagot.</t
 <context>
     <name>Choice</name>
     <message>
+        <source>Fixed size</source>
+        <translation>Rögzített méret</translation>
+    </message>
+    <message>
         <source>Box point</source>
         <translation>Befoglaló doboz pontja</translation>
     </message>
