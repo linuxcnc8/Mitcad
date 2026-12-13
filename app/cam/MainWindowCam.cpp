@@ -3957,6 +3957,62 @@ CommandDef MainWindow::camSetupCommand() {
     state.setChoice(QStringLiteral("units"), cam::programUnitsFor(unit));
     qInfo().noquote() << QStringLiteral("CAM setup panel: program units %1 (the design in %2)")
                              .arg(state.choice(QStringLiteral("units")), unit);
+    // Like the last setup (idea C5, 2026-12-13): its machine, stock margins
+    // and material, work zero box point and orientation, safe height,
+    // program units, controller and probing; not what belongs to the part
+    // or the station (bodies, fixtures, picks, the machine position, the
+    // work offset, manual G-code), nor a lathe's own settings.
+    if (!m_snapshot.camSetups.isEmpty()) {
+      const QJsonObject last = m_snapshot.camSetup(idOf(m_snapshot.camSetups.last().toObject()));
+      const QString lastMachine = str(last, "machine");
+      const bool known = std::any_of(machinesNow.begin(), machinesNow.end(),
+                                     [&lastMachine](const auto& m) { return m.first == lastMachine; });
+      if (!lastMachine.isEmpty() && known) {
+        state.setChoice(QStringLiteral("machine"), lastMachine);
+        state.setText(QStringLiteral("machine_kept"), lastMachine);
+      }
+      const bool lathe = !last.value(QStringLiteral("lathe")).isNull() && last.contains(QStringLiteral("lathe"));
+      if (!lathe) {
+        const QJsonObject stock = last.value(QStringLiteral("stock")).toObject();
+        if (str(stock, "kind") != QStringLiteral("body")) {
+          for (const char* key : {"side", "top", "bottom"}) {
+            loadCamValue(state, QString::fromLatin1(key), stock.value(QLatin1String(key)), ValueKind::Length,
+                         context);
+          }
+        }
+        state.setChoice(QStringLiteral("stock_material"), str(last, "stock_material"));
+        const QJsonObject wcs = last.value(QStringLiteral("wcs")).toObject();
+        const QJsonObject origin = wcs.value(QStringLiteral("origin")).toObject();
+        const QString kind = str(origin, "kind");
+        if (kind != QStringLiteral("point") && !kind.isEmpty()) {
+          const QString corner = str(origin, "corner");
+          state.setChoice(QStringLiteral("origin"), QStringLiteral("box"));
+          state.setText(QStringLiteral("box_point"),
+                        (kind == QStringLiteral("model") ? QStringLiteral("model:") : QStringLiteral("stock:")) +
+                            (corner.isEmpty() ? QStringLiteral("top_front_left") : corner));
+        }
+        const QString orientation = str(wcs, "orientation");
+        if (!orientation.isEmpty()) {
+          state.setChoice(QStringLiteral("orientation"), orientation);
+        }
+        for (const char* axis : {"z", "x", "y"}) {
+          const QString flip = QStringLiteral("flip_") + QString::fromLatin1(axis);
+          state.setChecked(flip, wcs.value(flip).toBool());
+        }
+        loadCamValue(state, QStringLiteral("safe_height"), last.value(QStringLiteral("safe_height")),
+                     ValueKind::Length, context);
+        state.setChecked(QStringLiteral("probe"), last.value(QStringLiteral("probe_work_zero")).toBool());
+      }
+      const QString dialect = str(last, "dialect");
+      state.setChoice(QStringLiteral("dialect"), dialect.isEmpty() ? kMachineDialect : dialect);
+      state.setChoice(QStringLiteral("units"),
+                      str(last.value(QStringLiteral("post")).toObject(), "units") == QStringLiteral("inches")
+                          ? QStringLiteral("inches")
+                          : QStringLiteral("millimetres"));
+      qInfo().noquote() << QStringLiteral("CAM setup panel: like %1 (machine %2, units %3)")
+                               .arg(str(last, "name"), state.choice(QStringLiteral("machine")),
+                                    state.choice(QStringLiteral("units")));
+    }
   };
   def.modelChanged = [this](CommandState& state, const CommandContext&) {
     state.setObject(QStringLiteral("cam"), camPanelData());

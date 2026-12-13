@@ -1156,6 +1156,14 @@ a whole mm/min, and a new spindle speed keeps the feed per rev; only the
 feed per minute is stored, so programs are as before. A feed per rev over
 5 mm (a slip such as "0.15 m") sets nothing.
 
+**New Setup like the last one (idea C5, 2026-12-13).** A new setup starts
+with the last setup's machine, stock margins (when its stock is around the
+bodies), stock material, work zero box point, orientation and flips, safe
+height, program units, controller and probing; not what belongs to the
+part or the station (name, bodies, fixtures, picked points and axes, the
+machine position, the work offset, manual G-code), nor a lathe's own
+settings. Everything can be changed before OK.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest
