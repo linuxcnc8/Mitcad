@@ -440,6 +440,12 @@ public:
   // New Operation After on an operation row (idea C9): the kind's panel
   // with the operation's setup, tool and picks, the new one put after it.
   virtual void newCamOperationAfter(int /*operation*/, const QString& /*type*/) {}
+  // Copy and Paste of CAM operations (idea C2), in this design or into
+  // another open one (user 2026-12-14): copied with their tools; pasted
+  // into another design without their picks.
+  virtual void copyCamOperations(const QList<int>& /*operations*/) {}
+  virtual bool hasCamOperationsCopied() const { return false; }
+  virtual void pasteCamOperations(int /*setup*/, int /*index*/) {}
   virtual void setCurrentCamOperation(int /*operation*/) {}
   // Toolpath patterns (PT2, cam/MainWindowCamPattern.cpp): Pattern on some
   // of a mill setup's operations (their Browser rows, in the setup's

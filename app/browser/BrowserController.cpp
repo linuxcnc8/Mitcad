@@ -5728,7 +5728,7 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     // The operations copied, pasted last in this setup (idea C2).
     menu.add(QStringLiteral("paste"), tr("Paste Operations"),
              [this, id] { pasteCamOperations(id, std::numeric_limits<int>::max()); },
-             m_camCopied.isEmpty() ? tr("Copy operations first") : QString());
+             m_host.hasCamOperationsCopied() ? QString() : tr("Copy operations first"));
     menu.separator();
     const int index = camIndex(node);
     const int count = static_cast<int>(m_snapshot.camSetups.size());
@@ -5926,11 +5926,12 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     // this design; Paste After puts them right after this one.
     menu.add(QStringLiteral("copy"), tr("Copy"), [this, chosen] {
       m_camCopied = chosen();
+      m_host.copyCamOperations(m_camCopied);
       qInfo().noquote() << QStringLiteral("CAM operations copied: %1").arg(m_camCopied.size());
     });
     menu.add(QStringLiteral("paste"), tr("Paste After"),
              [this, node, index] { pasteCamOperations(node.camSetup.toInt(), index + 1); },
-             m_camCopied.isEmpty() ? tr("Copy operations first") : QString());
+             m_host.hasCamOperationsCopied() ? QString() : tr("Copy operations first"));
     // New Operation After (idea C9): a kind's panel with this one's setup,
     // tool and picks, the new one right after it. A milling setup's.
     {
@@ -9366,25 +9367,9 @@ BrowserController::Inversion BrowserController::invertVisibility() {
 }
 
 void BrowserController::pasteCamOperations(int setup, int index) {
-  if (m_camCopied.isEmpty() || !canChange()) {
-    return;
-  }
-  // Each a copy at its place, in the order copied: one undo step.
-  QJsonArray commands;
-  int at = index;
-  for (const int operation : std::as_const(m_camCopied)) {
-    QJsonObject command{{QStringLiteral("cmd"), QStringLiteral("cam_operation_duplicate")},
-                        {QStringLiteral("operation"), operation},
-                        {QStringLiteral("setup"), setup}};
-    if (at != std::numeric_limits<int>::max()) {
-      command.insert(QStringLiteral("index"), at++);
-    } else {
-      command.insert(QStringLiteral("index"), 1000000);
-    }
-    commands.append(command);
-  }
-  if (m_host.runModelCommands(commands, tr("Paste CAM Operations"))) {
-    qInfo().noquote() << QStringLiteral("CAM operations pasted: %1 into setup %2").arg(commands.size()).arg(setup);
+  // The host pastes: copies here, or from another open design (C2).
+  if (canChange()) {
+    m_host.pasteCamOperations(setup, index);
   }
 }
 

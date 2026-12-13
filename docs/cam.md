@@ -1247,6 +1247,13 @@ Calculate… on a Drill no longer leaves the hidden Feed per Minute
 unreadable ("check the value"). The holes of a setup are found once per
 revision, so a drilling's panel with many holes picked stays quick.
 
+**Paste into another open design (idea C2, user 2026-12-14).** Copied
+operations paste into a setup of another open design too: each keeps its
+settings; its tool is the same cutter of that setup's machine (shape,
+diameter, flutes' length), else the tool is copied into that machine, with
+a new number when its own is taken there (said so). The picks stay behind
+(they are the other part's): pick the geometry of the pasted operations.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest
