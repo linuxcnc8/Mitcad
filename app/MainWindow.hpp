@@ -4774,6 +4774,7 @@ private:
   void runCamAction(const QString& action, int setup) override;
   void postCamOperations(int setup, const QList<int>& operations) override;
   void simulateCamOperations(int setup, const QList<int>& operations, bool raw) override;
+  void newCamOperationAfter(int operation, const QString& type) override;
   void generateCamOperations(int setup, const QList<int>& operations) override;
   void setCurrentCamOperation(int operation) override;
   void patternCamOperations(int setup, const QList<int>& operations) override;
@@ -5084,6 +5085,18 @@ private:
   QString m_camPanelSetupProblem; // the model's words, untranslated
   int m_camCurrentOperation = 0;  // its Browser row selected, or Simulate's
   int m_camEditedOperation = 0;   // its panel open
+  // New Operation After (idea C9): the operation it follows, its setup, the
+  // new one's place there, and the tool, kind and picks it starts from.
+  struct CamNextOperation {
+    int operation = 0;
+    int setup = 0;
+    int index = 0;
+    int tool = 0;
+    QString type;
+    QJsonArray inputs;
+    QJsonObject depths; // its Top and Bottom go with the picks
+  };
+  std::optional<CamNextOperation> m_camNextOp;
   int m_camLastTurning = 0;       // the turning operation last added or edited (mitcad#2767)
   // Geometry's Edit… waiting for its operation's OK: the setup and the
   // points profile Points Profile opens on after it (0: none).

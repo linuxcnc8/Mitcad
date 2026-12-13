@@ -1173,6 +1173,14 @@ another setup are checked as a move there is (the tool on that setup's
 machine). One undo step for the whole paste. Within one design; between
 designs comes with templates (C1), which match the tools.
 
+**New Operation After (idea C9, 2026-12-13).** A milling operation row's
+**New Operation After ▸** (Facing, Contour, Pocket, Adaptive Clearing,
+Rest Machining, Drill, 2D Chamfer) opens that kind's panel with the
+operation's setup, its tool where the new kind takes it, and its picks
+with their Top and Bottom where they are the same kind of thing (a
+drilling's points to a drilling; outlines, edges and faces between the
+others). Finish puts the new operation right after it.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

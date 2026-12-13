@@ -5693,15 +5693,41 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
         });
   }
 
-  def.init = [this, type, autoCache, arrowCache](CommandState& state, const CommandContext&) {
+  def.init = [this, type, autoCache, arrowCache](CommandState& state, const CommandContext& context) {
     *autoCache = CamAutoValues();
     *arrowCache = CamContourArrows();
     state.setObject(QStringLiteral("cam"), camPanelData());
     rememberFlippedFor(state); // the picks made before the command
-    const int setup = camDefaultSetup();
+    const int setup = m_camNextOp ? m_camNextOp->setup : camDefaultSetup();
     state.setChoice(QStringLiteral("setup"), QString::number(setup));
     state.setChoice(QStringLiteral("tool"),
                     defaultTool(camData(state), setup, type, state.choice(QStringLiteral("side"))));
+    // New Operation After (idea C9): the operation's tool where this kind
+    // takes it, and its picks where they are the same kind of thing (a
+    // drilling's points, else outlines, edges and faces).
+    if (m_camNextOp) {
+      const QString tool = QString::number(m_camNextOp->tool);
+      const Choices tools = operationToolChoices(state, type);
+      if (std::any_of(tools.begin(), tools.end(), [&tool](const auto& c) { return c.first == tool; })) {
+        state.setChoice(QStringLiteral("tool"), tool);
+      }
+      const bool drillNow = type == QStringLiteral("drill");
+      if (drillNow == (m_camNextOp->type == QStringLiteral("drill"))) {
+        state.setItems(QStringLiteral("geometry"), camItems(m_camNextOp->inputs, context));
+        // The same picks, the same depths: its Top and Bottom.
+        for (const char* key : {"top", "bottom"}) {
+          const QJsonValue value = m_camNextOp->depths.value(QLatin1String(key));
+          if (!value.isNull() && !value.isUndefined()) {
+            loadCamValue(state, QString::fromLatin1(key), value, ValueKind::Length, context);
+          }
+        }
+      }
+      qInfo().noquote() << QStringLiteral("CAM new operation %1 after operation %2: tool %3, %4 picks")
+                               .arg(type)
+                               .arg(m_camNextOp->operation)
+                               .arg(state.choice(QStringLiteral("tool")))
+                               .arg(state.items(QStringLiteral("geometry")).size());
+    }
     state.setText(QStringLiteral("tool_kept"), state.choice(QStringLiteral("tool")));
     qInfo().noquote() << QStringLiteral("CAM operation panel %1: setup %2, tool %3")
                              .arg(type, str(setupOf(camData(state), setup), "name"), state.choice(QStringLiteral("tool")));
@@ -5981,9 +6007,38 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
   };
   def.ended = [this](bool) {
     m_camEditedOperation = 0;
+    m_camNextOp.reset();
     drawCamScene();
   };
   return def;
+}
+
+void MainWindow::newCamOperationAfter(int operation, const QString& type) {
+  if (m_mode != Mode::Idle) {
+    return;
+  }
+  QJsonObject setup;
+  const QJsonObject op = m_snapshot.camOperation(operation, &setup);
+  const CommandDef* def = m_registry->find(commandOf(type));
+  if (op.isEmpty() || def == nullptr) {
+    return;
+  }
+  int index = 0;
+  const QJsonArray operations = setup.value(QStringLiteral("operations")).toArray();
+  for (int i = 0; i < operations.size(); ++i) {
+    if (idOf(operations.at(i).toObject()) == operation) {
+      index = i;
+    }
+  }
+  m_camNextOp = CamNextOperation{operation,
+                                 idOf(setup),
+                                 index + 1,
+                                 op.value(QStringLiteral("tool")).toInt(),
+                                 str(op.value(QStringLiteral("kind")).toObject(), "type"),
+                                 op.value(QStringLiteral("inputs")).toArray(),
+                                 op.value(QStringLiteral("depths")).toObject()};
+  m_camCurrentSetup = idOf(setup);
+  startFeatureCommand(*def, QString(), QJsonObject());
 }
 
 bool MainWindow::acceptCamOperation(const CommandState& state, const QString& type) {
@@ -6023,10 +6078,14 @@ bool MainWindow::acceptCamOperation(const CommandState& state, const QString& ty
     return true;
   }
   QJsonObject result;
-  if (!runModelCommand({{QStringLiteral("cmd"), QStringLiteral("cam_operation_add")},
-                        {QStringLiteral("setup"), setup},
-                        {QStringLiteral("operation"), fields}},
-                       &result)) {
+  QJsonObject add{{QStringLiteral("cmd"), QStringLiteral("cam_operation_add")},
+                  {QStringLiteral("setup"), setup},
+                  {QStringLiteral("operation"), fields}};
+  // New Operation After (idea C9): right after its operation.
+  if (m_camNextOp && m_camNextOp->setup == setup) {
+    add.insert(QStringLiteral("index"), m_camNextOp->index);
+  }
+  if (!runModelCommand(add, &result)) {
     qInfo().noquote() << QStringLiteral("CAM operation refused: %1").arg(m_lastError);
     return false;
   }

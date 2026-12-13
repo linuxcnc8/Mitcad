@@ -437,6 +437,9 @@ public:
   // Generate of some operations of a setup (idea C3: an operation row's
   // Generate), with the earlier ones they may follow.
   virtual void generateCamOperations(int /*setup*/, const QList<int>& /*operations*/) {}
+  // New Operation After on an operation row (idea C9): the kind's panel
+  // with the operation's setup, tool and picks, the new one put after it.
+  virtual void newCamOperationAfter(int /*operation*/, const QString& /*type*/) {}
   virtual void setCurrentCamOperation(int /*operation*/) {}
   // Toolpath patterns (PT2, cam/MainWindowCamPattern.cpp): Pattern on some
   // of a mill setup's operations (their Browser rows, in the setup's

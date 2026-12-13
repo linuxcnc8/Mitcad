@@ -5931,6 +5931,33 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("paste"), tr("Paste After"),
              [this, node, index] { pasteCamOperations(node.camSetup.toInt(), index + 1); },
              m_camCopied.isEmpty() ? tr("Copy operations first") : QString());
+    // New Operation After (idea C9): a kind's panel with this one's setup,
+    // tool and picks, the new one right after it. A milling setup's.
+    {
+      const QString kind =
+          m_snapshot.camOperation(id).value(QStringLiteral("kind")).toObject().value(QStringLiteral("type")).toString();
+      if (!kind.startsWith(QStringLiteral("turn"))) {
+        auto* submenu = new QMenu(tr("New Operation After"), menu.widget());
+        const std::pair<const char*, QString> kinds[] = {
+            {"facing", tr("Facing")},       {"contour", tr("Contour")},
+            {"pocket", tr("Pocket")},       {"adaptive", tr("Adaptive Clearing")},
+            {"rest", tr("Rest Machining")}, {"drill", tr("Drill")},
+            {"chamfer_2d", tr("2D Chamfer")}};
+        for (const auto& [type, label] : kinds) {
+          const QString t = QString::fromLatin1(type);
+          QObject::connect(submenu->addAction(themeIcon(QStringLiteral("cnc-") + (t == QStringLiteral("chamfer_2d")
+                                                                                     ? QStringLiteral("chamfer-2d")
+                                                                                     : t)),
+                                              label),
+                           &QAction::triggered, submenu, [this, id, t] {
+                             if (canChange()) {
+                               m_host.newCamOperationAfter(id, t);
+                             }
+                           });
+        }
+        menu.addSubmenu(submenu, tr("New Operation After"));
+      }
+    }
     menu.separator();
     renameEntry();
     menu.add(QStringLiteral("delete"), tr("Delete"), [this, node] { deleteNode(node); });
