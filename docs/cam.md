@@ -1254,6 +1254,13 @@ diameter, flutes' length), else the tool is copied into that machine, with
 a new number when its own is taken there (said so). The picks stay behind
 (they are the other part's): pick the geometry of the pasted operations.
 
+**New Operation on a setup's row (HR0, user 2026-12-14).** A setup's
+right-click has **New Operation ▸** the ribbon's operations (milling ones
+on a mill setup, turning ones on a lathe setup), with their names and
+icons: the new operation goes into that setup, last, whichever setup was
+current. An operation's **New Operation After ▸** lists the same milling
+operations (now with the 3D ones), Router Edge apart.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

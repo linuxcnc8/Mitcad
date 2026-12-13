@@ -8070,6 +8070,48 @@ bool sameCutter(const QJsonObject& a, const QJsonObject& b) {
 }
 } // namespace
 
+// New Operation on a setup's row (HR0, user 2026-12-14): the ribbon's
+// operations (MAKE_CNC's 2D and 3D Milling, or Turning), each with its own
+// name and icon.
+QVector<DocumentHost::CamCommandEntry> MainWindow::camNewOperationCommands(bool turning) const {
+  static const char* const mill[] = {"facing",   "contour", "chamfer_2d",  "pocket",
+                                     "adaptive", "rest",    "drill",       "router_edge",
+                                     "roughing_3d", "raster_finish", "waterline_finish"};
+  static const char* const turn[] = {"turn_face",  "turn_rough",    "turn_finish",
+                                     "turn_groove", "turn_part_off", "turn_thread"};
+  QVector<CamCommandEntry> entries;
+  const auto add = [this, &entries](const char* type) {
+    const QString id = commandOf(QString::fromLatin1(type));
+    if (const CommandDef* def = m_registry->find(id)) {
+      QString name = def->name;
+      name.replace(QLatin1Char('\n'), QLatin1Char(' '));
+      entries.append({id, name, def->icon});
+    }
+  };
+  if (turning) {
+    for (const char* type : turn) {
+      add(type);
+    }
+  } else {
+    for (const char* type : mill) {
+      add(type);
+    }
+  }
+  return entries;
+}
+
+void MainWindow::newCamOperationIn(int setup, const QString& command) {
+  const CommandDef* def = m_registry->find(command);
+  if (m_mode != Mode::Idle || def == nullptr || m_snapshot.camSetup(setup).isEmpty()) {
+    return;
+  }
+  // The setup new operations go into: this one, last in it.
+  m_camNextOp.reset();
+  m_camCurrentSetup = setup;
+  qInfo().noquote() << QStringLiteral("CAM new operation %1 in setup %2").arg(command, str(m_snapshot.camSetup(setup), "name"));
+  startFeatureCommand(*def, QString(), QJsonObject());
+}
+
 void MainWindow::copyCamOperations(const QList<int>& operations) {
   CamCopied copied{m_documentSession, operations, {}, {}};
   QJsonArray machines;

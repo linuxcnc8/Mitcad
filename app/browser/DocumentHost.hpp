@@ -440,6 +440,16 @@ public:
   // New Operation After on an operation row (idea C9): the kind's panel
   // with the operation's setup, tool and picks, the new one put after it.
   virtual void newCamOperationAfter(int /*operation*/, const QString& /*type*/) {}
+  // New Operation on a setup's row (HR0, user 2026-12-14): the ribbon's
+  // operation commands for a mill or a lathe setup ({id, name, icon}), and
+  // one of them started with the new operation going into that setup.
+  struct CamCommandEntry {
+    QString id;
+    QString name;
+    QString icon;
+  };
+  virtual QVector<CamCommandEntry> camNewOperationCommands(bool /*turning*/) const { return {}; }
+  virtual void newCamOperationIn(int /*setup*/, const QString& /*command*/) {}
   // Copy and Paste of CAM operations (idea C2), in this design or into
   // another open one (user 2026-12-14): copied with their tools; pasted
   // into another design without their picks.

@@ -5725,6 +5725,25 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     // shown, the design's tools updated when agreed.
     menu.add(QStringLiteral("cnc-tool-library"), tr("Update Tools from Crib…"),
              [this, id] { m_host.runCamAction(QStringLiteral("update_tools"), id); });
+    // New Operation (HR0, user 2026-12-14): the ribbon's operations, the
+    // new one going into this setup, last, whichever setup is current.
+    {
+      auto* submenu = new QMenu(tr("New Operation"), menu.widget());
+      for (const DocumentHost::CamCommandEntry& entry : m_host.camNewOperationCommands(turning)) {
+        const QString command = entry.id;
+        QObject::connect(submenu->addAction(themeIcon(entry.icon), entry.name), &QAction::triggered, submenu,
+                         [this, id, command] {
+                           if (canChange()) {
+                             m_host.newCamOperationIn(id, command);
+                           }
+                         });
+      }
+      if (!submenu->isEmpty()) {
+        menu.addSubmenu(submenu, tr("New Operation"));
+      } else {
+        delete submenu;
+      }
+    }
     // The operations copied, pasted last in this setup (idea C2).
     menu.add(QStringLiteral("paste"), tr("Paste Operations"),
              [this, id] { pasteCamOperations(id, std::numeric_limits<int>::max()); },
@@ -5939,18 +5958,15 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
           m_snapshot.camOperation(id).value(QStringLiteral("kind")).toObject().value(QStringLiteral("type")).toString();
       if (!kind.startsWith(QStringLiteral("turn"))) {
         auto* submenu = new QMenu(tr("New Operation After"), menu.widget());
-        const std::pair<const char*, QString> kinds[] = {
-            {"facing", tr("Facing")},       {"contour", tr("Contour")},
-            {"pocket", tr("Pocket")},       {"adaptive", tr("Adaptive Clearing")},
-            {"rest", tr("Rest Machining")}, {"drill", tr("Drill")},
-            {"chamfer_2d", tr("2D Chamfer")}};
-        for (const auto& [type, label] : kinds) {
-          const QString t = QString::fromLatin1(type);
-          QObject::connect(submenu->addAction(themeIcon(QStringLiteral("cnc-") + (t == QStringLiteral("chamfer_2d")
-                                                                                     ? QStringLiteral("chamfer-2d")
-                                                                                     : t)),
-                                              label),
-                           &QAction::triggered, submenu, [this, id, t] {
+        // The ribbon's milling operations (HR0), but Router Edge: its own
+        // panel takes no place in the order.
+        for (const DocumentHost::CamCommandEntry& entry : m_host.camNewOperationCommands(false)) {
+          const QString t = entry.id.mid(QStringLiteral("make.cam_").size());
+          if (t == QStringLiteral("router_edge")) {
+            continue;
+          }
+          QObject::connect(submenu->addAction(themeIcon(entry.icon), entry.name), &QAction::triggered, submenu,
+                           [this, id, t] {
                              if (canChange()) {
                                m_host.newCamOperationAfter(id, t);
                              }

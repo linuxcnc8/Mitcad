@@ -4775,6 +4775,8 @@ private:
   void postCamOperations(int setup, const QList<int>& operations) override;
   void simulateCamOperations(int setup, const QList<int>& operations, bool raw) override;
   void newCamOperationAfter(int operation, const QString& type) override;
+  QVector<CamCommandEntry> camNewOperationCommands(bool turning) const override;
+  void newCamOperationIn(int setup, const QString& command) override;
   void copyCamOperations(const QList<int>& operations) override;
   bool hasCamOperationsCopied() const override;
   void pasteCamOperations(int setup, int index) override;
