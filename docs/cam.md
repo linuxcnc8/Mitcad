@@ -1218,6 +1218,15 @@ holes **Nearest First** (from the work zero, as always), **In Rows**
 in Y are one row) or **As Picked**. Kind drill `order` (`rows`, `picked`;
 left out: nearest). The moves between holes are checked as before (B1).
 
+**Holder clearance (idea HA1, 2026-12-14).** Simulate's check of the
+shank, the holder and the spindle against the stock as cut (S5-2), and so
+Post Process's gate, counts the holder (or the spindle nose) coming
+within **1 mm** of the stock as a problem: "Pocket 1: the collet nut comes
+within 1 mm of the stock." The shank is held to a touch only, as before:
+it is drawn as wide as the cutter, so a clearance flags every cut near the
+flutes' full length. Engine `CollisionOptions.shank_clearance` /
+`holder_clearance` (mm; 0 by default). Fixed for now, not per tool.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest

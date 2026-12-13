@@ -297,6 +297,15 @@ fn computed_ids(operations: impl Iterator<Item = (u32, bool)>) -> Vec<u32> {
     operations.filter(|(_, ok)| *ok).map(|(id, _)| id).collect()
 }
 
+/// How close a tool's shank may come to the stock as cut (mm, idea HA1):
+/// none, a touch only. The shank is drawn as wide as the cutter, so every
+/// cut near the flutes' full length would come "within" any clearance
+/// (2026-12-14: 0.5 mm held 32 more of the 289 test designs, all Adaptive
+/// benches); the user decides.
+pub const SHANK_CLEARANCE: f64 = 0.0;
+/// How close its holder (or the spindle nose) may come (mm, idea HA1).
+pub const HOLDER_CLEARANCE: f64 = 1.0;
+
 impl<K: Kernel> Document<K> {
     /// The `cam_playback` query (the module's documentation).
     pub fn cam_playback_json(&self, query: &PlaybackQuery) -> Result<Value, ModelError> {
@@ -695,13 +704,15 @@ impl<K: Kernel> Document<K> {
                 start.top(),
             ],
         });
-        let report = check_collisions_per_operation(
-            program,
-            &models,
-            &[stock],
-            &CollisionOptions::default(),
-            Some(start),
-        );
+        // The shank and the holder must stay a little clear of the stock,
+        // not just not touch it (idea HA1, the user's numbers).
+        let options = CollisionOptions {
+            shank_clearance: SHANK_CLEARANCE,
+            holder_clearance: HOLDER_CLEARANCE,
+            ..CollisionOptions::default()
+        };
+        let report =
+            check_collisions_per_operation(program, &models, &[stock], &options, Some(start));
         Ok(report
             .collisions
             .into_iter()
