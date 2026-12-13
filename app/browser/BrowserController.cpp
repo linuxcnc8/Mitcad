@@ -5716,6 +5716,9 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     menu.add(QStringLiteral("cnc-simulate"), tr("Simulate"),
              [this, id] { m_host.runCamAction(QStringLiteral("simulate"), id); });
     menu.add(QStringLiteral("cnc-post"), tr("Post Process…"), [this, id] { m_host.runCamAction(QStringLiteral("post"), id); });
+    // Setup Sheet… (A9): the operator's page, saved and opened to print.
+    menu.add(QStringLiteral("cnc-post"), tr("Setup Sheet…"),
+             [this, id] { m_host.runCamAction(QStringLiteral("setup_sheet"), id); });
     // Sort by Tool (PT3): its operations grouped by tool, never one ahead
     // of what it depends on; one undo step; the status line says what moved
     // and what could not.

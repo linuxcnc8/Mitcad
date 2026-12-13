@@ -5010,6 +5010,8 @@ private:
   // none), the Libraries window on the design's machine `machine`.
   QString pickCamLibraryMachine();
   // `diameter` more than 0: only the tools of that diameter (HR1).
+  // Setup Sheet… (A9): saved as an HTML page and opened to print.
+  void saveCamSetupSheet(int setup);
   int pickCamLibraryTool(const QString& machine, const QString& type, const QString& side, double diameter = 0.0);
   // A Drill panel's suggested tool (HR1): put in while its tool is the
   // suggested one's to choose, and its note row's actions.

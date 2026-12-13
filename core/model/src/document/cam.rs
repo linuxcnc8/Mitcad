@@ -100,6 +100,7 @@ mod nest;
 // The speeds and feeds calculator's query (`cam_cutting_calculate`).
 mod cutting_calc;
 mod playback;
+mod setup_sheet;
 mod timeline;
 // What the player draws for each operation's tool (simulation S4a).
 mod table;

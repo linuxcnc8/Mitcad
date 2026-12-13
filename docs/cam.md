@@ -1304,6 +1304,20 @@ in, and only from the setup or the machine; a saved drilling's tool is
 never changed. More: **Suggest Tool from Holes** (on; the off switch),
 **Smaller by up to** (0.1 mm) and **Larger by up to** (0.5 mm).
 
+### Setup sheet
+
+**Setup Sheet…** on a setup's right-click (idea A9) saves the setup's
+sheet for the operator as one HTML page (named for the design and the
+setup, in the export folder) and opens it in the browser to print. The
+`cam_setup_sheet` query (`setup`, `design`) gives `{title, html}`: the
+machine, the work offset and work zero, the stock and its top, the
+material, the cycle time and tool changes; the tools in the order they
+are loaded with diameter, stick-out, flute length, holder, the
+operations they cut and their time; the operations with tool, speed,
+time and notes (as text). It is built from the setup's timeline, so it
+says what the posted program does; a setup that does not post gives
+the post's message instead.
+
 **New Operation on a setup's row (HR0, user 2026-12-14).** A setup's
 right-click has **New Operation ▸** the ribbon's operations (milling ones
 on a mill setup, turning ones on a lathe setup), with their names and

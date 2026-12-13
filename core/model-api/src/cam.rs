@@ -502,6 +502,25 @@ pub(super) struct PostQuery {
     max_nodes: Option<usize>,
 }
 
+/// The `cam_setup_sheet` query (idea A9): a setup's sheet for the
+/// operator as an HTML page.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SetupSheetQuery {
+    setup: SetupRef,
+    /// The design's name, to head the page.
+    #[serde(default)]
+    design: Option<String>,
+}
+
+/// The `cam_setup_sheet` query.
+pub(super) fn setup_sheet<K: Kernel>(
+    doc: &Document<K>,
+    query: &SetupSheetQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_setup_sheet_json(&query.setup, query.design.as_deref())?)
+}
+
 /// The `cam_timeline` query: a milling setup's moves with their times.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

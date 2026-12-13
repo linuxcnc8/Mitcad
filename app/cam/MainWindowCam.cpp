@@ -25,6 +25,7 @@
 // is over Generate's or Simulate's message (mitcad#3273, showPlacedStatus).
 #include "../MainWindow.hpp"
 #include "../framework/Json.hpp"
+#include "../report/ReportCenter.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +37,7 @@
 #include <utility>
 
 #include <QCheckBox>
+#include <QUrl>
 #include <QCursor>
 #include <QMenu>
 #include <QSettings>
@@ -6731,12 +6733,60 @@ void MainWindow::runCamAction(const QString& action, int setup) {
     simulateCam(setup);
   } else if (action == QStringLiteral("post")) {
     postProcessCam(setup);
+  } else if (action == QStringLiteral("setup_sheet")) {
+    saveCamSetupSheet(setup);
   } else if (action == QStringLiteral("update_tools")) {
     // Tool Library… on the setup's machine, its Update from Crib… asked.
     openCamToolLibrary(str(m_snapshot.camSetup(setup), "machine"), true);
   } else if (action == QStringLiteral("insert_fixture")) {
     openCamFixtureLibrary(setup);
   }
+}
+
+// Setup Sheet… (A9): the setup's sheet for the operator (cam_setup_sheet),
+// saved as an HTML page beside the programs and opened in the browser to
+// print.
+void MainWindow::saveCamSetupSheet(int setup) {
+  if (!designOpen()) {
+    return;
+  }
+  const QString design = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).completeBaseName();
+  QJsonObject sheet;
+  try {
+    sheet = query({{QStringLiteral("query"), QStringLiteral("cam_setup_sheet")},
+                   {QStringLiteral("setup"), setup},
+                   {QStringLiteral("design"), design}})
+                .toObject();
+  } catch (const std::exception& e) {
+    const QString why = modelMessage(userText(QString::fromUtf8(e.what())));
+    qInfo().noquote() << QStringLiteral("CAM setup sheet not made: %1").arg(why);
+    showStatus(tr("No setup sheet: %1").arg(why), NoticeLevel::Warning);
+    return;
+  }
+  QString base = str(sheet, "title");
+  for (const QChar bad : QStringLiteral("/\\:*?\"<>|")) {
+    base.replace(bad, QLatin1Char('_'));
+  }
+  const QString suggested =
+      QDir(dialogFolder(DialogGroup::Export)).filePath(base + tr(" - setup sheet") + QStringLiteral(".html"));
+  QString path = dialogSaveFileName(this, tr("Save Setup Sheet"), suggested, tr("Web page (*.html)"));
+  if (path.isEmpty()) {
+    return;
+  }
+  rememberDialogFolder(DialogGroup::Export, path);
+  if (QFileInfo(path).suffix().isEmpty()) {
+    path += QStringLiteral(".html");
+  }
+  QSaveFile file(path);
+  if (!file.open(QIODevice::WriteOnly) || file.write(str(sheet, "html").toUtf8()) < 0 || !file.commit()) {
+    sheetCritical(this, tr("Setup Sheet"),
+                  tr("Could not write %1:\n%2").arg(QDir::toNativeSeparators(path), file.errorString()));
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM setup sheet written: %1").arg(path);
+  openExternalUrl(QUrl::fromLocalFile(path));
+  showStatus(tr("Wrote the setup sheet to %1; it opens in your browser to print.").arg(QDir::toNativeSeparators(path)),
+             NoticeLevel::Success);
 }
 
 void MainWindow::readCribChanges(bool force) {

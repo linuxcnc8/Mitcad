@@ -1197,6 +1197,7 @@ const QUERIES: &[(&str, ApiClass)] = &[
     ("cam_design_tool_changes", FileIo),
     ("cam_cutting_calculate", Model),
     ("cam_timeline", Model),
+    ("cam_setup_sheet", Model),
     ("cam_playback", Model),
     ("cam_tools_place", Model),
     ("cam_tools_export", Model),
