@@ -5809,9 +5809,6 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
     const int id = node.uid.toInt();
     const bool suppressed = node.camState == QStringLiteral("suppressed");
     menu.add(QStringLiteral("edit"), tr("Edit"), [this, id] { m_host.editCamOperation(id); });
-    menu.add(QStringLiteral("cnc-generate"), tr("Generate"), [this, node] {
-      m_host.runCamAction(QStringLiteral("generate"), node.camSetup.toInt());
-    });
     // The operations of its setup selected with it, else it alone.
     const auto chosen = [this, node] {
       QList<int> operations;
@@ -5824,6 +5821,11 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
       }
       return withIt ? operations : QList<int>{node.uid.toInt()};
     };
+    // Generate of them only (idea C3), with the earlier operations they may
+    // follow; the setup's row generates the whole setup.
+    menu.add(QStringLiteral("cnc-generate"), tr("Generate"), [this, node, chosen] {
+      m_host.generateCamOperations(node.camSetup.toInt(), chosen());
+    });
     // Simulate of them in the player: from the stock the operations left
     // out before them leave (as Post takes it), or from the raw stock.
     menu.add(QStringLiteral("cnc-simulate"), tr("Simulate"), [this, node, chosen] {

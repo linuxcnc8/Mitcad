@@ -1090,6 +1090,19 @@ before and after (every pattern copy counted). Tool changes count 0 s
 until a machine gives their time, so the line says "moves only".
 `cam_setup_sort_by_tool` gives `seconds_before` and `seconds_after`.
 
+**Finish and Generate (idea C3, 2026-12-13):** a milling or turning
+operation's dialog has **Generate**, **Finish** and **Cancel**. Finish
+(Enter) saves and closes, as OK did: the operation stays out of date until
+it is generated. Generate saves, computes this operation's toolpath now
+(with every earlier operation of the setup, which it may follow; kept
+toolpaths cost nothing) and closes; on a lathe setup the whole setup. An
+operation row's **Generate** in the Browser computes that operation (or
+the selected ones of that setup) the same way; the setup's row and the
+ribbon still generate whole setups. The later operations are not computed:
+those that follow the changed one go out of date. The checks of such a
+Generate see that part of the program only; Simulate and Post Process
+check the whole setup.
+
 **The tool in the operation tree (2026-12-12):** under each operation in
 the browser a row with its tool, `T3 6 mm flat end mill` (from
 `cam_setups`' operation `tool_name`), so the tools are seen without

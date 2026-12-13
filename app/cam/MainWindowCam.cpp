@@ -64,6 +64,7 @@
 #include <QSpinBox>
 #include <QStringList>
 #include <QVBoxLayout>
+#include <QTimer>
 #include <QWidget>
 #include <QtLogging>
 #include <QtMath>
@@ -618,6 +619,14 @@ bool setupOnLathe(const CommandState& state) {
       .value(QStringLiteral("machine"))
       .toObject()
       .contains(QStringLiteral("lathe"));
+}
+
+// Whether an operation of this type is left to compute later by Finish
+// unless told otherwise (idea C3, OperationKind::heavy in the model).
+bool heavyOperation(const QString& type) {
+  return type == QStringLiteral("adaptive") || type == QStringLiteral("rest") ||
+         type == QStringLiteral("roughing_3d") || type == QStringLiteral("raster_finish") ||
+         type == QStringLiteral("waterline_finish");
 }
 
 bool setupMills(const CommandState& state) {
@@ -1261,6 +1270,14 @@ QJsonObject operationFields(const CommandState& state, const QString& type, QStr
   const QString notes = state.text(QStringLiteral("notes")).trimmed();
   if (!notes.isEmpty() || edit) {
     op.insert(QStringLiteral("notes"), notes);
+  }
+  // Generate in Background (idea C3): kept only when not the kind's
+  // default; on an edit back to the default, cleared.
+  const bool background = state.checked(QStringLiteral("background"));
+  if (background != heavyOperation(type)) {
+    op.insert(QStringLiteral("background"), background);
+  } else if (edit) {
+    op.insert(QStringLiteral("background"), QJsonValue::Null);
   }
   QJsonObject kind{{QStringLiteral("type"), type}};
   if (contour || chamfer) {
@@ -5341,6 +5358,9 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     return zones;
   };
 
+  // Generate in Background (idea C3): on for the slow kinds by default.
+  def.inputs.append(checkInput(QStringLiteral("background"), tr("Generate in Background"), heavyOperation(type))
+                        .withTooltip(tr("Finish leaves the toolpath to compute later (Generate) instead of at once")));
   // Notes (B4): the machinist's own words, kept with the operation and
   // written as comments after its name in the program.
   def.inputs.append(textInput(QStringLiteral("notes"), tr("Notes"))
@@ -5391,6 +5411,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     state.setChecked(QStringLiteral("sub_spindle"), op.value(QStringLiteral("sub_spindle")).toBool());
     state.setText(QStringLiteral("name"), str(op, "name"));
     state.setText(QStringLiteral("notes"), str(op, "notes"));
+    state.setChecked(QStringLiteral("background"), op.value(QStringLiteral("background")).isBool()
+                                                       ? op.value(QStringLiteral("background")).toBool()
+                                                       : heavyOperation(str(op.value(QStringLiteral("kind")).toObject(),
+                                                                            "type")));
     state.setItems(QStringLiteral("geometry"), camItems(op.value(QStringLiteral("inputs")).toArray(), context));
     // A Contour's flipped outlines, numbered for these picks (mitcad#3018).
     QStringList flippedTexts;
@@ -5623,6 +5647,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     }
     return Built::of(fields);
   };
+  // Finish saves, computes the operation's toolpath at once (with the
+  // earlier ones it may follow) and closes, unless it is left to compute
+  // later: Generate in Background (idea C3, user 2026-12-13).
+  def.okLabel = tr("Finish");
   def.accept = [this, type](const CommandState& state, const CommandContext&) {
     return acceptCamOperation(state, type);
   };
@@ -5666,6 +5694,7 @@ bool MainWindow::acceptCamOperation(const CommandState& state, const QString& ty
     m_camCurrentSetup = setup;
     qInfo().noquote() << QStringLiteral("CAM operation edited: %1 in %2")
                              .arg(str(m_snapshot.camOperation(id), "name"), str(m_snapshot.camSetup(setup), "name"));
+    generateAfterPanel(state, setup, id);
     return true;
   }
   QJsonObject result;
@@ -5680,7 +5709,25 @@ bool MainWindow::acceptCamOperation(const CommandState& state, const QString& ty
   const int id = result.value(QStringLiteral("operation")).toInt();
   qInfo().noquote() << QStringLiteral("CAM operation added: %1 to %2")
                            .arg(str(m_snapshot.camOperation(id), "name"), str(m_snapshot.camSetup(setup), "name"));
+  generateAfterPanel(state, setup, id);
   return true;
+}
+
+void MainWindow::generateAfterPanel(const CommandState& state, int setup, int operation) {
+  // Finish (idea C3): once the panel has closed, the operation's toolpath
+  // computed with the earlier ones it may follow, unless it is left to
+  // compute later (Generate in Background); a lathe setup generated whole.
+  if (state.checked(QStringLiteral("background"))) {
+    return;
+  }
+  const bool lathe = setupOnLathe(state);
+  QTimer::singleShot(0, this, [this, setup, operation, lathe] {
+    if (m_mode != Mode::Idle) {
+      return;
+    }
+    qInfo().noquote() << QStringLiteral("CAM panel Generate: operation %1").arg(operation);
+    generateCam(setup, lathe ? QList<int>{} : QList<int>{operation});
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -5783,6 +5830,16 @@ void MainWindow::readCribChanges(bool force) {
 
 void MainWindow::postCamOperations(int setup, const QList<int>& operations) { postProcessCam(setup, operations); }
 
+void MainWindow::generateCamOperations(int setup, const QList<int>& operations) {
+  // A lathe setup is generated whole.
+  const QJsonObject data = camPanelData();
+  const bool lathe = machineOf(data, str(setupOf(data, setup), "machine"))
+                         .value(QStringLiteral("machine"))
+                         .toObject()
+                         .contains(QStringLiteral("lathe"));
+  generateCam(setup, lathe ? QList<int>{} : operations);
+}
+
 void MainWindow::simulateCamOperations(int setup, const QList<int>& operations, bool raw) {
   simulateCam(setup, operations, raw);
 }
@@ -5800,7 +5857,7 @@ void MainWindow::setCurrentCamOperation(int operation) {
 // ---------------------------------------------------------------------------
 // Generate
 
-void MainWindow::generateCam(int setup) {
+void MainWindow::generateCam(int setup, const QList<int>& operations) {
   if (m_snapshot.camSetups.isEmpty()) {
     showHint(tr("Add a setup first: New Setup."));
     return;
@@ -5808,6 +5865,13 @@ void MainWindow::generateCam(int setup) {
   QJsonObject command{{QStringLiteral("cmd"), QStringLiteral("cam_generate")}};
   if (setup > 0) {
     command.insert(QStringLiteral("setup"), setup);
+  }
+  if (!operations.isEmpty()) {
+    QJsonArray ids;
+    for (const int id : operations) {
+      ids.append(id);
+    }
+    command.insert(QStringLiteral("operations"), ids);
   }
   // The toolpaths it makes drawn and kept (S4b): the only place the view's
   // toolpaths are computed (the model keeps what Generate computed, so

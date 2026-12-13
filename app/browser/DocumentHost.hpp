@@ -434,6 +434,9 @@ public:
   // stock the operations left out before the last of them leave, or from
   // the raw stock (`raw`).
   virtual void simulateCamOperations(int /*setup*/, const QList<int>& /*operations*/, bool /*raw*/) {}
+  // Generate of some operations of a setup (idea C3: an operation row's
+  // Generate), with the earlier ones they may follow.
+  virtual void generateCamOperations(int /*setup*/, const QList<int>& /*operations*/) {}
   virtual void setCurrentCamOperation(int /*operation*/) {}
   // Toolpath patterns (PT2, cam/MainWindowCamPattern.cpp): Pattern on some
   // of a mill setup's operations (their Browser rows, in the setup's

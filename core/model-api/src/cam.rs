@@ -92,6 +92,11 @@ named_enum! {
             /// Every setup when left out.
             #[serde(default)]
             setup: Option<SetupRef>,
+            /// Only these operations of the setup (idea C3): with every
+            /// earlier operation of it, which they may follow; the later ones
+            /// are not computed. The whole setup when left out.
+            #[serde(default)]
+            operations: Option<Vec<u32>>,
         },
         "cam_machine_from_library" => FromLibrary {
             /// `user` or `project`, or `examples`: one of MitCad's example
@@ -594,7 +599,9 @@ pub(super) fn run_cam_command<K: Kernel>(
             doc.delete_cam_tool(&machine, number)?;
             json!({})
         }
-        CamCommand::Generate { setup } => doc.generate_cam(setup.as_ref())?,
+        CamCommand::Generate { setup, operations } => {
+            doc.generate_cam_operations(setup.as_ref(), operations.as_deref())?
+        }
         CamCommand::FromLibrary {
             library: from,
             id,

@@ -2433,6 +2433,7 @@ impl<K: Kernel> Document<K> {
         op_def.visible = true;
         op_def.name.clear();
         op_def.notes.clear();
+        op_def.background = None;
         let mut setup_def = setup.clone();
         setup_def.operations.clear();
         setup_def.name.clear();
@@ -3692,6 +3693,7 @@ impl<K: Kernel> Document<K> {
             entry_positions: Vec::new(),
             tangential_extension: None,
             notes: String::new(),
+            background: None,
             finishing_passes: None,
             finish_feedrate: None,
             repeat_finishing_pass: false,
@@ -3963,9 +3965,75 @@ impl<K: Kernel> Document<K> {
     /// fails for its own reason is kept as failed for the queries until
     /// its inputs change ([`CamFailures`], mitcad#2841).
     pub fn generate_cam(&mut self, setup: Option<&SetupRef>) -> Result<Value, ModelError> {
-        let indices: Vec<usize> = match setup {
-            Some(setup) => vec![self.cam_setup_index(setup)?],
-            None => (0..self.state.cam.setups.len()).collect(),
+        self.generate_cam_operations(setup, None)
+    }
+
+    /// [`Self::generate_cam`], of some operations of one milling setup when
+    /// `operations` is given (idea C3: Generate on an operation): each with
+    /// every earlier operation of the setup, which it may follow (kept
+    /// toolpaths cost nothing); the later ones are not computed and go out
+    /// of date where they follow it. The checks then see that part of the
+    /// program only (`checks_partial`): Simulate and Post check it whole.
+    pub fn generate_cam_operations(
+        &mut self,
+        setup: Option<&SetupRef>,
+        operations: Option<&[u32]>,
+    ) -> Result<Value, ModelError> {
+        let indices: Vec<usize> = match (setup, operations) {
+            (Some(setup), _) => vec![self.cam_setup_index(setup)?],
+            // Some operations without their setup: the setup they are in.
+            (None, Some(ids)) => {
+                let found = ids.first().and_then(|id| {
+                    self.state
+                        .cam
+                        .setups
+                        .iter()
+                        .position(|st| st.operations.iter().any(|o| o.id == *id))
+                });
+                match found {
+                    Some(index) => vec![index],
+                    None if ids.is_empty() => {
+                        return Err(invalid("Name the operations to generate."));
+                    }
+                    None => {
+                        return Err(invalid(format!("There is no operation {}.", ids[0])));
+                    }
+                }
+            }
+            (None, None) => (0..self.state.cam.setups.len()).collect(),
+        };
+        // The operations up to the last one asked, in the setup's order.
+        let only: Option<Vec<u32>> = match operations {
+            None => None,
+            Some(ids) => {
+                let [index] = indices[..] else {
+                    return Err(invalid("Name the operations to generate."));
+                };
+                let st = &self.state.cam.setups[index];
+                if self.cam_on_lathe(st) {
+                    return Err(invalid(
+                        "A lathe setup is generated whole: generate the setup.",
+                    ));
+                }
+                if ids.is_empty() {
+                    return Err(invalid("Name the operations to generate."));
+                }
+                if let Some(id) = ids
+                    .iter()
+                    .find(|id| !st.operations.iter().any(|o| o.id == **id))
+                {
+                    return Err(invalid(format!(
+                        "The setup {} has no operation {id}.",
+                        st.name
+                    )));
+                }
+                let last = st
+                    .operations
+                    .iter()
+                    .rposition(|o| ids.contains(&o.id))
+                    .unwrap_or(0);
+                Some(st.operations[..=last].iter().map(|o| o.id).collect())
+            }
         };
         let mut cam = self.state.cam.clone();
         let mut setups = Vec::new();
@@ -3975,7 +4043,7 @@ impl<K: Kernel> Document<K> {
                 setups.push(self.generate_turning(index, &mut cam)?);
                 continue;
             }
-            let run = self.compute_cam_setup(index, None);
+            let run = self.compute_cam_setup(index, only.as_deref());
             let rapid = run.machine.map_or(5000.0, |m| m.machine.rapid_feed);
             // The setup's own failure (its work frame, no machine) fails
             // every operation: it is reported as the setup's (mitcad#2841).
@@ -4035,6 +4103,9 @@ impl<K: Kernel> Document<K> {
                 "findings": findings,
                 "spatial_checks_skipped": run.machine.is_some() && setup_ref.placement.is_none(),
             });
+            if only.is_some() {
+                value["checks_partial"] = json!(true);
+            }
             // No machine is the setup's error once an operation needs one.
             let needs_machine = run.operations.iter().any(|c| c.result.is_some());
             match (&run.frame, run.machine) {

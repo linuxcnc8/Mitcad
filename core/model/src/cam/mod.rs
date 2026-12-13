@@ -2592,6 +2592,22 @@ fn allowed() -> bool {
 }
 
 impl OperationKind {
+    /// Whether the kind computes slowly enough that Finish leaves it to
+    /// compute later by default (idea C3): Adaptive, Rest and the 3D
+    /// operations.
+    pub fn heavy(&self) -> bool {
+        matches!(
+            self,
+            OperationKind::Adaptive { .. }
+                | OperationKind::Rest { .. }
+                | OperationKind::Roughing3d { .. }
+                | OperationKind::RasterFinish { .. }
+                | OperationKind::WaterlineFinish { .. }
+        )
+    }
+}
+
+impl OperationKind {
     /// The kind's id as the operation's JSON names it.
     pub fn id(&self) -> &'static str {
         match self {
@@ -2887,6 +2903,13 @@ pub struct CamOperation {
     /// written into the program as comment lines after its name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// Generate in Background (idea C3, user 2026-12-13): Finish leaves
+    /// the operation to compute later instead of computing it at once;
+    /// none: its kind's default (on for Adaptive, Rest and the 3D
+    /// operations, off for the others, [`OperationKind::heavy`]). No part
+    /// of the toolpath: left out of the fingerprint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<bool>,
     /// A Contour's Multiple Finishing Passes; none: one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finishing_passes: Option<FinishingPasses>,
@@ -4172,6 +4195,9 @@ pub struct CamOperationInput {
     /// The operation's notes (B4); "" clears them.
     #[serde(default)]
     pub notes: Option<String>,
+    /// Generate in Background (idea C3); null: the kind's default.
+    #[serde(default, deserialize_with = "double")]
+    pub background: Option<Option<bool>>,
     #[serde(default)]
     pub kind: Option<OperationKind>,
     #[serde(default)]
@@ -4277,6 +4303,9 @@ impl CamOperationInput {
         }
         if let Some(notes) = self.notes {
             op.notes = notes.trim_end().to_owned();
+        }
+        if let Some(background) = self.background {
+            op.background = background;
         }
         if let Some(mut kind) = self.kind {
             kind.settle_tip_correction(Some(&op.kind));

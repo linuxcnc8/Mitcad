@@ -4680,6 +4680,7 @@ private:
   // could not be done (empty: nothing).
   QString addDefaultCamMachine();
   bool acceptCamOperation(const CommandState& state, const QString& type);
+  void generateAfterPanel(const CommandState& state, int setup, int operation);
   // Router Edge milling (mitcad#2604, step 7, cam/MainWindowCamRouter.cpp):
   // a Router Edge's cut run with its own router bit; the design's Router
   // Edges (uid, name) its panel offers.
@@ -4773,13 +4774,16 @@ private:
   void runCamAction(const QString& action, int setup) override;
   void postCamOperations(int setup, const QList<int>& operations) override;
   void simulateCamOperations(int setup, const QList<int>& operations, bool raw) override;
+  void generateCamOperations(int setup, const QList<int>& operations) override;
   void setCurrentCamOperation(int operation) override;
   void patternCamOperations(int setup, const QList<int>& operations) override;
   void editCamPattern(int setup, int pattern) override;
   // Generate: cam_generate of a setup (0: every one), its result per
   // operation logged ("CAM generate Setup 1: Contour 1 up_to_date, 40
   // moves, …"), failures and the machine check's findings in words.
-  void generateCam(int setup);
+  // Some operations of a milling setup only (idea C3), with the earlier
+  // ones of it they may follow: the model's cam_generate `operations`.
+  void generateCam(int setup, const QList<int>& operations = {});
   // After each refresh: the states logged ("CAM states: Setup 1: Facing 1
   // up_to_date, …"), the toolpaths drawn again ("CAM toolpaths drawn: …")
   // when the setups or their eyes (the model's `visible`) changed, and

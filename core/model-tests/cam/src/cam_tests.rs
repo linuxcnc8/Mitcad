@@ -1856,3 +1856,94 @@ fn generate_computes_only_the_operations_that_changed() {
     );
     assert_eq!(computed() - at, 0, "undo brings back what was kept");
 }
+
+#[test]
+fn generate_of_one_operation_computes_it_and_the_earlier_ones_only() {
+    // Idea C3: Generate on an operation (its panel's Generate, its row).
+    use mitcad_model::cam::operations_computed_on_this_thread as computed;
+    let mut doc = machined();
+    let ids: Vec<Value> = query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["id"].clone())
+        .collect();
+    let before = computed();
+    let result = command(
+        &mut doc,
+        json!({"cmd": "cam_generate", "setup": 1, "operations": [ids[1]]}),
+    );
+    // The first two (the second may follow the first), not the last two.
+    assert_eq!(computed() - before, 2, "{result}");
+    assert_eq!(
+        states(&doc),
+        ["up_to_date", "up_to_date", "not_generated", "not_generated"]
+    );
+    assert_eq!(
+        result["setups"][0]["checks_partial"],
+        json!(true),
+        "{result}"
+    );
+    // The last one next: the earlier ones are kept, only it computes.
+    let at = computed();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_generate", "setup": 1, "operations": [ids[3]]}),
+    );
+    assert_eq!(computed() - at, 2, "the third and the fourth");
+    assert!(states(&doc).iter().all(|s| s == "up_to_date"));
+    // Without the setup: the one the operation is in.
+    let alone = command(
+        &mut doc,
+        json!({"cmd": "cam_generate", "operations": [ids[0]]}),
+    );
+    assert_eq!(alone["setups"][0]["id"], json!(1), "{alone}");
+    // A whole Generate has no partial checks.
+    let whole = command(&mut doc, json!({"cmd": "cam_generate", "setup": 1}));
+    assert!(
+        whole["setups"][0].get("checks_partial").is_none(),
+        "{whole}"
+    );
+    // Refused in words.
+    for (asked, words) in [
+        (
+            json!({"cmd": "cam_generate", "operations": [999]}),
+            "There is no operation 999.",
+        ),
+        (
+            json!({"cmd": "cam_generate", "setup": 1, "operations": []}),
+            "Name the operations",
+        ),
+        (
+            json!({"cmd": "cam_generate", "setup": 1, "operations": [999]}),
+            "has no operation 999",
+        ),
+    ] {
+        let r = refused(&mut doc, asked);
+        assert!(r.contains(words), "{words}: {r}");
+    }
+}
+
+#[test]
+fn generate_in_background_is_kept_and_leaves_the_toolpath_up_to_date() {
+    // Idea C3: the box is the user's choice only, never the toolpath's.
+    let mut doc = machined();
+    command(&mut doc, json!({"cmd": "cam_generate"}));
+    let id =
+        query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0]["id"].clone();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id, "changes": {"background": true}}),
+    );
+    assert!(states(&doc).iter().all(|s| s == "up_to_date"));
+    let op = &query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0];
+    assert_eq!(op["background"], json!(true), "{op}");
+    // Null: the kind's default again, left out of the file.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_operation_edit", "operation": id, "changes": {"background": null}}),
+    );
+    let op = &query(&doc, json!({"query": "cam_setups"}))["setups"][0]["operations"][0];
+    assert!(op.get("background").is_none(), "{op}");
+    assert!(!doc.to_json().contains("\"background\""));
+}
