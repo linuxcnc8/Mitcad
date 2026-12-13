@@ -37,6 +37,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QSet>
 #include <QCoreApplication>
 #include <QDate>
 #include <QDialogButtonBox>
@@ -349,10 +350,24 @@ Choices operationToolChoices(const CommandState& state, const QString& type) {
   const cam::Cutters cutters = cam::cuttersOf(type, state.choice(QStringLiteral("side")));
   Choices choices;
   const QJsonArray tools = toolsOf(camData(state), state.choice(QStringLiteral("setup")).toInt());
-  for (const QJsonValue& value : cam::offeredTools(tools, cutters, current)) {
-    choices.append(qMakePair(QString::number(value.toObject().value(QStringLiteral("number")).toInt()),
-                             toolLabel(value.toObject())));
+  // The tools the setup's operations already cut with first, then the
+  // machine's others (idea C7): the next op mostly takes one of them.
+  QSet<int> used;
+  for (const QJsonValue& op :
+       setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()).value(QStringLiteral("operations")).toArray()) {
+    used.insert(op.toObject().value(QStringLiteral("tool")).toInt());
   }
+  QList<QPair<QString, QString>> first;
+  QList<QPair<QString, QString>> others;
+  for (const QJsonValue& value : cam::offeredTools(tools, cutters, current)) {
+    const int number = value.toObject().value(QStringLiteral("number")).toInt();
+    (used.contains(number) ? first : others).append(qMakePair(QString::number(number), toolLabel(value.toObject())));
+  }
+  choices.append(first);
+  if (!first.isEmpty() && !others.isEmpty()) {
+    choices.append(qMakePair(choiceSeparatorPrefix() + QStringLiteral("used"), QString()));
+  }
+  choices.append(others);
   // A setup on a machine: a tool of the standard libraries added to it.
   if (!str(setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt()), "machine").isEmpty()) {
     choices.append(qMakePair(choiceSeparatorPrefix() + QStringLiteral("library"), QString()));
@@ -3582,7 +3597,10 @@ QJsonObject MainWindow::camPanelData() const {
                                     {QStringLiteral("name"), str(op, "name")},
                                     {QStringLiteral("sub_spindle"), op.value(QStringLiteral("sub_spindle")).toBool()},
                                     {QStringLiteral("suppressed"), op.value(QStringLiteral("suppressed")).toBool()},
-                                    {QStringLiteral("inputs"), op.value(QStringLiteral("inputs"))}});
+                                    {QStringLiteral("inputs"), op.value(QStringLiteral("inputs"))},
+                                    // Its tool: the panels' Tool list puts
+                                    // the setup's tools first (idea C7).
+                                    {QStringLiteral("tool"), op.value(QStringLiteral("tool"))}});
     }
     setups.append(QJsonObject{{QStringLiteral("id"), idOf(setup)},
                               {QStringLiteral("name"), str(setup, "name")},

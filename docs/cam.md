@@ -1233,6 +1233,10 @@ Thread**: every hole tapped like a picked hole (its Hole feature's thread,
 diameter is left out. Refused when no picked hole has a thread. Kind drill
 `holes.mode` `same_thread`.
 
+**The setup's tools first (idea C7, 2026-12-14).** An operation panel's
+Tool list shows the tools the setup's operations already cut with first,
+then a line, then the machine's other tools that fit.
+
 ### Entries, tabs and leads
 
 - **Entry** (`Entry`, contours, pockets, adaptive clearing, rest
