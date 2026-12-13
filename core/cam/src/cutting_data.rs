@@ -201,6 +201,8 @@ pub struct MaterialRow {
     pub hss_drill_vc: f64,
 }
 
+// One table row per material: its numbers in the order of the struct.
+#[allow(clippy::too_many_arguments)]
 const fn row(
     material: WorkMaterial,
     carbide: (f64, f64),
