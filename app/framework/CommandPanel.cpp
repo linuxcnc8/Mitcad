@@ -2758,6 +2758,19 @@ void CommandPanel::refreshRows(const CommandState& state) {
       }
     }
   }
+  // A heading shows while any row of its section is shown, not only its
+  // own input: a section that starts folded whose first input is hidden
+  // for this case keeps its heading to open it by.
+  for (const std::unique_ptr<Row>& head : m_rows) {
+    if (head->heading == nullptr || head->form == nullptr) {
+      continue;
+    }
+    const bool any = head->shownNow ||
+                     std::any_of(m_rows.begin(), m_rows.end(), [&head](const std::unique_ptr<Row>& other) {
+                       return other->section == head->key && other->shownNow;
+                     });
+    head->form->setRowVisible(head->heading, any);
+  }
 }
 
 void CommandPanel::refreshRow(Row& row, const CommandState& scope, const CommandState& state) {
@@ -2766,7 +2779,9 @@ void CommandPanel::refreshRow(Row& row, const CommandState& scope, const Command
   const InputNote note =
       input.type == InputDef::Type::Note && input.noteFor ? input.noteFor(scope) : InputNote();
   const bool shown = isShown(input, scope) && (input.type != InputDef::Type::Note || !note.isEmpty());
-  // A section's heading is shown with its first input; the inputs of a
+  row.shownNow = shown;
+  // A section's heading is shown with its first input (and, after all the
+  // rows, while any row of its section is: refreshRows); the inputs of a
   // folded section are not (mitcad#2691).
   const bool open = shown && !inFoldedSection(row);
   if (input.type == InputDef::Type::List || input.type == InputDef::Type::CutTargets) {
@@ -3427,6 +3442,14 @@ QWidget* CommandPanel::makeHeading(Row& row, const InputDef& input, const Comman
   button->setToolTip(tr("Shows or hides %1").arg(input.heading));
   button->setAccessibleName(input.heading);
   row.folded = input.headingFolded && input.headingFolded(state);
+  // As the user left it the last time, where remembered.
+  if (!input.headingRemember.isEmpty()) {
+    const QSettings settings;
+    const QString saved = QStringLiteral("panelSections/") + input.headingRemember;
+    if (settings.contains(saved)) {
+      row.folded = !settings.value(saved).toBool();
+    }
+  }
   button->setCheckable(true);
   button->setChecked(!row.folded);
   button->setAutoRaise(true);
@@ -3454,17 +3477,20 @@ QWidget* CommandPanel::makeHeading(Row& row, const InputDef& input, const Comman
   row.headingButton = button;
   row.headingSummary = summary;
   const QString key = row.key;
-  connect(button, &QToolButton::toggled, this, [this, key](bool open) { setSectionOpen(key, open); });
+  connect(button, &QToolButton::toggled, this, [this, key](bool open) { setSectionOpen(key, open, true); });
   if (row.folded) {
     qDebug().noquote() << QStringLiteral("Panel %1 section %2 folded at the start").arg(m_def.name, input.heading);
   }
   return line;
 }
 
-void CommandPanel::setSectionOpen(const QString& key, bool open) {
+void CommandPanel::setSectionOpen(const QString& key, bool open, bool byUser) {
   Row* row = m_byKey.value(key);
   if (row == nullptr || row->headingButton == nullptr || row->folded == !open) {
     return;
+  }
+  if (byUser && !row->input->headingRemember.isEmpty()) {
+    QSettings().setValue(QStringLiteral("panelSections/") + row->input->headingRemember, open);
   }
   row->folded = !open;
   {

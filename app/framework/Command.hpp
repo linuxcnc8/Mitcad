@@ -1023,6 +1023,11 @@ struct InputDef {
   // when its inputs change and with the row notes; none when unset or
   // empty.
   std::function<QString(const CommandState&, const CommandContext&)> headingSummary;
+  // With `heading`: a stable key (not translated, "cam_op.feeds") under
+  // which the section's fold is remembered between openings (the user's
+  // settings, panelSections/<key>): only a click on the heading saves it,
+  // and a saved fold wins over headingFolded. Empty: not remembered.
+  QString headingRemember;
   // With `headingSummary`: a line of the panel's message (as the model
   // gives it, before it is translated) that the folded section's line
   // already says, left out of the message while the section is folded
@@ -1207,6 +1212,10 @@ struct InputDef {
     heading = text;
     headingFolded = std::move(folded);
     headingSummary = std::move(summary);
+    return *this;
+  }
+  InputDef& withHeadingRemembered(const QString& key) {
+    headingRemember = key;
     return *this;
   }
   InputDef& withHeadingSays(std::function<bool(const QString& line)> says) {
