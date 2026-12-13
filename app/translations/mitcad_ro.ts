@@ -538,6 +538,22 @@ Verificați conexiunea la internet și deschideți din nou tutorialul.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Punct al cutiei</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Doar modelul</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Semifabricat și model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Doar semifabricatul</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milimetri</translation>
     </message>

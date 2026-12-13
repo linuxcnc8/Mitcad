@@ -538,6 +538,22 @@ Provjerite internetsku vezu i ponovno otvorite vodič.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Točka kvadra</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Samo model</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Pripremak i model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Samo pripremak</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milimetri</translation>
     </message>

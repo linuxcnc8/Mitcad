@@ -535,6 +535,22 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Точка от габарита</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Само модел</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Заготовка и модел</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Само заготовка</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Милиметри</translation>
     </message>

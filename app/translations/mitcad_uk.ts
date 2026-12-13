@@ -538,6 +538,22 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Точка габариту</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Лише модель</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Заготовка й модель</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Лише заготовка</translation>
+    </message>
+    <message>
         <source>Wood - Pine</source>
         <translation>Деревина — сосна</translation>
     </message>

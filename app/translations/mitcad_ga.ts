@@ -538,6 +538,22 @@ Seiceáil an nasc idirlín agus oscail an teagaisc arís.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Pointe den bhosca</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>An tsamhail amháin</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Stoc agus samhail</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Stoc amháin</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milliméadair</translation>
     </message>

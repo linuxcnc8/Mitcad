@@ -538,6 +538,22 @@ Patikrinkite interneto ryšį ir vėl atidarykite mokymo priemonę.</translation
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Gretasienio taškas</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Tik modelis</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Ruošinys ir modelis</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Tik ruošinys</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milimetrai</translation>
     </message>

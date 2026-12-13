@@ -532,6 +532,22 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>包围盒点</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>仅模型</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>毛坯和模型</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>仅毛坯</translation>
+    </message>
+    <message>
         <source>Wood - Pine</source>
         <translation>木材 - 松木</translation>
     </message>

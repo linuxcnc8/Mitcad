@@ -535,6 +535,22 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Σημείο κουτιού</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Μόνο μοντέλο</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Πρώτη ύλη και μοντέλο</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Μόνο πρώτη ύλη</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Χιλιοστά</translation>
     </message>

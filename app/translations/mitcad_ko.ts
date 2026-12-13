@@ -532,6 +532,22 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>박스 점</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>모델만</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>소재와 모델</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>소재만</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>밀리미터</translation>
     </message>

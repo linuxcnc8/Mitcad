@@ -535,6 +535,22 @@ Tarkista internetyhteys ja avaa tutoriaali uudelleen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Laatikon piste</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Vain malli</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Aihio ja malli</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Vain aihio</translation>
+    </message>
+    <message>
         <source>Wood - Pine</source>
         <translation>Puu - mänty</translation>
     </message>

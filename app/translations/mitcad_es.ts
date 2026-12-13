@@ -535,6 +535,22 @@ Compruebe la conexión a internet y vuelva a abrir el tutorial.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Punto de la caja</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Solo modelo</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Material en bruto y modelo</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Solo material en bruto</translation>
+    </message>
+    <message>
         <source>Hexagon</source>
         <translation>Hexágono</translation>
     </message>

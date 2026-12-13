@@ -535,6 +535,22 @@ Tjek internetforbindelsen, og åbn vejledningen igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Kassepunkt</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Kun model</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Råemne og model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Kun råemne</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Millimeter</translation>
     </message>

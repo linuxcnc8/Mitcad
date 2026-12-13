@@ -535,6 +535,22 @@ Controleer de internetverbinding en open de tutorial opnieuw.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Punt van de kubus</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Alleen model</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Ruwmateriaal en model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Alleen ruwmateriaal</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Millimeters</translation>
     </message>

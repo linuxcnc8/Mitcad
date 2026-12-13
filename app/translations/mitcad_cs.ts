@@ -538,6 +538,22 @@ Zkontrolujte připojení k internetu a znovu otevřete výukovou lekci.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Bod kvádru</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Jen model</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Polotovar a model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Jen polotovar</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milimetry</translation>
     </message>

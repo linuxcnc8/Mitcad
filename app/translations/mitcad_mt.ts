@@ -541,6 +541,22 @@ Iċċekkja l-konnessjoni tal-internet u tiftaħ it-tutorja mill-ġdid.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Punt tal-kaxxa</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Il-mudell biss</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Materja prima u mudell</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Materja prima biss</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Millimetri</translation>
     </message>

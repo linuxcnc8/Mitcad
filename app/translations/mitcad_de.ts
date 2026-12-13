@@ -535,6 +535,22 @@ Prüfen Sie die Internetverbindung und öffnen Sie das Tutorial erneut.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Quaderpunkt</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Nur Modell</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Rohteil und Modell</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Nur Rohteil</translation>
+    </message>
+    <message>
         <source>Hexagon</source>
         <translation>Sechseck</translation>
     </message>

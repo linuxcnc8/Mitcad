@@ -532,6 +532,22 @@ Ellenőrizze az internetkapcsolatot, majd nyissa meg újra az oktatóanyagot.</t
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Befoglaló doboz pontja</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Csak modell</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Nyersdarab és modell</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Csak nyersdarab</translation>
+    </message>
+    <message>
         <source>The machine&apos;s controller</source>
         <translation>A gép vezérlője</translation>
     </message>

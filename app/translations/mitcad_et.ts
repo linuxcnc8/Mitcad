@@ -535,6 +535,22 @@ kontrollige internetiühendust ja avage õpetus uuesti.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Kasti punkt</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Ainult mudel</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Toorik ja mudel</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Ainult toorik</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Millimeetrid</translation>
     </message>

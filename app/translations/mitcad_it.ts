@@ -535,6 +535,22 @@ Verifica la connessione a Internet e apri di nuovo il tutorial.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Punto del box</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Solo modello</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Grezzo e modello</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Solo grezzo</translation>
+    </message>
+    <message>
         <source>Wood - Pine</source>
         <translation>Legno - pino</translation>
     </message>

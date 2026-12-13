@@ -535,6 +535,22 @@ Kontrollera internetanslutningen och öppna självstudien igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Lådpunkt</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Endast modell</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Råämne och modell</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Endast råämne</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Millimeter</translation>
     </message>

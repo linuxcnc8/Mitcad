@@ -538,6 +538,22 @@ Skontrolujte internetové pripojenie a znova otvorte návod.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Bod kvádra</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Iba model</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Polotovar a model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Iba polotovar</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milimetre</translation>
     </message>

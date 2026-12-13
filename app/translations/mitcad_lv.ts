@@ -538,6 +538,22 @@ Pārbaudiet interneta savienojumu un vēlreiz atveriet pamācību.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Kastes punkts</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Tikai modelis</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Sagatave un modelis</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Tikai sagatave</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milimetri</translation>
     </message>

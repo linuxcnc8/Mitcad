@@ -541,6 +541,22 @@ Preverite internetno povezavo in znova odprite vaje.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Točka kvadra</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Samo model</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Surovec in model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Samo surovec</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milimetri</translation>
     </message>

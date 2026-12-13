@@ -538,6 +538,22 @@ Sprawdź połączenie z internetem i ponownie otwórz samouczek.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>Punkt prostopadłościanu</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Tylko model</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Półfabrykat i model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Tylko półfabrykat</translation>
+    </message>
+    <message>
         <source>The machine&apos;s controller</source>
         <translation>Sterownik maszyny</translation>
     </message>

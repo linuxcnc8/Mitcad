@@ -532,6 +532,22 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Box point</source>
+        <translation>ボックスの点</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>モデルのみ</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>素材とモデル</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>素材のみ</translation>
+    </message>
+    <message>
         <source>Wood - Pine</source>
         <translation>木材 - マツ</translation>
     </message>
