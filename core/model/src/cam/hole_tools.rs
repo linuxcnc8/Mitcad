@@ -198,7 +198,7 @@ pub fn suggest(
     });
     if diameters.len() > 1 {
         answer["message"] = json!(format!(
-            "{} hole diameters: one drill can't suit them all. Use Make Hole Operations, or select by Same Diameter.",
+            "{} hole diameters: one drill can't suit them all. Make one Drill for each size: narrow the Diameter Range, or select by Same Diameter.",
             diameters.len()
         ));
         return answer;
