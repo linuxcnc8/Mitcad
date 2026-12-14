@@ -1638,13 +1638,19 @@ impl<K: Kernel> Document<K> {
             }
             words
         };
-        // A made tool's speeds from the calculator for the setup's
+        // A new tool's speeds, when it has none, from the calculator for the setup's
         // material (flood), as Calculate… gives them: it is new, nothing of
         // the user's is changed. Without a material it has none (Post
         // Process asks).
         let material = setup.stock_material.or(ask.material);
         if let (Some(material), Some(id)) = (material, setup.machine.as_deref()) {
-            for add in adds.iter_mut().filter(|a| a["from"] == json!("made")) {
+            // A library's or crib's tool without speeds too (user's bug
+            // 2026-12-14: a library chamfer mill as the Spot's tool had
+            // none): only what is empty is filled.
+            for add in adds
+                .iter_mut()
+                .filter(|a| a["tool"].get("cutting").is_none_or(Value::is_null))
+            {
                 let asked = json!({"material": material, "tool": add["tool"], "machine": id});
                 let row =
                     serde_json::from_value::<crate::cam::cutting_query::CuttingCalculate>(asked)

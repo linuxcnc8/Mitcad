@@ -1331,8 +1331,9 @@ drill can be any of the machine's drills instead.
 
 **Make Operations** adds, in one undo step: the tools not in the machine
 (the crib's or a library's as they are; with none fitting, one made to
-the holes, named "(made, check)", its speeds from the calculator for the
-setup's Stock Material, none without one), one **Spot** for the ticked
+the holes, named "(made, check)"; a tool without speeds gets the
+calculator's for the setup's Stock Material, or the default Stock
+Material, none without either), one **Spot** for the ticked
 holes at each top (Spot Drill First, on; the cone to the Spot Diameter,
 the smallest drill's by default, so no hole gets a chamfer: chamfers are
 cut with the part's other chamfers; a spot drill at hand first, then a
