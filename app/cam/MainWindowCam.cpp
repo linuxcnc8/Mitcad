@@ -4353,7 +4353,11 @@ CommandDef MainWindow::camSetupCommand() {
                          context);
           }
         }
-        state.setChoice(QStringLiteral("stock_material"), str(last, "stock_material"));
+        // Its material when it has one; else the made default stays
+        // (right-click Stock Material › Make Default, user 2026-12-14).
+        if (!str(last, "stock_material").isEmpty()) {
+          state.setChoice(QStringLiteral("stock_material"), str(last, "stock_material"));
+        }
         const QJsonObject wcs = last.value(QStringLiteral("wcs")).toObject();
         const QJsonObject origin = wcs.value(QStringLiteral("origin")).toObject();
         const QString kind = str(origin, "kind");

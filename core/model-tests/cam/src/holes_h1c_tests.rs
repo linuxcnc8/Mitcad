@@ -381,6 +381,24 @@ fn make_hole_operations_makes_a_drill_none_fits() {
             .contains("no Stock Material"),
         "{plan:#}"
     );
+    // The user's default material when the setup has none: speeds for
+    // it, the setup unchanged.
+    let plan = query(
+        &doc,
+        json!({"query": "cam_hole_plan", "setup": 1, "material": "steel_1040",
+               "tool_search": {"skip": ["setup", "machine", "crib"]}}),
+    );
+    assert!(
+        plan["message"].as_str().unwrap().contains("your default"),
+        "{plan:#}"
+    );
+    assert!(
+        plan["tools"][0]["tool"]["cutting"]["spindle_rpm"]
+            .as_f64()
+            .unwrap_or(0.0)
+            > 0.0,
+        "{plan:#}"
+    );
     // With a material, a made tool has the calculator's speeds.
     command(
         &mut doc,

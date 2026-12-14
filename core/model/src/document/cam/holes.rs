@@ -1627,9 +1627,13 @@ impl<K: Kernel> Document<K> {
                 }
                 words.push('.');
                 if missing > 0 && setup.stock_material.is_none() {
-                    words.push_str(
-                        " The setup has no Stock Material: the made tools get no speeds. Set it in Edit Setup first.",
-                    );
+                    words.push_str(&match ask.material {
+                        Some(m) => format!(
+                            " The setup has no Stock Material: the made tools' speeds are for {}, your default.",
+                            m.label()
+                        ),
+                        None => " The setup has no Stock Material: the made tools get no speeds. Set it in Edit Setup, or right-click Stock Material › Make Default for your usual one.".to_owned(),
+                    });
                 }
             }
             words
@@ -1638,7 +1642,8 @@ impl<K: Kernel> Document<K> {
         // material (flood), as Calculate… gives them: it is new, nothing of
         // the user's is changed. Without a material it has none (Post
         // Process asks).
-        if let (Some(material), Some(id)) = (setup.stock_material, setup.machine.as_deref()) {
+        let material = setup.stock_material.or(ask.material);
+        if let (Some(material), Some(id)) = (material, setup.machine.as_deref()) {
             for add in adds.iter_mut().filter(|a| a["from"] == json!("made")) {
                 let asked = json!({"material": material, "tool": add["tool"], "machine": id});
                 let row =

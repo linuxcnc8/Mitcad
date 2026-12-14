@@ -628,6 +628,12 @@ change when the table does.
   Alloy steel 4140, Stainless 304 and 316, Aluminium 6061 and 7075,
   Plastic (POM, nylon, PE), Softwood, Hardwood, MDF, Plywood. Left out,
   everything is as before.
+  **Default Stock Material** (user 2026-12-14): right-click New Setup's
+  Stock Material › Make Default (e.g. Mild steel 1040) and a new setup
+  starts with it, unless the last setup has a material of its own (then
+  that, as before); Back to Built-in Default clears it. Setups made
+  before are not changed. Make Hole Operations makes a tool's speeds for
+  it when the setup has no material, and says so.
 - **A tool's speeds per material** (`cutting_data`: material, rpm, feed,
   plunge feed): an operation of a setup of that stock material takes the
   row for its empty speeds, else the tool's plain `cutting`. A row holds

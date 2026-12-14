@@ -2,6 +2,8 @@
 // Make Hole Operations… (hole recognition HR2; CamHolePlanDialog.hpp).
 #include "CamHolePlanDialog.hpp"
 
+#include "../framework/PanelDefaults.hpp"
+
 #include <exception>
 
 #include <QCheckBox>
@@ -126,6 +128,12 @@ void CamHolePlanDialog::ask() {
                      QJsonObject{{QStringLiteral("skip"),
                                   QJsonArray::fromStringList(
                                       QSettings().value(QStringLiteral("cam/holeToolSkip")).toStringList())}}}};
+  // The made default Stock Material (Make Default on New Setup's), for
+  // made tools when the setup has none.
+  const QString material = madeDefault(QStringLiteral("make.cam_setup"), QStringLiteral("stock_material"));
+  if (!material.isEmpty()) {
+    asked.insert(QStringLiteral("material"), material);
+  }
   if (m_min) {
     asked.insert(QStringLiteral("min"), *m_min);
   }

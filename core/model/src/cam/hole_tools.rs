@@ -470,6 +470,11 @@ pub struct HolePlanAsk {
     pub tools: Vec<GroupTool>,
     #[serde(default)]
     pub spot_tool: Option<u32>,
+    /// The material a made tool's speeds are for when the setup has none
+    /// (the user's made default Stock Material, user 2026-12-14); the
+    /// setup itself is not changed.
+    #[serde(default)]
+    pub material: Option<crate::cam::WorkMaterial>,
 }
 
 /// A group's tool chosen in Make Hole Operations (a machine tool number).
