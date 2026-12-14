@@ -24,6 +24,7 @@
 // the error's placed tail) paints that place in the view while the pointer
 // is over Generate's or Simulate's message (mitcad#3273, showPlacedStatus).
 #include "../MainWindow.hpp"
+#include "CamHolePlanDialog.hpp"
 #include "../framework/Json.hpp"
 #include "../report/ReportCenter.hpp"
 
@@ -2382,6 +2383,14 @@ HoleToolOffer holeToolOffer(const QJsonObject& answer, const CommandState& state
                                                "Tick Accept Oversize.")
                        .arg(over, 0, 'g', 4)
                        .arg(tool.value(QStringLiteral("diameters")).toArray().at(0).toDouble(), 0, 'g', 6);
+  }
+  // Several sizes: one Drill each (HR2).
+  if (tool.value(QStringLiteral("diameters")).toArray().size() > 1) {
+    offer.notice = message;
+    offer.actions.append({QStringLiteral("hole_operations"),
+                          QCoreApplication::translate("CamHoleTool", "Make Hole Operations…")});
+    offer.actions.append({QStringLiteral("search"), QCoreApplication::translate("CamHoleTool", "Search…")});
+    return offer;
   }
   if (pick.isEmpty()) {
     // Nothing fits: make it, or pick another; nothing guessed.
@@ -6742,12 +6751,79 @@ void MainWindow::runCamAction(const QString& action, int setup) {
     postProcessCam(setup);
   } else if (action == QStringLiteral("setup_sheet")) {
     saveCamSetupSheet(setup);
+  } else if (action == QStringLiteral("make_hole_operations")) {
+    makeHoleOperations(setup);
   } else if (action == QStringLiteral("update_tools")) {
     // Tool Library… on the setup's machine, its Update from Crib… asked.
     openCamToolLibrary(str(m_snapshot.camSetup(setup), "machine"), true);
   } else if (action == QStringLiteral("insert_fixture")) {
     openCamFixtureLibrary(setup);
   }
+}
+
+// Make Hole Operations… (HR2, user 2026-12-14): the dialog's plan added in
+// one undo step (the tools not in the machine, a Spot, a Drill a group,
+// in tool order: Sort by Tool needs toolpaths, a made tool has none),
+// then generated.
+void MainWindow::makeHoleOperations(int setup, std::optional<double> min, std::optional<double> max) {
+  if (!designOpen() || windowReadOnly()) {
+    return;
+  }
+  const QString machineId = str(m_snapshot.camSetup(setup), "machine");
+  QJsonArray tools;
+  for (const QJsonValue& m : m_snapshot.camMachines) {
+    if (str(m.toObject(), "id") == machineId) {
+      tools = m.toObject().value(QStringLiteral("tools")).toObject().value(QStringLiteral("tools")).toArray();
+    }
+  }
+  CamHolePlanDialog::Host host;
+  host.query = [this](const QJsonObject& asked) { return query(asked).toObject(); };
+  host.lengthText = [this](double millimetres) { return cmd::lengthText(millimetres, *this); };
+  CamHolePlanDialog dialog(std::move(host), setup, min, max, tools, this);
+  qInfo().noquote() << QStringLiteral("CAM Make Hole Operations opened: setup %1").arg(setup);
+  prepareModal(&dialog);
+  if (execDialog(&dialog) != QDialog::Accepted) {
+    qInfo().noquote() << QStringLiteral("CAM Make Hole Operations cancelled");
+    return;
+  }
+  const QJsonObject plan = dialog.plan();
+  const QJsonArray operations = plan.value(QStringLiteral("operations")).toArray();
+  if (operations.isEmpty()) {
+    showStatus(tr("Make Hole Operations: no holes ticked, nothing made."), NoticeLevel::Information);
+    return;
+  }
+  QJsonArray commands;
+  int made = 0;
+  for (const QJsonValue& value : plan.value(QStringLiteral("tools")).toArray()) {
+    const QJsonObject add = value.toObject();
+    commands.append(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("cam_tool_put")},
+                                {QStringLiteral("machine"), add.value(QStringLiteral("machine"))},
+                                {QStringLiteral("tool"), add.value(QStringLiteral("tool"))}});
+    made += str(add, "from") == QStringLiteral("made") ? 1 : 0;
+  }
+  for (const QJsonValue& op : operations) {
+    commands.append(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("cam_operation_add")},
+                                {QStringLiteral("setup"), setup},
+                                {QStringLiteral("operation"), op}});
+  }
+  if (!runModelCommands(commands, tr("Make Hole Operations"))) {
+    showStatus(tr("Make Hole Operations: %1").arg(modelMessage(userText(m_lastError))), NoticeLevel::Warning);
+    return;
+  }
+  qInfo().noquote() << QStringLiteral("CAM Make Hole Operations made %1 operations, %2 tools")
+                           .arg(operations.size())
+                           .arg(plan.value(QStringLiteral("tools")).toArray().size());
+  readCribChanges(true);
+  refreshScene();
+  QString words = tr("Made %n hole operation(s), in tool order.", nullptr, static_cast<int>(operations.size()));
+  const int added = static_cast<int>(plan.value(QStringLiteral("tools")).toArray().size());
+  if (added > 0) {
+    words += QLatin1Char(' ') + tr("%n tool(s) put in the machine", nullptr, added);
+    words += made > 0 ? tr(", %n made to the holes (speeds from the calculator when the setup has a material): check them before posting.", nullptr, made)
+                      : QStringLiteral(".");
+  }
+  showStatus(words, made > 0 ? NoticeLevel::Warning : NoticeLevel::Success);
+  generateCam(setup);
 }
 
 // Setup Sheet… (A9): the setup's sheet for the operator (cam_setup_sheet),
@@ -8876,6 +8952,24 @@ void MainWindow::camHoleToolAction(const QString& action, const QJsonObject& ans
                      .arg(flutes, 0, 'g', 6),
                  NoticeLevel::Warning);
     }
+  } else if (action == QStringLiteral("hole_operations")) {
+    // The panel's range to Make Hole Operations (HR2): this panel closes,
+    // the dialog opens on its setup.
+    const int setupId = state.choice(QStringLiteral("setup")).toInt();
+    std::optional<double> low;
+    std::optional<double> high;
+    if (state.choice(QStringLiteral("hole_mode")) == QStringLiteral("diameter_range")) {
+      if (std::isfinite(state.value(QStringLiteral("hole_min")))) {
+        low = state.value(QStringLiteral("hole_min"));
+      }
+      if (std::isfinite(state.value(QStringLiteral("hole_max")))) {
+        high = state.value(QStringLiteral("hole_max"));
+      }
+    }
+    QTimer::singleShot(0, this, [this, setupId, low, high] {
+      cancelCommands();
+      makeHoleOperations(setupId, low, high);
+    });
   } else if (action == QStringLiteral("search")) {
     // The places looked in, ticked; kept for every design.
     QMenu menu(this);

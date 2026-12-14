@@ -5768,6 +5768,14 @@ void BrowserController::browserMenu(const BrowserNode& node, const QPoint& at) {
         delete submenu;
       }
     }
+    // Make Hole Operations… (HR2): a Spot and a Drill a group of its holes.
+    if (!turning) {
+      menu.add(QStringLiteral("cnc-drill"), tr("Make Hole Operations…"), [this, id] {
+        if (canChange()) {
+          m_host.runCamAction(QStringLiteral("make_hole_operations"), id);
+        }
+      });
+    }
     // The whole setup copied (C2b), to paste as a new setup here or in
     // another open design.
     menu.add(QStringLiteral("copy"), tr("Copy"), [this, id] {

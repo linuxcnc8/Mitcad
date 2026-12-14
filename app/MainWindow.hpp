@@ -5010,6 +5010,10 @@ private:
   // none), the Libraries window on the design's machine `machine`.
   QString pickCamLibraryMachine();
   // `diameter` more than 0: only the tools of that diameter (HR1).
+  // Make Hole Operations… (HR2): the plan's tools and operations added in
+  // one undo step, then generated; `min`, `max` a Drill panel's range.
+  void makeHoleOperations(int setup, std::optional<double> min = std::nullopt,
+                          std::optional<double> max = std::nullopt);
   // Setup Sheet… (A9): saved as an HTML page and opened to print.
   void saveCamSetupSheet(int setup);
   int pickCamLibraryTool(const QString& machine, const QString& type, const QString& side, double diameter = 0.0);

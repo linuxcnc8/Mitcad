@@ -1304,6 +1304,39 @@ in, and only from the setup or the machine; a saved drilling's tool is
 never changed. More: **Suggest Tool from Holes** (on; the off switch),
 **Smaller by up to** (0.1 mm) and **Larger by up to** (0.5 mm).
 
+### Make Hole Operations
+
+**Make Hole Operations…** (hole recognition HR2, user 2026-12-14) on a
+mill setup's right-click, and on a Drill panel whose holes have several
+sizes (with its Diameter Range), lists the setup's holes in groups (as
+`cam_holes`' `groups`: size or thread, depth, end, top), each with the
+drill HR1's rule picks for it (a tapped group its tap drill, major less
+pitch) and a tick. Partial holes, holes not open from the setup's side
+and holes larger than any drill (past 20 mm and the largest drill
+searched: "use a Pocket or a Bore") are listed, not ticked. A group's
+drill can be any of the machine's drills instead.
+
+**Make Operations** adds, in one undo step: the tools not in the machine
+(the crib's or a library's as they are; with none fitting, one made to
+the holes, named "(made, check)", its speeds from the calculator for the
+setup's Stock Material, none without one), one **Spot** for the ticked
+holes at each top (Spot Drill First, on; the cone to the Spot Diameter,
+the smallest drill's by default, so no hole gets a chamfer: chamfers are
+cut with the part's other chamfers; a spot drill at hand first, then a
+chamfer mill at hand, then the libraries'), then one **Drill** a group
+in tool order. Each Drill keeps its group by its Hole Selection (Same
+Diameter, or Same Thread when tapped, with Only Same Hole Depth and Only
+Same Z Top), so a model change updates it; groups its rule cannot tell
+apart (a counterbored hole and a plain one of its drill) are one Drill;
+a group like a ticked one but unticked makes that Drill take its holes
+as picked. Its Bottom is the holes' wall bottom; through holes and holes
+ending in a drill point get Drill Tip Through Bottom, a flat blind hole
+is drilled to its floor. Then the setup is generated. Tapping and
+counterbores come later (H3, H7). The `cam_hole_plan` query (`setup`,
+`min`, `max`, `tool_search`, `spot`, `spot_diameter`, `skip_groups`,
+`tools` [{group, tool}], `spot_tool`) gives `rows`, `spot`, `tools` and
+`operations` ready for `cam_tool_put` and `cam_operation_add`.
+
 ### Setup sheet
 
 **Setup Sheet…** on a setup's right-click (idea A9) saves the setup's
