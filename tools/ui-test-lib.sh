@@ -95,6 +95,9 @@ export MITCAD_ASK_ACTIVATE_COMPONENT=0
 # ui_start_app.
 export MITCAD_REMEMBER_PANEL_VALUES=0
 export MITCAD_PANEL_DEFAULTS=0
+# The test's CAM library starts empty: MitCad's default tool libraries
+# are not copied into it.
+export MITCAD_DEFAULT_TOOL_LIBRARIES=0
 # MitCad starts on an empty design, not on the Start tab (mitcad#1258), as
 # the tests were written for. A test of the Start page sets it to 1 before
 # ui_start_app (the page then shows by its Show start page at launch).

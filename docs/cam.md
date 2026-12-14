@@ -519,6 +519,29 @@ operations, for example an operation's Top set below the stock top
 (`rapid_cuts_alone`); Simulate shows them as problems. Posting does not
 block yet (the post gate will).
 
+
+**MitCad's default tool libraries** (user 2026-12-14): **Milling
+(metric)**, 94 tools (end mills 3F aluminium and 4F general 2-20 mm,
+micro 0.5-1.5, bull nose, ball, spot drills, taps M3-M12 spiral point,
+spiral flute and forming, H7 reamers, countersinks, counterbores M3-M10,
+thread mills, a boring head, chamfer mills, face and shoulder mills,
+T-slot cutters, engravers, a probe), and **Drills (metric)**, 57
+(HSS-Co 135° 1-13 mm by 0.5 with every tap drill and clearance size,
+carbide 140° 3-10). Budget-series sizes (D x flute x shank x OAL),
+stick-out 4 x D (flute + 2 when longer), no holder, no brand. Each tool
+has the calculator's speeds for the eight milling materials and Mild
+steel 1040's as its plain speeds, for a 10,000 rpm, 7.5 kW 40-taper
+machine (its notes say to recalculate for yours); counterbores, thread
+mills, the boring head, T-slot cutters and the probe have none (the
+calculator gives none). At start MitCad copies each into the user's
+library folder once (`cam/tools/mitcad-milling-metric.json`,
+`mitcad-drills-metric.json`, listed in `cam/tools/.mitcad-default-libraries`):
+from then on they are the user's to change, rename or delete, never
+overwritten, and a deleted one is not copied again. Tool ids
+(`t-mm-em4-6`) never change, so cribs stay linked. Made from
+`tools/cam-default-libraries` (`make_tables.py` writes the CSVs,
+`libraries.py` the files with the speeds). `MITCAD_DEFAULT_TOOL_LIBRARIES=0`
+copies nothing (the UI tests).
 ### The machine's table
 
 A milling machine or router can have a `table` (optional; FX1), drawn
