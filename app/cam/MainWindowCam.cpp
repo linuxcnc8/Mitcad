@@ -2436,6 +2436,7 @@ QString camHoleCount(CamHoleCount& cache, const CommandState& state, const Comma
   const QJsonObject fields = operationFields(state, type, &why, &input, true);
   if (fields.isEmpty()) {
     cache.answer = QJsonObject();
+    qDebug().noquote() << QStringLiteral("CAM Drill panel holes: fields refused at %1: %2").arg(input, why);
     return picked ? QString() : why;
   }
   QJsonObject asked{{QStringLiteral("query"), QStringLiteral("cam_holes")},
@@ -2469,6 +2470,7 @@ QString camHoleCount(CamHoleCount& cache, const CommandState& state, const Comma
         cam::holeSelectionWords(cache.answer, [&context](double mm) { return cmd::lengthText(mm, context); });
   } catch (const std::exception& e) {
     cache.text = QString::fromUtf8(e.what());
+    qDebug().noquote() << QStringLiteral("CAM Drill panel holes asked: %1").arg(QString::fromUtf8(key));
   }
   qDebug().noquote() << QStringLiteral("CAM Drill panel holes: %1").arg(cache.text);
   return picked ? QString() : cache.text;
@@ -4954,6 +4956,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                 return;
               }
               state.setText(QStringLiteral("bottom"), QStringLiteral("%1 mm").arg(*fix, 0, 'g', 10));
+              state.setExpression(QStringLiteral("bottom"), state.text(QStringLiteral("bottom")));
               state.setValue(QStringLiteral("bottom"), *fix);
               qInfo().noquote() << QStringLiteral("CAM Drill fix: Bottom %1 mm").arg(*fix);
             })
@@ -5935,7 +5938,10 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                           try {
                             const double z =
                                 context.query(asked).toObject().value(QStringLiteral("z")).toDouble();
+                            // The text the model reads too: a value typed
+                            // before must not stay behind it.
                             state.setText(target, QStringLiteral("%1 mm").arg(z, 0, 'f', 4));
+                            state.setExpression(target, state.text(target));
                             state.setValue(target, z);
                             state.setText(QStringLiteral("height_pick_why"), QString());
                             state.setChecked(pickKey(target.toLatin1().constData()), false);
@@ -5991,6 +5997,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
               }
               const CamHeightFix& fix = fixes[static_cast<std::size_t>(action)];
               state.setText(fix.key, fix.text);
+              state.setExpression(fix.key, fix.text);
               state.setValue(fix.key, fix.text.isEmpty() ? std::nan("") : fix.value);
               qInfo().noquote() << QStringLiteral("CAM height fix: %1 = %2")
                                        .arg(fix.key, fix.text.isEmpty() ? QStringLiteral("(auto)") : fix.text);
