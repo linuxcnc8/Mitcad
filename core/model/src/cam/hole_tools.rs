@@ -198,7 +198,7 @@ pub fn suggest(
     });
     if diameters.len() > 1 {
         answer["message"] = json!(format!(
-            "{} hole diameters: one drill can't suit them all. Make one Drill for each size: narrow the Diameter Range, or select by Same Diameter.",
+            "{} hole diameters: one drill can't suit them all. Make Hole Operations makes one Drill for each size (or narrow the Diameter Range, or select by Same Diameter).",
             diameters.len()
         ));
         return answer;
@@ -352,6 +352,132 @@ pub fn suggest(
         }
     }
     answer
+}
+
+/// The cone of a tool that can spot: its half angle (radians) and the
+/// diameter of its tip; a spot drill or a chamfer mill only.
+fn spot_cone(tool: &CamTool) -> Option<(f64, f64)> {
+    match tool.shape {
+        ToolKind::SpotDrill { point_angle } if point_angle > 0.0 && point_angle < 180.0 => {
+            Some((point_angle.to_radians() / 2.0, 0.0))
+        }
+        ToolKind::Chamfer {
+            angle,
+            tip_diameter,
+        } if angle > 0.0 && angle < 180.0 => {
+            Some((angle.to_radians() / 2.0, tip_diameter.max(0.0)))
+        }
+        _ => None,
+    }
+}
+
+/// How deep a spotting tool's tip goes for a spot of `diameter`.
+pub fn spot_depth(tool: &CamTool, diameter: f64) -> Option<f64> {
+    let (half, tip) = spot_cone(tool)?;
+    (diameter > tip + EPS).then(|| (diameter - tip) / 2.0 / half.tan())
+}
+
+/// Make Hole Operations' spot tool (HR2, user 2026-12-14): the tool that
+/// spots every hole to `diameter` to start its drill. A tool at hand
+/// first (this setup's, the machine's, the crib's), and of those a spot
+/// drill before a chamfer mill; then the libraries' the same way. Of
+/// several, the place's order, then the smallest. Its tip must be under
+/// the spot and its body over it.
+pub fn spot_pick(places: &[Place], search: &ToolSearch, diameter: f64) -> Value {
+    let at_hand = |p: &Place| matches!(p.key.as_str(), "setup" | "machine" | "crib");
+    let spot = |t: &CamTool| matches!(t.shape, ToolKind::SpotDrill { .. });
+    let fits = |t: &CamTool| {
+        spot_cone(t).is_some_and(|(_, tip)| tip < diameter - EPS) && t.diameter > diameter - EPS
+    };
+    let mut best: Option<Found> = None;
+    for (rank, p) in places
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !search.skip.contains(&p.key))
+    {
+        for t in p.tools.iter().filter(|t| fits(&t.tool)) {
+            let f = Found {
+                place: p,
+                rank,
+                tool: t,
+            };
+            let better = match &best {
+                None => true,
+                Some(b) => {
+                    let key = |x: &Found| (!at_hand(x.place), !spot(&x.tool.tool), x.rank);
+                    let (fk, bk) = (key(&f), key(b));
+                    if fk != bk {
+                        fk < bk
+                    } else {
+                        f.tool.tool.diameter < b.tool.tool.diameter - EPS
+                    }
+                }
+            };
+            if better {
+                best = Some(f);
+            }
+        }
+    }
+    let dw = number_words(diameter);
+    match best {
+        Some(f) => {
+            let depth = spot_depth(&f.tool.tool, diameter).unwrap_or(0.0);
+            let kind = if spot(&f.tool.tool) {
+                "spot drill"
+            } else {
+                "chamfer mill"
+            };
+            json!({
+                "pick": found_json(&f, depth),
+                "diameter": diameter,
+                "depth": (depth * 1000.0).round() / 1000.0,
+                "message": format!(
+                    "{} Ø{} {kind} spots every hole to Ø{dw} ({} mm deep).",
+                    where_words(&f),
+                    number_words(f.tool.tool.diameter),
+                    number_words(depth)
+                ),
+            })
+        }
+        None => json!({
+            "diameter": diameter,
+            "message": format!(
+                "No spot drill or chamfer mill for a Ø{dw} spot in the places searched: the spotting is made without a tool."
+            ),
+        }),
+    }
+}
+/// The `cam_hole_plan` query's asks (Make Hole Operations…, HR2): the
+/// diameters taken (a Drill panel's Diameter Range), HR1's search, Spot +
+/// Drill (`spot`, on when left out) and the Spot Diameter (the smallest
+/// drill's when left out), the groups unticked, and the tools chosen.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HolePlanAsk {
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub tool_search: Option<ToolSearch>,
+    #[serde(default)]
+    pub spot: Option<bool>,
+    #[serde(default)]
+    pub spot_diameter: Option<f64>,
+    #[serde(default)]
+    pub skip_groups: Vec<usize>,
+    #[serde(default)]
+    pub tools: Vec<GroupTool>,
+    #[serde(default)]
+    pub spot_tool: Option<u32>,
+}
+
+/// A group's tool chosen in Make Hole Operations (a machine tool number).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupTool {
+    pub group: usize,
+    pub tool: u32,
 }
 
 /// The places of a setup's drilling: its tools, its machine's others, the

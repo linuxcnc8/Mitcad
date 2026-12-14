@@ -1824,6 +1824,8 @@ named_enum! {
         // A setup's moves with their times, for the playback.
         "cam_timeline" => CamTimeline(cam::TimelineQuery),
         "cam_setup_sheet" => CamSetupSheet(cam::SetupSheetQuery),
+        // Make Hole Operations' plan (HR2).
+        "cam_hole_plan" => CamHolePlan(cam::HolePlanQuery),
         // The stock at any place of the program, for Simulate's player.
         "cam_playback" => CamPlayback(Box<mitcad_model::cam::simulate::PlaybackQuery>),
         // The design at values of a parameter, tried on a copy (mitcad#1730,
@@ -3096,6 +3098,7 @@ impl<K: Kernel> DocumentApi<K> for Document<K> {
             Query::CamSimulate(query) => cam::simulate(self, query)?,
             Query::CamTimeline(query) => cam::timeline(self, &query)?,
             Query::CamSetupSheet(query) => cam::setup_sheet(self, &query)?,
+            Query::CamHolePlan(query) => cam::hole_plan(self, &query)?,
             Query::CamPlayback(query) => self.cam_playback_json(&query)?,
             // The design at values of a parameter, on a copy (mitcad#1730).
             Query::ParameterRange(query) => parameter_range::query(self, &query)?,

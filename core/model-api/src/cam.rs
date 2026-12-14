@@ -502,6 +502,23 @@ pub(super) struct PostQuery {
     max_nodes: Option<usize>,
 }
 
+/// The `cam_hole_plan` query (Make Hole Operations…, HR2).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HolePlanQuery {
+    setup: SetupRef,
+    #[serde(flatten)]
+    ask: mitcad_model::cam::hole_tools::HolePlanAsk,
+}
+
+/// The `cam_hole_plan` query.
+pub(super) fn hole_plan<K: Kernel>(
+    doc: &Document<K>,
+    query: &HolePlanQuery,
+) -> Result<Value, ApiError> {
+    Ok(doc.cam_hole_plan_json(&query.setup, &query.ask)?)
+}
+
 /// The `cam_setup_sheet` query (idea A9): a setup's sheet for the
 /// operator as an HTML page.
 #[derive(Debug, Deserialize)]

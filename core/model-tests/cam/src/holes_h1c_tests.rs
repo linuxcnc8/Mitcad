@@ -281,3 +281,187 @@ fn an_oversize_drill_is_a_post_warning_until_accepted() {
         "{posted:#}"
     );
 }
+/// Make Hole Operations (HR2a): the tapped plate's holes in groups, each
+/// with its drill (the M6 holes their 5 mm tap drill), and the
+/// operations that drill them: one Spot for all (a spot drill at hand,
+/// to the smallest drill's diameter) before one Drill a group, each kept
+/// to its group by its Hole Selection. They add and post as they are.
+#[test]
+fn make_hole_operations_plans_a_spot_and_a_drill_a_group() {
+    let mut doc = tapped_plate();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_tool_put", "machine": "router", "tool": {
+            "number": 7, "name": "6 mm spot drill", "shape": {"kind": "spot_drill", "point_angle": 90},
+            "diameter": 6, "flute_length": 10, "length": 50,
+            "cutting": {"spindle_rpm": 3000, "feed": 300, "plunge_feed": 150}}}),
+    );
+    command(
+        &mut doc,
+        json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {"stock_material": "aluminium_6061"}}),
+    );
+    let plan = query(&doc, json!({"query": "cam_hole_plan", "setup": 1}));
+    let rows = plan["rows"].as_array().unwrap();
+    assert!(!rows.is_empty(), "{plan:#}");
+    let ops = plan["operations"].as_array().unwrap();
+    assert_eq!(ops[0]["name"], json!("Spot"), "{plan:#}");
+    assert_eq!(ops[0]["tool"], json!(7), "{plan:#}");
+    assert_eq!(ops[0]["kind"]["cycle"], json!("spot"), "{plan:#}");
+    let ticked = rows.iter().filter(|r| r["ticked"] == json!(true)).count();
+    assert_eq!(ops.len(), ticked + 1, "{plan:#}");
+    // The tapped group: Same Thread and its tap drill (T2, 5 mm).
+    let tapped = ops
+        .iter()
+        .find(|o| o["kind"]["holes"]["mode"] == json!("same_thread"))
+        .unwrap_or_else(|| panic!("{plan:#}"));
+    assert_eq!(tapped["tool"], json!(2), "{plan:#}");
+    assert!(
+        tapped["name"].as_str().unwrap().starts_with("Drill M6x1"),
+        "{plan:#}"
+    );
+    // Unticked: left out, and the Spot's range keeps off its holes.
+    let first = rows.iter().find(|r| r["ticked"] == json!(true)).unwrap()["group"].clone();
+    let fewer = query(
+        &doc,
+        json!({"query": "cam_hole_plan", "setup": 1, "skip_groups": [first]}),
+    );
+    assert_eq!(
+        fewer["operations"].as_array().unwrap().len(),
+        ops.len() - 1,
+        "{fewer:#}"
+    );
+    // Drill only: no Spot.
+    let plain = query(
+        &doc,
+        json!({"query": "cam_hole_plan", "setup": 1, "spot": false}),
+    );
+    assert!(
+        plain["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|o| o["kind"]["cycle"] != json!("spot")),
+        "{plain:#}"
+    );
+    // Added as planned (one batch: the tools not at hand, then the
+    // operations) and posted; the made tools have the calculator's speeds.
+    let mut batch: Vec<Value> = plan["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| json!({"cmd": "cam_tool_put", "machine": t["machine"], "tool": t["tool"]}))
+        .collect();
+    batch.extend(
+        ops.iter()
+            .map(|o| json!({"cmd": "cam_operation_add", "setup": 1, "operation": o})),
+    );
+    command(&mut doc, Value::Array(batch));
+    let posted = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    assert!(
+        posted["text"].as_str().unwrap().contains("T7"),
+        "{posted:#}"
+    );
+}
+
+/// Make Hole Operations without a fitting drill (HR2a): the plan puts one
+/// in the machine, made to the holes and named to be checked, under the
+/// next free number; the batch of tools then operations adds as it is.
+#[test]
+fn make_hole_operations_makes_a_drill_none_fits() {
+    let mut doc = tapped_plate();
+    let plan = query(
+        &doc,
+        json!({"query": "cam_hole_plan", "setup": 1,
+               "tool_search": {"skip": ["setup", "machine", "crib"]}}),
+    );
+    assert!(
+        plan["message"]
+            .as_str()
+            .unwrap()
+            .contains("no Stock Material"),
+        "{plan:#}"
+    );
+    // With a material, a made tool has the calculator's speeds.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_setup_edit", "setup": 1, "changes": {"stock_material": "aluminium_6061"}}),
+    );
+    let plan = query(
+        &doc,
+        json!({"query": "cam_hole_plan", "setup": 1,
+               "tool_search": {"skip": ["setup", "machine", "crib"]}}),
+    );
+    let tools = plan["tools"].as_array().unwrap();
+    let made = tools
+        .iter()
+        .find(|t| t["tool"]["shape"]["kind"] == json!("drill"))
+        .unwrap_or_else(|| panic!("{plan:#}"));
+    assert!(
+        made["tool"]["name"]
+            .as_str()
+            .unwrap()
+            .contains("(made, check)"),
+        "{plan:#}"
+    );
+    assert!(
+        made["tool"]["cutting"]["spindle_rpm"]
+            .as_f64()
+            .unwrap_or(0.0)
+            > 0.0,
+        "{plan:#}"
+    );
+    let number = made["tool"]["number"].clone();
+    assert!(
+        plan["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["tool"] == number),
+        "{plan:#}"
+    );
+    let mut batch: Vec<Value> = tools
+        .iter()
+        .map(|t| json!({"cmd": "cam_tool_put", "machine": t["machine"], "tool": t["tool"]}))
+        .collect();
+    batch.extend(
+        plan["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| json!({"cmd": "cam_operation_add", "setup": 1, "operation": o})),
+    );
+    command(&mut doc, Value::Array(batch));
+}
+
+/// Make Hole Operations' spot tool (HR2a): a spot drill at hand before a
+/// chamfer mill at hand; a chamfer mill at hand before a library's spot
+/// drill; its depth from its cone.
+#[test]
+fn the_spot_tool_is_a_spot_drill_at_hand_first() {
+    let mut doc = tapped_plate();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_tool_put", "machine": "router", "tool": {
+            "number": 8, "name": "10 mm chamfer mill", "shape": {"kind": "chamfer", "angle": 90, "tip_diameter": 0.5},
+            "diameter": 10, "flute_length": 10, "length": 50}}),
+    );
+    let plan = query(
+        &doc,
+        json!({"query": "cam_hole_plan", "setup": 1, "spot_diameter": 4.5}),
+    );
+    assert_eq!(plan["spot"]["number"], json!(8), "{plan:#}");
+    // (4.5 - 0.5) / 2 / tan 45°.
+    assert_eq!(plan["spot"]["depth"], json!(2.0), "{plan:#}");
+    command(
+        &mut doc,
+        json!({"cmd": "cam_tool_put", "machine": "router", "tool": {
+            "number": 9, "name": "8 mm spot drill", "shape": {"kind": "spot_drill", "point_angle": 90},
+            "diameter": 8, "flute_length": 10, "length": 50}}),
+    );
+    let plan = query(
+        &doc,
+        json!({"query": "cam_hole_plan", "setup": 1, "spot_diameter": 4.5}),
+    );
+    assert_eq!(plan["spot"]["number"], json!(9), "{plan:#}");
+    assert_eq!(plan["spot"]["depth"], json!(2.25), "{plan:#}");
+}
