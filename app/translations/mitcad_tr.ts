@@ -532,6 +532,50 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Along the Long Side</source>
+        <translation>Uzun kenar boyunca</translation>
+    </message>
+    <message>
+        <source>As Picked</source>
+        <translation>Seçildiği gibi</translation>
+    </message>
+    <message>
+        <source>Box point</source>
+        <translation>Kutu noktası</translation>
+    </message>
+    <message>
+        <source>Choose an operation</source>
+        <translation>Bir işlem seçin</translation>
+    </message>
+    <message>
+        <source>Fixed size</source>
+        <translation>Sabit boyut</translation>
+    </message>
+    <message>
+        <source>In Rows</source>
+        <translation>Sıralar halinde</translation>
+    </message>
+    <message>
+        <source>Model only</source>
+        <translation>Yalnızca model</translation>
+    </message>
+    <message>
+        <source>Nearest First</source>
+        <translation>Önce en yakın</translation>
+    </message>
+    <message>
+        <source>Same Thread</source>
+        <translation>Aynı diş</translation>
+    </message>
+    <message>
+        <source>Stock and model</source>
+        <translation>Ham parça ve model</translation>
+    </message>
+    <message>
+        <source>Stock only</source>
+        <translation>Yalnızca ham parça</translation>
+    </message>
+    <message>
         <source>Millimeters</source>
         <translation>Milimetre</translation>
     </message>

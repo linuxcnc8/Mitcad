@@ -1556,9 +1556,7 @@ void CamMachinesDialog::editMachine() {
   const QJsonValue changeZ = body.value(QStringLiteral("tool_change_z"));
   QLineEdit* toolChangeZ =
       field(QStringLiteral("camMachineToolChangeZ"), changeZ.isDouble() ? mm(changeZ.toDouble()) : QString(),
-            tr("The machine Z (G53) the spindle goes straight up to before each tool change and at the "
-               "program's end (LinuxCNC, Mach3, Mach4). Empty: machine zero. A little under it, as -2 mm, "
-               "keeps the spindle off the Z home switch."));
+            tr("Machine Z (G53) the spindle rises to before each tool change and at the end; empty: zero"));
   toolChangeZ->setPlaceholderText(tr("0 (machine zero)"));
   form->addRow(tr("Tool Change Height (machine Z)"), toolChangeZ);
   form->setRowVisible(toolChangeZ, !lathe);

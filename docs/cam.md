@@ -483,7 +483,8 @@ copied into the project with the setups that use it:
 - `tool_changer` (below) and `park`, where the spindle goes at the end;
 - `tool_change_z` (Tool Change Height, machine Z; empty: 0): where
   LinuxCNC, Mach3 and Mach4 go straight up to (`G53 G0 Z`) before every
-  tool change and at the end (Post-processors).
+  tool change and at the end (Post-processors). A little under machine
+  zero, as -2 mm, keeps the spindle off the Z home switch.
 
 The setup's optional **placement** gives the machine coordinates of
 work zero as the operator sets it up. The work coordinate system places

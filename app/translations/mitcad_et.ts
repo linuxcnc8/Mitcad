@@ -535,6 +535,10 @@ kontrollige internetiühendust ja avage õpetus uuesti.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Valige toiming</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Sama keere</translation>
     </message>

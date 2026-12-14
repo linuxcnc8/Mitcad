@@ -538,6 +538,10 @@ Seiceáil an nasc idirlín agus oscail an teagaisc arís.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Roghnaigh oibríocht</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>An snáithe céanna</translation>
     </message>

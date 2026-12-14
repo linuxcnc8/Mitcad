@@ -538,6 +538,10 @@ Pārbaudiet interneta savienojumu un vēlreiz atveriet pamācību.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Izvēlieties operāciju</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Tā pati vītne</translation>
     </message>

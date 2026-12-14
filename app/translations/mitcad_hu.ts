@@ -532,6 +532,10 @@ Ellenőrizze az internetkapcsolatot, majd nyissa meg újra az oktatóanyagot.</t
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Válasszon műveletet</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Azonos menet</translation>
     </message>

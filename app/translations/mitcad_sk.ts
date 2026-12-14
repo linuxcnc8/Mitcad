@@ -538,6 +538,10 @@ Skontrolujte internetové pripojenie a znova otvorte návod.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Vyberte operáciu</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Rovnaký závit</translation>
     </message>

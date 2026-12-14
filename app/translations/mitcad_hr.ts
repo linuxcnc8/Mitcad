@@ -538,6 +538,10 @@ Provjerite internetsku vezu i ponovno otvorite vodič.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Odaberite operaciju</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Isti navoj</translation>
     </message>

@@ -535,6 +535,10 @@ Compruebe la conexión a internet y vuelva a abrir el tutorial.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Elija una operación</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Misma rosca</translation>
     </message>

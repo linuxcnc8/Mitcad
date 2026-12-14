@@ -81,8 +81,7 @@ CamHolePlanDialog::CamHolePlanDialog(Host host, int setup, std::optional<double>
   m_spotDiameter = new QLineEdit(this);
   m_spotDiameter->setObjectName(QStringLiteral("camHolePlanSpotDiameter"));
   m_spotDiameter->setPlaceholderText(tr("Auto (smallest drill)"));
-  m_spotDiameter->setToolTip(tr("How wide the spot is at the top (mm); empty: the smallest drill's diameter, "
-                                "so no hole gets a chamfer from it"));
+  m_spotDiameter->setToolTip(tr("How wide the spot is at the top (mm); empty: the smallest drill's diameter"));
   spotRow->addWidget(m_spotDiameter);
   spotRow->addWidget(new QLabel(tr("Spot Tool"), this));
   m_spotTools = new QComboBox(this);

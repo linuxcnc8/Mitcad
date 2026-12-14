@@ -535,6 +535,10 @@ Vérifiez la connexion Internet et ouvrez de nouveau le tutoriel.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Choisissez une opération</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Même filetage</translation>
     </message>

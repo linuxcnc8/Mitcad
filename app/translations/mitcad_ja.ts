@@ -532,6 +532,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>加工を選択</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>同じねじ</translation>
     </message>

@@ -538,6 +538,10 @@ Sprawdź połączenie z internetem i ponownie otwórz samouczek.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Wybierz operację</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Ten sam gwint</translation>
     </message>

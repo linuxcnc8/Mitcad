@@ -535,6 +535,10 @@ Check the internet connection and open the tutorial again.</source>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Изберете операция</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Същата резба</translation>
     </message>

@@ -541,6 +541,10 @@ Preverite internetno povezavo in znova odprite vaje.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Izberite operacijo</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Enak navoj</translation>
     </message>

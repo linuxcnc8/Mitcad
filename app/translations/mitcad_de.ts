@@ -535,6 +535,10 @@ Prüfen Sie die Internetverbindung und öffnen Sie das Tutorial erneut.</transla
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Arbeitsgang wählen</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Gleiches Gewinde</translation>
     </message>

@@ -188,6 +188,16 @@
     QT_TRANSLATE_NOOP("Choice", "Counterboring - Dwell and Rapid Out"),
     QT_TRANSLATE_NOOP("Choice", "Chip Breaking - Partial Retract"),
     QT_TRANSLATE_NOOP("Choice", "Deep Drilling - Full Retract"),
+    // Drill's Hole Order; Facing's Direction; the Setup's stock and work zero.
+    QT_TRANSLATE_NOOP("Choice", "Nearest First"),
+    QT_TRANSLATE_NOOP("Choice", "In Rows"),
+    QT_TRANSLATE_NOOP("Choice", "As Picked"),
+    QT_TRANSLATE_NOOP("Choice", "Along the Long Side"),
+    QT_TRANSLATE_NOOP("Choice", "Fixed size"),
+    QT_TRANSLATE_NOOP("Choice", "Box point"),
+    QT_TRANSLATE_NOOP("Choice", "Stock and model"),
+    QT_TRANSLATE_NOOP("Choice", "Stock only"),
+    QT_TRANSLATE_NOOP("Choice", "Model only"),
 };
 
 namespace mitcad {
@@ -2233,8 +2243,7 @@ QString camChamferProblem(const CommandState& state, double diameter) {
 // Chamfer Diameter typed on a drilling with a spot drill, chamfer mill or
 // countersink (idea I7): the Bottom set so that the cone cuts a chamfer
 // that wide at the Top.
-void camApplyChamferDiameter(CamAutoValues& cache, CommandState& state, const CommandContext& context,
-                             const QString& type) {
+void camApplyChamferDiameter(CamAutoValues& cache, CommandState& state, const CommandContext& context) {
   if (state.text(QStringLiteral("chamfer_diameter")).trimmed().isEmpty()) {
     return;
   }
@@ -4032,12 +4041,12 @@ CommandDef MainWindow::camSetupCommand() {
           }),
       // The box moved off the bodies' centre (user 2026-12-14).
       valueInput(QStringLiteral("stock_x_offset"), tr("X Offset"), ValueKind::Length, QStringLiteral("0 mm"))
-          .withTooltip(tr("How far the stock's centre is from the bodies' centre along X"))
+          .withTooltip(tr("How far the stock's center is from the bodies' center along X"))
           .withVisible([](const CommandState& state) {
             return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
           }),
       valueInput(QStringLiteral("stock_y_offset"), tr("Y Offset"), ValueKind::Length, QStringLiteral("0 mm"))
-          .withTooltip(tr("How far the stock's centre is from the bodies' centre along Y"))
+          .withTooltip(tr("How far the stock's center is from the bodies' center along Y"))
           .withVisible([](const CommandState& state) {
             return state.choice(QStringLiteral("stock")) == QStringLiteral("fixed") && !onLatheMachine(state);
           }),
@@ -4087,8 +4096,7 @@ CommandDef MainWindow::camSetupCommand() {
         InputDef origin =
             choiceInput(QStringLiteral("origin"), tr("Work Zero"), origins, QStringLiteral("box"))
                 .withHeading(tr("Work zero"))
-                .withTooltip(tr("Where the program's coordinates are zero: click a dot on the stock's box or on "
-                                "the model's, or pick a point"))
+                .withTooltip(tr("Where the program's zero is: click a dot on the stock's or the model's box, or pick a point"))
                 .withVisible(onMill)
                 .withToggles(boxDots)
                 .withOnToggle([](int element, CommandState& state) {
@@ -4929,8 +4937,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
                      {QStringLiteral("same_thread"), QStringLiteral("Same Thread")}},
                     QStringLiteral("picked"))
             .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
-            .withTooltip(tr("Selected Holes: the picks; Same Diameter: as wide as a picked hole; Diameter Range: "
-                            "Min to Max; Same Thread: tapped like a picked hole (all the M6)"))
+            .withTooltip(tr("Which holes: the picks, or like a picked hole by diameter, a diameter range or thread"))
             .withRowNote([holeCount, type](const CommandState& state, const CommandContext& context) {
               return camHoleCount(*holeCount, state, context, type);
             });
@@ -5005,8 +5012,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     };
     def.inputs.append(checkInput(QStringLiteral("suggest_tool"), tr("Suggest Tool from Holes"), true)
                           .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
-                          .withTooltip(tr("Says which drill the holes call for, in this setup, the machine, its "
-                                          "crib and your tool libraries; a new drilling takes one of the machine's")));
+                          .withTooltip(tr("Which drill the holes call for, from the setup, the machine's crib and your libraries")));
     def.inputs.append(valueInput(QStringLiteral("drill_smaller"), tr("Smaller by up to"), ValueKind::Length,
                                  QStringLiteral("0.1 mm"))
                           .withVisible(suggestOn)
@@ -5466,8 +5472,8 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
             })
             // Once typed in full (Tab, Enter), never at each key: "12" passes
             // through "1".
-            .withOnCommit([autoCache, type](CommandState& state, const CommandContext& context) {
-              camApplyChamferDiameter(*autoCache, state, context, type);
+            .withOnCommit([autoCache](CommandState& state, const CommandContext& context) {
+              camApplyChamferDiameter(*autoCache, state, context);
             }));
     def.inputs.last().autoFromModel = true; // its note read while the model is idle
   }
@@ -5918,8 +5924,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
         const char* key = h.key;
         InputDef box = checkInput(pickKey(key), tr("Pick"))
                            .withBesidePrevious()
-                           .withTooltip(tr("Tick, then click a point, a level edge or a flat face in the view: "
-                                           "this height takes its Z from the work zero"))
+                           .withTooltip(tr("Tick, then click a point, a level edge or a flat face in the view for this height"))
                            .withVisible([](const CommandState& state) { return !setupOnLathe(state); })
                            .withOnChange([pickKey, key](CommandState& state, const CommandContext&) {
                              // One at a time.
@@ -5944,7 +5949,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
         break;
       }
     }
-    InputDef pick = selectionInput(QStringLiteral("height_pick"), tr("Height From Model"),
+    InputDef pick = selectionInput(QStringLiteral("height_pick"), tr("Height from Model"),
                                    SelectKind::Vertex | SelectKind::SketchPoint | SelectKind::Point |
                                        SelectKind::Edge | SelectKind::Face,
                                    0, 1)
@@ -6095,7 +6100,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
       choiceInput(QStringLiteral("copy_from"), tr("Copy Settings From"), {}, QString())
           .withoutMakeDefault()
           .withChoices([](const CommandState& state) {
-            Choices choices{qMakePair(QString(), MainWindow::tr("Choose an operation"))};
+            Choices choices{qMakePair(QString(), QCoreApplication::translate("Choice", "Choose an operation"))};
             const QJsonObject setup = setupOf(camData(state), state.choice(QStringLiteral("setup")).toInt());
             const int edited = idOf(state.object(QStringLiteral("edited")));
             for (const QJsonValue& value : setup.value(QStringLiteral("operations")).toArray()) {
@@ -6158,8 +6163,7 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
   // written as comments after its name in the program.
   def.inputs.append(textInput(QStringLiteral("notes"), tr("Notes"))
                         .withMultiLine()
-                        .withTooltip(tr("Your notes on the operation: written in the program as comment lines after "
-                                        "its name, where comments are on")));
+                        .withTooltip(tr("Your notes: written in the program as comments after the operation's name")));
 
   // The panel in sections, in the order an operation is set up, the rarer
   // ones folded with a line of what they hold (operation panel order,

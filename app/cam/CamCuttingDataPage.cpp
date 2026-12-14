@@ -81,7 +81,7 @@ CamCuttingDataPage::CamCuttingDataPage(CamMachinesDialog::Host host, QWidget* pa
   m_add->setAutoDefault(false);
   top->addWidget(m_add);
   layout->addLayout(top);
-  auto* hint = new QLabel(tr("Type your shop's numbers over MitCad's (grey). An empty cell uses MitCad's number. "
+  auto* hint = new QLabel(tr("Type your shop's numbers over MitCad's (gray). An empty cell uses MitCad's number. "
                              "Shared by every machine; Calculate… uses them."));
   hint->setWordWrap(true);
   layout->addWidget(hint);

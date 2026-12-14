@@ -535,6 +535,10 @@ Tarkista internetyhteys ja avaa tutoriaali uudelleen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Valitse työvaihe</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Sama kierre</translation>
     </message>

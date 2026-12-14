@@ -535,6 +535,10 @@ Controleer de internetverbinding en open de tutorial opnieuw.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Kies een bewerking</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Zelfde schroefdraad</translation>
     </message>

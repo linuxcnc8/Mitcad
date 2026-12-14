@@ -131,7 +131,7 @@ fn number_words(v: f64) -> String {
     format!("{r}")
 }
 
-/// The place and number in words: "T5", "T5 of the crib", "CamCraft metal".
+/// The place and number in words: "T5", "T5 of the crib", "Milling metric".
 fn where_words(found: &Found) -> String {
     match found.place.key.as_str() {
         "setup" | "machine" => format!("T{}", found.tool.tool.number),

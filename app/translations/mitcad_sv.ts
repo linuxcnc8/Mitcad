@@ -535,6 +535,10 @@ Kontrollera internetanslutningen och öppna självstudien igen.</translation>
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Välj en operation</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Samma gänga</translation>
     </message>

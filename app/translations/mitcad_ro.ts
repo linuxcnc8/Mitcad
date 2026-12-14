@@ -538,6 +538,10 @@ Verificați conexiunea la internet și deschideți din nou tutorialul.</translat
 <context>
     <name>Choice</name>
     <message>
+        <source>Choose an operation</source>
+        <translation>Alegeți o operație</translation>
+    </message>
+    <message>
         <source>Same Thread</source>
         <translation>Același filet</translation>
     </message>
