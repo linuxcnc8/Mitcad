@@ -1823,17 +1823,23 @@ impl<K: Kernel> Document<K> {
                 "Set the operation's spindle speed: its tool has none.".to_owned()
             })?,
         };
-        let feed = match self.cam_value(&op.cutting.feed, Length)? {
-            Some(v) => v,
-            None => defaults
-                .map(|c| c.feed)
-                .ok_or_else(|| "Set the operation's feed: its tool has none.".to_owned())?,
-        };
         let plunge = match self.cam_value(&op.cutting.plunge_feed, Length)? {
             Some(v) => v,
             None => defaults
                 .map(|c| c.plunge_feed)
                 .ok_or_else(|| "Set the operation's plunge feed: its tool has none.".to_owned())?,
+        };
+        // A drilling drills at its plunge feed and its panel hides the
+        // feed: without one it takes the plunge feed (user's bug
+        // 2026-12-14: a Spot with speed and plunge feed refused).
+        let drilling = matches!(op.kind, OperationKind::Drill { .. });
+        let feed = match self.cam_value(&op.cutting.feed, Length)? {
+            Some(v) => v,
+            None => match defaults.map(|c| c.feed) {
+                Some(v) => v,
+                None if drilling => plunge,
+                None => return Err("Set the operation's feed: its tool has none.".to_owned()),
+            },
         };
         // A rest machining from earlier operations: the stock as they cut
         // it (mitcad#2821); one following a chosen operation without

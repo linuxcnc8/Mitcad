@@ -281,6 +281,51 @@ fn an_oversize_drill_is_a_post_warning_until_accepted() {
         "{posted:#}"
     );
 }
+/// A drilling drills at its plunge feed and its panel hides the feed: a
+/// Spot with a spindle speed and a plunge feed, its tool without speeds,
+/// posts (user's bug 2026-12-14: "Set the operation's feed").
+#[test]
+fn a_drilling_needs_no_feed_only_its_plunge_feed() {
+    let mut doc = tapped_plate();
+    command(
+        &mut doc,
+        json!({"cmd": "cam_tool_put", "machine": "router", "tool": {
+            "number": 9, "name": "4 mm chamfer mill", "shape": {"kind": "chamfer", "angle": 90},
+            "diameter": 4, "flute_length": 6, "length": 50}}),
+    );
+    let id = command(
+        &mut doc,
+        json!({"cmd": "cam_operation_add", "setup": 1, "operation": {
+            "name": "Spot", "kind": {"type": "drill", "cycle": "spot"}, "tool": 9,
+            "inputs": [{"kind": "point", "at": {"body": "F1.b0", "face": "F10:hole0.wall"}}],
+            "depths": {"bottom": -1},
+            "cutting": {"spindle_rpm": 1000, "plunge_feed": 39}}}),
+    )["operation"]
+        .clone();
+    let posted = query(&doc, json!({"query": "cam_post", "setup": 1}));
+    let text = posted["text"].as_str().unwrap_or_default();
+    assert!(text.contains("F39"), "{posted:#}");
+    // Every cycle, with a twist drill without speeds too.
+    command(
+        &mut doc,
+        json!({"cmd": "cam_tool_put", "machine": "router", "tool": {
+            "number": 10, "name": "5 mm drill", "shape": {"kind": "drill", "point_angle": 118},
+            "diameter": 5, "flute_length": 40, "length": 60}}),
+    );
+    for cycle in ["auto", "drill", "spot", "dwell", "peck", "chip_break"] {
+        for tool in [9, 10] {
+            command(
+                &mut doc,
+                json!({"cmd": "cam_operation_edit", "operation": id, "changes": {
+                    "kind": {"type": "drill", "cycle": cycle, "dwell": 1}, "tool": tool}}),
+            );
+            let posted = query(&doc, json!({"query": "cam_post", "setup": 1}));
+            let text = posted["text"].as_str().unwrap_or_default();
+            assert!(text.contains("F39"), "{cycle} T{tool}: {posted:#}");
+        }
+    }
+}
+
 /// Make Hole Operations (HR2a): the tapped plate's holes in groups, each
 /// with its drill (the M6 holes their 5 mm tap drill), and the
 /// operations that drill them: one Spot for all (a spot drill at hand,

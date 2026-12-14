@@ -1217,6 +1217,10 @@ sets the Bottom from the tool's included angle and tip: depth = (chamfer -
 tip) / 2 / tan(angle / 2). A chamfer no wider than the tip, or wider than
 the tool, is refused under the field and sets nothing. Feed per Rev (S3b)
 too now takes effect once typed in full.
+A drilling (every cycle) drills at its Plunge Feed: with no Feed per
+Minute of its own or its tool's (hidden on a mill's drilling) it takes
+the plunge feed, where it used to refuse "Set the operation's feed"
+(user's bug 2026-12-14); what posted before posts the same.
 The field is not saved (the drilling keeps its Bottom): left empty it
 shows the chamfer the Bottom cuts now, "Auto (2 mm)", and Finish takes it
 (user's bug 2026-12-14: an edited Spot's empty field refused Finish).
