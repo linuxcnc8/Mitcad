@@ -1217,6 +1217,9 @@ sets the Bottom from the tool's included angle and tip: depth = (chamfer -
 tip) / 2 / tan(angle / 2). A chamfer no wider than the tip, or wider than
 the tool, is refused under the field and sets nothing. Feed per Rev (S3b)
 too now takes effect once typed in full.
+The field is not saved (the drilling keeps its Bottom): left empty it
+shows the chamfer the Bottom cuts now, "Auto (2 mm)", and Finish takes it
+(user's bug 2026-12-14: an edited Spot's empty field refused Finish).
 
 **Hole Order (idea I14, 2026-12-14).** A drilling on a mill drills its
 holes **Nearest First** (from the work zero, as always), **In Rows**

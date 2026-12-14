@@ -5440,6 +5440,21 @@ CommandDef MainWindow::camOperationCommand(const QString& type) {
     def.inputs.append(
         valueInput(QStringLiteral("chamfer_diameter"), tr("Chamfer Diameter"), ValueKind::Length, QString())
             .withTooltip(tr("How wide the chamfer is at the top: sets the Bottom from the tool's angle and tip"))
+            // Empty (a saved drilling keeps only its Bottom): the
+            // diameter the Bottom cuts now, and nothing changes (user's
+            // bug 2026-12-14: an empty field refused Finish).
+            .withAuto([autoCache](const CommandState& state, const CommandContext& context) {
+              const std::optional<CamCone> cone = camChamferCone(state);
+              const std::optional<double> top = camHeightValue(*autoCache, state, "top");
+              const std::optional<double> bottom = camHeightValue(*autoCache, state, "bottom");
+              if (!cone || !top || !bottom || !(*top > *bottom)) {
+                return MainWindow::tr("From Bottom");
+              }
+              const double diameter =
+                  std::min(cone->tip + 2.0 * (*top - *bottom) * std::tan(cone->halfAngle),
+                           cone->diameter > 0.0 ? cone->diameter : std::numeric_limits<double>::infinity());
+              return cmd::lengthText(std::round(diameter * 1000.0) / 1000.0, context);
+            })
             .withVisible([](const CommandState& state) {
               return !setupOnLathe(state) && camChamferCone(state).has_value();
             })
